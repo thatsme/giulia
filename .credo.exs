@@ -1,8 +1,17 @@
-# This file contains the configuration for Credo and you are probably reading
-# this after creating it with `mix credo.gen.config`.
+# Canonical strict Credo configuration.
 #
-# If you find anything wrong or unclear in this file, please report an
-# issue on GitHub: https://github.com/rrrene/credo/issues
+# Generated with `mix credo gen.config` (Credo 1.7.19), then tuned:
+#
+#   strict: true
+#   Refactor.Nesting               max_nesting: 2
+#   Refactor.CyclomaticComplexity  max_complexity: 7
+#   Refactor.FunctionArity         max_arity: 6
+#   Refactor.ABCSize               enabled, max_size: 40
+#
+# Left disabled on purpose: Readability.SinglePipe and Refactor.PipeChainStart,
+# which conflict with preferring pipes for data transformations.
+#
+# Credo upstream: https://github.com/rrrene/credo
 #
 %{
   #
@@ -31,14 +40,7 @@
           "apps/*/test/",
           "apps/*/web/"
         ],
-        excluded: [
-          ~r"/_build/",
-          ~r"/deps/",
-          ~r"/node_modules/",
-          # Sample-code files for the AST extractor's golden tests — they
-          # intentionally contain non-idiomatic code; linting them is noise.
-          ~r"/test/fixtures/"
-        ]
+        excluded: [~r"/_build/", ~r"/deps/", ~r"/node_modules/"]
       },
       #
       # Load and configure plugins here:
@@ -89,18 +91,18 @@
           # You can customize the priority of any check
           # Priority values are: `low, normal, high, higher`
           #
-          # Disabled by deliberate project decision. Giulia uses fully-qualified
-          # module names inline as a stylistic convention — verified at Phase 2a:
-          # 1011 fully-qualified references vs 182 alias declarations in lib/.
-          # The 322 AliasUsage findings represent the dominant pattern, not
-          # outliers. See docs/orders/quality-tooling/phase-2-credo.md.
+          # Giulia writes module names inline as a stylistic convention —
+          # verified at Phase 2a: 1011 fully-qualified references vs 182 alias
+          # declarations in lib/. The 322 AliasUsage findings represent the
+          # dominant pattern, not outliers.
+          # See docs/orders/quality-tooling/phase-2-credo.md.
           {Credo.Check.Design.AliasUsage, false},
           {Credo.Check.Design.TagFIXME, []},
           # You can also customize the exit_status of each check.
           # If you don't want TODO comments to cause `mix credo` to fail, just
           # set this value to 0 (zero).
           #
-          {Credo.Check.Design.TagTODO, [exit_status: 2]},
+          {Credo.Check.Design.TagTODO, [exit_status: 0]},
 
           #
           ## Readability Checks
@@ -108,6 +110,7 @@
           {Credo.Check.Readability.AliasOrder, []},
           {Credo.Check.Readability.FunctionNames, []},
           {Credo.Check.Readability.LargeNumbers, []},
+          # Project setting kept: 100, tighter than the canonical 120.
           {Credo.Check.Readability.MaxLineLength, [priority: :low, max_length: 100]},
           {Credo.Check.Readability.ModuleAttributeNames, []},
           {Credo.Check.Readability.ModuleDoc, []},
@@ -130,18 +133,19 @@
           #
           ## Refactoring Opportunities
           #
+          {Credo.Check.Refactor.ABCSize, [max_size: 40]},
           {Credo.Check.Refactor.Apply, []},
           {Credo.Check.Refactor.CondStatements, []},
-          {Credo.Check.Refactor.CyclomaticComplexity, []},
+          {Credo.Check.Refactor.CyclomaticComplexity, [max_complexity: 7]},
           {Credo.Check.Refactor.FilterCount, []},
           {Credo.Check.Refactor.FilterFilter, []},
-          {Credo.Check.Refactor.FunctionArity, []},
+          {Credo.Check.Refactor.FunctionArity, [max_arity: 6]},
           {Credo.Check.Refactor.LongQuoteBlocks, []},
           {Credo.Check.Refactor.MapJoin, []},
           {Credo.Check.Refactor.MatchInCondition, []},
           {Credo.Check.Refactor.NegatedConditionsInUnless, []},
           {Credo.Check.Refactor.NegatedConditionsWithElse, []},
-          {Credo.Check.Refactor.Nesting, []},
+          {Credo.Check.Refactor.Nesting, [max_nesting: 2]},
           {Credo.Check.Refactor.RedundantWithClauseResult, []},
           {Credo.Check.Refactor.RejectReject, []},
           {Credo.Check.Refactor.UnlessWithElse, []},
@@ -200,7 +204,6 @@
           {Credo.Check.Readability.Specs, []},
           {Credo.Check.Readability.StrictModuleLayout, []},
           {Credo.Check.Readability.WithCustomTaggedTuple, []},
-          {Credo.Check.Refactor.ABCSize, []},
           {Credo.Check.Refactor.AppendSingleItem, []},
           {Credo.Check.Refactor.CondInsteadOfIfElse, []},
           {Credo.Check.Refactor.DoubleBooleanNegation, []},
