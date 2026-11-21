@@ -230,6 +230,33 @@
           #
         ]
       }
+    },
+    %{
+      name: "gate",
+      strict: true,
+      files: %{included: ["lib/"], excluded: []},
+      requires: [".credo/checks/**/*.ex"],
+      checks: %{
+        extra: [
+          {Credo.Check.Refactor.Nesting, max_nesting: 2},
+          {Credo.Check.Refactor.CyclomaticComplexity, max_complexity: 7},
+          {Credo.Check.Refactor.FunctionArity, max_arity: 5},
+          {Credo.Check.Design.DuplicatedCode, mass_threshold: 25},
+          {Credo.Check.Refactor.ABCSize, max_size: 35},
+          {Credo.Check.Refactor.ModuleDependencies, max_deps: 10},
+          {Credo.Check.Refactor.MapMap, []},
+          {Credo.Check.Refactor.FilterReject, []},
+          {Credo.Check.Refactor.RejectFilter, []},
+          {Credo.Check.Refactor.NegatedIsNil, []},
+          {Credo.Check.Refactor.AppendSingleItem, []},
+          {Credo.Check.Refactor.DoubleBooleanNegation, []},
+          {Credo.Check.Readability.Specs, []},
+          {Credo.Check.Readability.WithCustomTaggedTuple, []},
+          {Credo.Check.Warning.MapGetUnsafePass, []},
+          {Thatsme.Credo.Check.RescueFallback, []}
+        ],
+        disabled: [{Credo.Check.Design.AliasUsage, []}]
+      }
     }
   ]
 }
