@@ -89,7 +89,9 @@ defmodule Giulia.Knowledge.Otp do
     }
 
     result = if check_filter, do: Map.put(result, :check_filter, check_filter), else: result
-    result = if suppress != %{}, do: Map.put(result, :suppressions_applied, suppress), else: result
+
+    result =
+      if suppress != %{}, do: Map.put(result, :suppressions_applied, suppress), else: result
 
     {:ok, result}
   end
@@ -373,8 +375,11 @@ defmodule Giulia.Knowledge.Otp do
       |> Enum.flat_map(fn key -> Map.get(module.functions, key, []) end)
 
     case entry_clauses do
-      [] -> []
-      clauses -> do_reachable(module, Enum.map(clauses, & &1.body), MapSet.new(@callback_entry_points))
+      [] ->
+        []
+
+      clauses ->
+        do_reachable(module, Enum.map(clauses, & &1.body), MapSet.new(@callback_entry_points))
     end
   end
 
@@ -443,7 +448,9 @@ defmodule Giulia.Knowledge.Otp do
     |> Enum.filter(&(length(&1) > 1))
     |> Enum.map(&Enum.sort/1)
     |> Enum.map(fn component ->
-      all_singletons? = Enum.all?(component, &(by_name |> Map.get(&1, %{}) |> Map.get(:singleton)))
+      all_singletons? =
+        Enum.all?(component, &(by_name |> Map.get(&1, %{}) |> Map.get(:singleton)))
+
       confidence = if all_singletons?, do: "high", else: "medium"
       anchor = by_name |> Map.fetch!(List.first(component))
 
@@ -612,8 +619,8 @@ defmodule Giulia.Knowledge.Otp do
   defp calls_self_sync?(body) do
     {_ast, found} =
       Macro.prewalk(body, false, fn
-        {{:., _, [{:__aliases__, _, [:GenServer]}, fun]}, _meta,
-         [{:__MODULE__, _, ctx} | _rest]} = node,
+        {{:., _, [{:__aliases__, _, [:GenServer]}, fun]}, _meta, [{:__MODULE__, _, ctx} | _rest]} =
+            node,
         _acc
         when fun in [:call, :multi_call] and is_atom(ctx) ->
           {node, true}
@@ -640,7 +647,8 @@ defmodule Giulia.Knowledge.Otp do
     |> Enum.filter(fn module ->
       clauses = module.functions |> Map.values() |> List.flatten()
 
-      calls_api?(clauses, target, api_functions) or calls_process_directly?(clauses, module, target)
+      calls_api?(clauses, target, api_functions) or
+        calls_process_directly?(clauses, module, target)
     end)
     |> Enum.map(& &1.name)
   end
