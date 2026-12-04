@@ -16,7 +16,12 @@ defmodule Giulia.MCP.Dispatch.Search do
       resolved = if path, do: PathMapper.resolve_path(path), else: nil
       sandbox = if resolved, do: PathSandbox.new(resolved), else: nil
 
-      case SearchCode.execute(%{"pattern" => pattern}, sandbox: sandbox) do
+      params =
+        args
+        |> Map.take(["file_pattern", "max_results"])
+        |> Map.put("pattern", pattern)
+
+      case SearchCode.execute(params, sandbox: sandbox) do
         {:ok, output} -> {:ok, output}
         {:error, :invalid_params} -> {:error, "Invalid search parameters"}
       end

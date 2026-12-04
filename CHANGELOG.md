@@ -4,6 +4,48 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
+## [0.3.9 – Build 168] — 2026-12-04 — Test files indexed; text-search file pattern and result limit
+
+### `test/` added to the default scan roots
+
+`source_roots` in `priv/config/scan_defaults.json` now includes `test`, so
+every `.ex` / `.exs` file under a project's `test/` directory is indexed,
+`*_test.exs` files included. `test/support` and `test/test_helper.exs`
+stay listed; overlapping roots are de-duplicated by file path, so no file
+is indexed twice.
+
+Observable effects:
+
+  - Modules defined in test files are graph vertices. A module referenced
+    from inside `test`, `describe` or `setup` blocks has the referencing
+    test module among its dependents (module-level reference edge).
+    Function-level call edges are still produced only from `def` / `defp`
+    bodies, so calls made directly inside test blocks have no
+    function-to-function edge.
+  - Graph-wide analyses (dead code, heatmap, conventions, god modules,
+    change risk, coupling, cycles, stats) now include test modules.
+    Responses carry no dedicated test flag; the module's file path, where
+    returned, identifies it.
+  - Existing project caches pick up the new files as new entries on the
+    next scan. `POST /api/index/scan` with `force: true` rebuilds from
+    scratch.
+
+### `GET /api/search`: `file_pattern` and `max_results`
+
+  - The REST route and the `search_text` MCP tool forward `file_pattern`
+    and `max_results` to the search. Defaults are unchanged (`*.ex`, 20),
+    so test files (`.exs`) are only searched when `file_pattern` asks for
+    them.
+  - Fixed: brace patterns such as `*.{ex,exs}` matched no file — the
+    single-extension form was matched first and produced the extension
+    `.{ex,exs}`. Brace lists are now expanded to one extension per entry.
+
+### Known issue
+
+After a daemon restart, a project restored from the warm cache can return no
+text-search matches, even for patterns present in its files, until it is
+rescanned with `POST /api/index/scan` and `force: true`.
+
 ## [0.3.8 – Build 161] — 2026-04-29 — Config-driven dispatch invariants + relevance filter on noisy endpoints
 
 Two slices, both user-visible.

@@ -151,10 +151,13 @@ defmodule Giulia.Tools.SearchCode do
     end
   end
 
-  defp exts_from_pattern("*" <> ext), do: [ext]
+  # The brace clause must precede the plain "*" clause, which would
+  # otherwise also match "*.{ex,exs}" and yield the extension ".{ex,exs}".
   defp exts_from_pattern("*.{" <> rest) do
     rest |> String.trim_trailing("}") |> String.split(",") |> Enum.map(&("." <> &1))
   end
+
+  defp exts_from_pattern("*" <> ext), do: [ext]
   defp exts_from_pattern(_), do: []
 
   # --- Pattern compilation ---

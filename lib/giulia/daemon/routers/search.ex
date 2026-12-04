@@ -15,7 +15,19 @@ defmodule Giulia.Daemon.Routers.Search do
     endpoint: "GET /api/search",
     params: %{
       pattern: %{required: true, in: "query", doc: "Text pattern to search for (alias: q)"},
-      path: %{required: false, in: "query", doc: "Absolute project path (defaults to CWD)"}
+      path: %{required: false, in: "query", doc: "Absolute project path (defaults to CWD)"},
+      file_pattern: %{
+        required: false,
+        in: "query",
+        default: "*.ex",
+        doc: "File glob to search, e.g. *.exs or *.{ex,exs}"
+      },
+      max_results: %{
+        required: false,
+        in: "query",
+        default: "20",
+        doc: "Maximum number of matching lines returned"
+      }
     },
     returns: "JSON search results",
     category: "search"
@@ -29,7 +41,12 @@ defmodule Giulia.Daemon.Routers.Search do
       sandbox = Giulia.Core.PathSandbox.new(resolved_path)
       opts = [sandbox: sandbox]
 
-      case Giulia.Tools.SearchCode.execute(%{"pattern" => pattern}, opts) do
+      params =
+        conn.query_params
+        |> Map.take(["file_pattern", "max_results"])
+        |> Map.put("pattern", pattern)
+
+      case Giulia.Tools.SearchCode.execute(params, opts) do
         {:ok, result} -> send_json(conn, 200, %{status: "ok", results: result})
         {:error, reason} -> send_json(conn, 400, %{error: inspect(reason)})
       end

@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 165 · v0.3.8 · 2026-08-06
+> **Document version**: Build 168 · v0.3.9 · 2026-12-04
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -55,7 +55,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker",
-  "version": "v0.3.8.165",
+  "version": "v0.3.9.168",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -2477,6 +2477,8 @@ Direct text pattern search across project source files. No LLM involved.
 |-----------|----------|-------------------------------------|
 | `pattern` | Yes      | Search pattern (alias: `q`)         |
 | `path`    | No       | Host-side project path (default: cwd) |
+| `file_pattern` | No  | File glob: `*.ex` (default), `*.exs`, or a brace list such as `*.{ex,exs}` |
+| `max_results`  | No  | Maximum number of matching lines returned (default: 20) |
 
 **Example:**
 
