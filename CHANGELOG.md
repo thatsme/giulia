@@ -4,7 +4,7 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
-## [Unreleased – Build 169] — 2026-12-07 — Behaviour, supervision and module-detail correctness
+## [0.3.10 – Build 169] — 2026-12-07 — Behaviour, supervision and module-detail correctness
 
 ### Fixed
 
