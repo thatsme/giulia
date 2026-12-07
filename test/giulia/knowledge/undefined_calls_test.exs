@@ -49,6 +49,25 @@ defmodule Giulia.Knowledge.UndefinedCallsTest do
       assert report.calls_checked > 0
     end
 
+    test "bitstring generators: segment types are not calls, the source is" do
+      report =
+        check([
+          {"lib/m.ex",
+           """
+           defmodule Proj.M do
+             def chunks(data, n) do
+               for <<block::binary-size(n) <- source(data)>>, into: <<>>, do: block
+             end
+
+             defp source(d), do: d
+           end
+           """}
+        ])
+
+      assert report.findings == []
+      assert report.calls_unverified == 0
+    end
+
     test "a missing local function is a finding with its source line" do
       report =
         check([

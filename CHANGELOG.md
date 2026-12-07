@@ -4,7 +4,7 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
-## [Unreleased – Build 176]
+## [Unreleased – Build 177]
 
 ### Added
 

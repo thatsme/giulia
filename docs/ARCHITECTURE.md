@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 176 · v0.3.10 · 2026-12-07
+> **Document version**: Build 177 · v0.3.10 · 2026-12-07
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against

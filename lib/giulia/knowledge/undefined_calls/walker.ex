@@ -203,12 +203,8 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
     end
   end
 
-  defp walk({:<<>>, _, segments}, scope, ctx, st) when is_list(segments) do
-    Enum.reduce(segments, st, fn
-      {:"::", _, [value, _type]}, acc -> walk(value, scope, ctx, acc)
-      segment, acc -> walk(segment, scope, ctx, acc)
-    end)
-  end
+  defp walk({:<<>>, _, segments}, scope, ctx, st) when is_list(segments),
+    do: Enum.reduce(segments, st, &walk_segment(&1, scope, ctx, &2))
 
   defp walk({{:., _, [_mod_ast, fname]}, _meta, args} = node, scope, ctx, st)
        when is_atom(fname) and is_list(args),
@@ -229,6 +225,16 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
     do: Enum.reduce(list, st, &walk(&1, scope, ctx, &2))
 
   defp walk(_literal_or_variable, _scope, _ctx, st), do: st
+
+  # A bitstring segment: the type after `::` (`binary-size(n)`) is not a
+  # call. A comprehension generator `<<x::binary-size(n) <- data>>` wraps
+  # the segment in `<-`.
+  defp walk_segment({:"::", _, [value, _type]}, scope, ctx, st), do: walk(value, scope, ctx, st)
+
+  defp walk_segment({:<-, _, [segment, source]}, scope, ctx, st),
+    do: walk(source, scope, ctx, walk_segment(segment, scope, ctx, st))
+
+  defp walk_segment(segment, scope, ctx, st), do: walk(segment, scope, ctx, st)
 
   # A call whose arity is `extra` more than its argument list (the
   # right-hand side of a pipe). Anything that is not a call is walked as is.
