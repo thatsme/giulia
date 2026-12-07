@@ -1,0 +1,494 @@
+defmodule Giulia.Knowledge.CallSites do
+  @moduledoc """
+  Every call site of a remote function — any module, including Elixir,
+  OTP and dependencies — with one argument resolved to its value where
+  the source allows.
+
+  Sites are found in the AST, so formatting does not matter: a piped call
+  (`x |> :ranch.procs(:connections)`, where the piped value is argument
+  0), a call split across lines, a call through an alias (`as:` included)
+  or `__MODULE__`. Whole module bodies are walked, so calls in `test`,
+  `setup` and `describe` blocks are found. Code inside `quote` is not a
+  call site of the module that contains it.
+
+  The argument at the requested position is resolved through literals,
+  aliases, `__MODULE__`, module attributes (`@name value` set earlier in
+  the module), variables bound earlier in the same function, `test` or
+  `setup` block (`name = expr`, latest binding), and tuples and lists of
+  those. Anything else is unresolved, with the reason: a function
+  parameter or test context, the result of a call, a variable bound by a
+  destructuring match, and so on. Unresolved sites are counted, so an
+  answer with unresolved arguments is not read as complete.
+
+  Patterns name the module as written in Elixir (`GenServer`,
+  `OpcUA.Server`) or Erlang (`:ranch`), then a function and an optional
+  arity: `:ranch.procs/2`, `:ranch.procs`, `:ranch.*`.
+  """
+
+  alias Giulia.AST.Extraction
+  alias Giulia.AST.LexicalScope
+
+  @def_types [:def, :defp, :defmacro, :defmacrop, :defguard, :defguardp]
+  @fresh_scope_calls [:test, :setup, :setup_all]
+  @typespec_attrs [:spec, :type, :typep, :opaque, :callback, :macrocallback, :doc, :moduledoc]
+  @max_depth 8
+
+  @type pattern :: %{module: String.t(), function: String.t(), arity: non_neg_integer() | nil}
+
+  @doc """
+  Parse a comma-separated list of patterns. Returns the patterns, or the
+  first one that does not parse.
+  """
+  @spec parse_patterns(String.t() | nil) :: {:ok, [pattern()]} | {:error, String.t()}
+  def parse_patterns(nil), do: {:error, "missing mfa"}
+
+  def parse_patterns(text) do
+    text
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.reduce_while({:ok, []}, fn raw, {:ok, acc} ->
+      case Regex.run(~r/^(:?[A-Za-z_][\w.]*?)\.([A-Za-z_][\w!?]*|\*)(?:\/(\d+))?$/, raw) do
+        [_, mod, fun] ->
+          {:cont, {:ok, [%{module: mod, function: fun, arity: nil} | acc]}}
+
+        [_, mod, fun, arity] ->
+          {:cont, {:ok, [%{module: mod, function: fun, arity: String.to_integer(arity)} | acc]}}
+
+        nil ->
+          {:halt, {:error, "invalid mfa pattern: #{raw}"}}
+      end
+    end)
+    |> case do
+      {:ok, []} -> {:error, "missing mfa"}
+      {:ok, patterns} -> {:ok, Enum.reverse(patterns)}
+      error -> error
+    end
+  end
+
+  @doc """
+  Call sites in an indexed project: every file in its index (`lib/`,
+  `test/` and the other scan roots), read from disk. `mfa` is a pattern
+  list for `parse_patterns/1`; `arg` the 0-based argument position
+  (default 0).
+  """
+  @spec check_project(String.t(), map()) :: {:ok, map()} | {:error, String.t()}
+  def check_project(project_path, params) do
+    with {:ok, patterns} <- parse_patterns(params["mfa"]),
+         {:ok, position} <- position(params["arg"]) do
+      sources =
+        project_path
+        |> Giulia.Context.Store.all_asts()
+        |> Map.keys()
+        |> Enum.sort()
+        |> Enum.flat_map(fn path ->
+          case File.read(path) do
+            {:ok, source} -> [{path, source}]
+            {:error, _} -> []
+          end
+        end)
+
+      {:ok, find(sources, patterns, position)}
+    end
+  end
+
+  defp position(nil), do: {:ok, 0}
+  defp position(n) when is_integer(n) and n >= 0, do: {:ok, n}
+
+  defp position(text) when is_binary(text) do
+    case Integer.parse(text) do
+      {n, ""} when n >= 0 -> {:ok, n}
+      _ -> {:error, "invalid arg position: #{text}"}
+    end
+  end
+
+  defp position(other), do: {:error, "invalid arg position: #{inspect(other)}"}
+
+  @doc """
+  Find the call sites matching `patterns` in `{path, source}` files,
+  resolving argument `position` (0-based). Each file is parsed in its own
+  task.
+  """
+  @spec find([{String.t(), String.t()}], [pattern()], non_neg_integer()) :: map()
+  def find(sources, patterns, position) do
+    results =
+      sources
+      |> Task.async_stream(&file_sites(&1, patterns, position),
+        max_concurrency: System.schedulers_online(),
+        timeout: 60_000,
+        on_timeout: :kill_task,
+        zip_input_on_exit: true
+      )
+      |> Enum.map(fn
+        {:ok, result} -> result
+        {:exit, {{path, _}, reason}} -> {:error, path, "analysis failed: #{inspect(reason)}"}
+      end)
+
+    {ok, failed} = Enum.split_with(results, &match?({:ok, _}, &1))
+    sites = ok |> Enum.flat_map(fn {:ok, s} -> s end) |> Enum.sort_by(&{&1.path, &1.line})
+    unresolved = Enum.reject(sites, & &1.argument.resolved)
+
+    %{
+      patterns: Enum.map(patterns, &pattern_label/1),
+      argument_position: position,
+      sites: sites,
+      total: length(sites),
+      resolved: length(sites) - length(unresolved),
+      unresolved: length(unresolved),
+      unresolved_by_reason:
+        unresolved |> Enum.frequencies_by(&reason_kind(&1.argument.reason)) |> Map.new(),
+      files_scanned: length(ok),
+      files_skipped: for({:error, path, reason} <- failed, do: %{path: path, reason: reason}),
+      notes: notes(unresolved, failed)
+    }
+  end
+
+  defp notes([], []), do: []
+
+  defp notes(unresolved, failed) do
+    a =
+      if unresolved == [],
+        do: [],
+        else: [
+          "#{length(unresolved)} sites have an argument that could not be resolved: the list of values is not complete."
+        ]
+
+    b =
+      if failed == [],
+        do: [],
+        else: [
+          "#{length(failed)} files could not be analysed (files_skipped); their sites are missing."
+        ]
+
+    a ++ b
+  end
+
+  defp reason_kind(reason), do: reason |> String.split(":", parts: 2) |> hd()
+
+  defp pattern_label(%{module: m, function: f, arity: nil}), do: "#{m}.#{f}"
+  defp pattern_label(%{module: m, function: f, arity: a}), do: "#{m}.#{f}/#{a}"
+
+  # ----------------------------------------------------------------------------
+
+  defp file_sites({path, source}, patterns, position) do
+    case Sourceror.parse_string(source) do
+      {:ok, ast} ->
+        lines = source |> String.split(["\r\n", "\n"]) |> List.to_tuple()
+        env = %{scope: LexicalScope.new(), attrs: %{}, vars: %{}, ctx: :module}
+        st = %{patterns: patterns, position: position, sites: [], path: path, lines: lines}
+        {_env, st} = walk_seq([ast], env, st)
+        {:ok, Enum.reverse(st.sites)}
+
+      {:error, _} ->
+        {:error, path, "parse_error"}
+    end
+  end
+
+  # Statements in order: directives, `@attr value` and `var = expr` extend
+  # the environment of the statements after them.
+  defp walk_seq(stmts, env, st) do
+    Enum.reduce(stmts, {env, st}, fn stmt, {env, st} ->
+      cond do
+        LexicalScope.directive?(stmt) ->
+          {%{env | scope: LexicalScope.apply_directive(stmt, env.scope)}, st}
+
+        match?({:@, _, [{name, _, [_]}]} when is_atom(name), stmt) ->
+          {:@, _, [{name, _, [value]}]} = stmt
+          {%{env | attrs: Map.put(env.attrs, name, {value, env})}, walk(value, env, st)}
+
+        match?({:=, _, [_, _]}, stmt) ->
+          {:=, _, [pattern, expr]} = stmt
+          {bind(pattern, expr, env), walk(expr, env, st)}
+
+        true ->
+          {env, walk(stmt, env, st)}
+      end
+    end)
+  end
+
+  defp walk({:quote, _, _}, _env, st), do: st
+
+  defp walk({:__block__, _, stmts}, env, st) when is_list(stmts) do
+    {_env, st} = walk_seq(stmts, env, st)
+    st
+  end
+
+  defp walk({kind, _, _} = node, env, st) when kind in [:defmodule, :defprotocol, :defimpl] do
+    case Extraction.module_frame(node, env.scope.module) do
+      {:ok, name, body} ->
+        walk(
+          body,
+          %{env | scope: %{env.scope | module: name}, attrs: %{}, vars: %{}, ctx: :module},
+          st
+        )
+
+      :skip ->
+        st
+    end
+  end
+
+  defp walk({def_type, _, [head | rest]}, env, st) when def_type in @def_types do
+    walk(rest, %{env | vars: params(head), ctx: :fn}, st)
+  end
+
+  defp walk({:@, _, [{attr, _, _}]}, _env, st) when attr in @typespec_attrs, do: st
+
+  defp walk({:|>, _, [lhs, rhs]}, env, st) do
+    st = walk(lhs, env, st)
+
+    case remote_call(rhs, env) do
+      {:ok, module, fun, args, meta} ->
+        st = maybe_site(st, module, fun, [lhs | args], meta, env, true, lhs)
+        walk(args, env, st)
+
+      :skip ->
+        walk(rhs, env, st)
+    end
+  end
+
+  defp walk({{:., _, [_mod, fun]}, _meta, args} = node, env, st)
+       when is_atom(fun) and is_list(args) do
+    case remote_call(node, env) do
+      {:ok, module, fun, args, meta} ->
+        st = maybe_site(st, module, fun, args, meta, env, false, nil)
+        walk(args, env, st)
+
+      :skip ->
+        walk(args, env, st)
+    end
+  end
+
+  # `test "name", context do ... end`, `setup ... do`: a new function body.
+  defp walk({call, _, args}, env, st) when call in @fresh_scope_calls and is_list(args) do
+    walk(args, %{env | vars: context_vars(args), ctx: :fn}, st)
+  end
+
+  defp walk({head, _meta, args}, env, st) when is_list(args) do
+    walk(args, env, walk(head, env, st))
+  end
+
+  defp walk({left, right}, env, st), do: walk(right, env, walk(left, env, st))
+  defp walk(list, env, st) when is_list(list), do: Enum.reduce(list, st, &walk(&1, env, &2))
+  defp walk(_other, _env, st), do: st
+
+  defp remote_call({{:., _, [mod_ast, fun]}, meta, args}, env)
+       when is_atom(fun) and is_list(args) do
+    case module_name(mod_ast, env) do
+      {:ok, module} -> {:ok, module, fun, args, meta}
+      :skip -> :skip
+    end
+  end
+
+  defp remote_call(_node, _env), do: :skip
+
+  defp maybe_site(st, module, fun, args, meta, env, piped?, piped_from) do
+    arity = length(args)
+
+    if Enum.any?(st.patterns, &matches?(&1, module, fun, arity)) do
+      line = Keyword.get(meta, :line, 0)
+      start_line = if piped_from, do: min(first_line(piped_from, line), line), else: line
+      end_line = get_in(meta, [:closing, :line]) || line
+
+      argument =
+        case Enum.at(args, st.position) do
+          nil -> %{resolved: false, reason: "absent: the call has #{arity} arguments"}
+          ast -> argument(resolve(ast, env, 0))
+        end
+
+      site = %{
+        path: st.path,
+        line: line,
+        start_line: start_line,
+        end_line: max(end_line, line),
+        call: "#{module}.#{fun}/#{arity}",
+        module: env.scope.module,
+        piped: piped?,
+        argument: argument,
+        text: text(st.lines, start_line, max(end_line, line))
+      }
+
+      %{st | sites: [site | st.sites]}
+    else
+      st
+    end
+  end
+
+  defp argument({:ok, value, via}), do: %{resolved: true, value: value, via: Enum.uniq(via)}
+  defp argument({:unresolved, reason}), do: %{resolved: false, reason: reason}
+
+  defp matches?(%{module: m, function: f, arity: a}, module, fun, arity) do
+    m == module and (f == "*" or f == Atom.to_string(fun)) and (a == nil or a == arity)
+  end
+
+  # ----------------------------------------------------------------------------
+  # Argument resolution
+
+  defp resolve(_ast, _env, depth) when depth > @max_depth,
+    do: {:unresolved, "too_deep: resolution exceeded #{@max_depth} steps"}
+
+  defp resolve({:__block__, _, [value]}, env, depth), do: resolve(value, env, depth)
+
+  defp resolve(value, _env, _depth) when is_atom(value) or is_number(value) or is_binary(value),
+    do: {:ok, inspect(value), ["literal"]}
+
+  defp resolve({:__aliases__, _, _} = ast, env, _depth) do
+    case module_name(ast, env) do
+      {:ok, name} -> {:ok, name, ["alias"]}
+      :skip -> {:unresolved, "dynamic_alias: #{source(ast)}"}
+    end
+  end
+
+  defp resolve({:__MODULE__, _, ctx}, env, _depth) when is_atom(ctx) do
+    if env.scope.module,
+      do: {:ok, env.scope.module, ["__MODULE__"]},
+      else: {:unresolved, "no_module: __MODULE__ outside a module"}
+  end
+
+  defp resolve({:@, _, [{name, _, ctx}]}, env, depth) when is_atom(name) and is_atom(ctx) do
+    case Map.fetch(env.attrs, name) do
+      {:ok, {value, attr_env}} -> with_via(resolve(value, attr_env, depth + 1), "@#{name}")
+      :error -> {:unresolved, "attribute: @#{name} is not set earlier in the module"}
+    end
+  end
+
+  defp resolve({name, _, ctx}, env, depth) when is_atom(name) and is_atom(ctx) do
+    case Map.get(env.vars, name) do
+      {:bound, expr, bind_env} -> with_via(resolve(expr, bind_env, depth + 1), "variable #{name}")
+      {:unresolved, reason} -> {:unresolved, reason}
+      nil -> {:unresolved, "unbound: variable #{name} has no binding in scope"}
+    end
+  end
+
+  defp resolve({:{}, _, elems}, env, depth) when is_list(elems),
+    do: resolve_all(elems, env, depth, "{", "}")
+
+  defp resolve({a, b}, env, depth), do: resolve_all([a, b], env, depth, "{", "}")
+  defp resolve(list, env, depth) when is_list(list), do: resolve_all(list, env, depth, "[", "]")
+
+  defp resolve(ast, _env, _depth), do: {:unresolved, "expression: #{source(ast)}"}
+
+  defp resolve_all(elems, env, depth, open, close) do
+    Enum.reduce_while(elems, {:ok, [], []}, fn elem, {:ok, values, via} ->
+      case resolve(elem, env, depth + 1) do
+        {:ok, v, more} -> {:cont, {:ok, values ++ [v], via ++ more}}
+        unresolved -> {:halt, unresolved}
+      end
+    end)
+    |> case do
+      {:ok, values, via} -> {:ok, open <> Enum.join(values, ", ") <> close, via}
+      unresolved -> unresolved
+    end
+  end
+
+  defp with_via({:ok, value, via}, step), do: {:ok, value, [step | via]}
+  defp with_via(unresolved, _step), do: unresolved
+
+  # ----------------------------------------------------------------------------
+  # Bindings
+
+  defp bind({name, _, ctx}, expr, env) when is_atom(name) and is_atom(ctx) and name != :_ do
+    %{env | vars: Map.put(env.vars, name, {:bound, expr, env})}
+  end
+
+  defp bind(pattern, _expr, env) do
+    names = pattern_vars(pattern)
+    reason = fn n -> {:unresolved, "destructured: variable #{n} is bound by a pattern match"} end
+    %{env | vars: Enum.reduce(names, env.vars, &Map.put(&2, &1, reason.(&1)))}
+  end
+
+  defp params({:when, _, [call | _]}), do: params(call)
+
+  defp params({_name, _, args}) when is_list(args) do
+    args
+    |> pattern_vars()
+    |> Map.new(&{&1, {:unresolved, "parameter: #{&1} is a function parameter"}})
+  end
+
+  defp params(_head), do: %{}
+
+  defp context_vars(args) do
+    args
+    |> Enum.reject(&is_list/1)
+    |> pattern_vars()
+    |> Map.new(&{&1, {:unresolved, "parameter: #{&1} comes from the test context"}})
+  end
+
+  defp pattern_vars(ast) do
+    {_ast, names} =
+      Macro.prewalk(ast, [], fn
+        {:^, _, _}, acc ->
+          {:pinned, acc}
+
+        {name, _, ctx} = node, acc
+        when is_atom(name) and is_atom(ctx) and name not in [:_, :__MODULE__] ->
+          if String.starts_with?(Atom.to_string(name), "_"),
+            do: {node, acc},
+            else: {node, [name | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    Enum.uniq(names)
+  end
+
+  # ----------------------------------------------------------------------------
+
+  defp module_name({:__aliases__, _, parts}, env) when is_list(parts) do
+    if Enum.all?(parts, &(is_atom(&1) or match?({:__MODULE__, _, _}, &1))) do
+      name =
+        parts
+        |> Enum.map(fn
+          {:__MODULE__, _, _} -> "__MODULE__"
+          part -> Atom.to_string(part)
+        end)
+        |> Enum.join(".")
+
+      {:ok, LexicalScope.expand(name, env.scope)}
+    else
+      :skip
+    end
+  end
+
+  defp module_name({:__MODULE__, _, _}, %{scope: %{module: m}}) when is_binary(m), do: {:ok, m}
+  defp module_name({:__block__, _, [atom]}, env) when is_atom(atom), do: module_name(atom, env)
+
+  defp module_name(atom, _env) when is_atom(atom) and atom not in [nil, true, false] do
+    case Atom.to_string(atom) do
+      "Elixir." <> name -> {:ok, name}
+      name -> {:ok, ":" <> name}
+    end
+  end
+
+  defp module_name(_ast, _env), do: :skip
+
+  defp first_line(ast, default) do
+    {_ast, line} =
+      Macro.prewalk(ast, default, fn
+        {_, meta, _} = node, acc when is_list(meta) ->
+          case Keyword.get(meta, :line) do
+            l when is_integer(l) and l < acc -> {node, l}
+            _ -> {node, acc}
+          end
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    line
+  end
+
+  defp text(lines, from, to) when from > 0 and to <= tuple_size(lines) do
+    from..to
+    |> Enum.map(&String.trim(elem(lines, &1 - 1)))
+    |> Enum.join(" ")
+  end
+
+  defp text(_lines, _from, _to), do: ""
+
+  defp source(ast) do
+    ast |> Sourceror.to_string() |> String.replace(~r/\s+/, " ") |> String.slice(0, 80)
+  rescue
+    _ -> "unprintable"
+  end
+end

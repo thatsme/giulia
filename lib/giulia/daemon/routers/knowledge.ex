@@ -756,6 +756,50 @@ defmodule Giulia.Daemon.Routers.Knowledge do
   end
 
   # -------------------------------------------------------------------
+  # GET /api/knowledge/call_sites — call sites of any remote function
+  # -------------------------------------------------------------------
+  @skill %{
+    intent:
+      "List every call site of a library, OTP or project function (any formatting: piped, " <>
+        "split, aliased) with an argument resolved to its value",
+    endpoint: "GET /api/knowledge/call_sites",
+    params: %{
+      path: %{required: true, in: "query", doc: "Absolute project path"},
+      mfa: %{
+        required: true,
+        in: "query",
+        format: ":ranch.procs/2 | :ranch.procs | :ranch.* | GenServer.call/2 (comma-separated)",
+        doc: "Remote function patterns"
+      },
+      arg: %{required: false, in: "query", doc: "0-based argument position to resolve (default 0)"}
+    },
+    returns:
+      "JSON %{sites: [%{path, line, start_line, end_line, call, module, piped, argument: " <>
+        "%{resolved, value, via} | %{resolved: false, reason}, text}], total, resolved, unresolved, " <>
+        "unresolved_by_reason, files_scanned, files_skipped, notes, schema_version}",
+    notes:
+      "Arguments resolve through literals, aliases (as:), __MODULE__, module attributes, " <>
+        "variables bound earlier in the same function/test/setup block, and tuples/lists of those. " <>
+        "unresolved > 0 means the list of values is not complete.",
+    category: "knowledge"
+  }
+  get "/call_sites" do
+    case Giulia.Daemon.Edge.resolve_ready(conn.query_params) do
+      {:error, :missing_path} ->
+        send_json(conn, 400, %{error: "Missing required query param: path"})
+
+      {:not_ready, info} ->
+        send_not_ready(conn, info)
+
+      {:ok, project_path} ->
+        case Giulia.Knowledge.Facade.call_sites(project_path, conn.query_params) do
+          {:ok, result} -> send_json(conn, 200, result)
+          {:error, message} -> send_json(conn, 400, %{error: message})
+        end
+    end
+  end
+
+  # -------------------------------------------------------------------
   # GET /api/knowledge/undefined_calls — calls to functions that do not exist
   # -------------------------------------------------------------------
   @skill %{

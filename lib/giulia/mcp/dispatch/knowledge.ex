@@ -256,6 +256,15 @@ defmodule Giulia.MCP.Dispatch.Knowledge do
     end
   end
 
+  @spec call_sites(map()) :: {:ok, term()} | {:error, String.t()}
+  def call_sites(args) do
+    case Giulia.Daemon.Edge.resolve_ready(args) do
+      {:error, :missing_path} -> {:error, "Missing required parameter: path"}
+      {:not_ready, info} -> {:error, Giulia.Daemon.Edge.not_ready_message(info)}
+      {:ok, path} -> Giulia.Knowledge.Facade.call_sites(path, args)
+    end
+  end
+
   @spec undefined_calls(map()) :: {:ok, term()} | {:error, String.t()}
   def undefined_calls(args) do
     case Giulia.Daemon.Edge.resolve_ready(args) do

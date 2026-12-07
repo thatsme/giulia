@@ -221,6 +221,25 @@ defmodule Giulia.MCP.RestMcpParityTest do
     end
   end
 
+  describe "call_sites — REST/MCP parity through facade" do
+    test "ready: identical body" do
+      rest = rest_get("/api/knowledge/call_sites", path: @project_path, mfa: "GenServer.call")
+
+      assert {:ok, mcp} =
+               Dispatch.Knowledge.call_sites(%{"path" => @project_path, "mfa" => "GenServer.call"})
+
+      assert rest == mcp |> Jason.encode!() |> Jason.decode!()
+      assert rest["total"] > 0
+    end
+
+    test "an invalid pattern is the same error on both protocols" do
+      assert {:error, "invalid mfa pattern: nope"} =
+               Dispatch.Knowledge.call_sites(%{"path" => @project_path, "mfa" => "nope"})
+
+      assert rest_status("/api/knowledge/call_sites", path: @project_path, mfa: "nope") == 400
+    end
+  end
+
   describe "undefined_calls — REST/MCP parity through facade" do
     test "ready: identical body" do
       rest = rest_get("/api/knowledge/undefined_calls", path: @project_path)

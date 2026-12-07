@@ -155,6 +155,22 @@ defmodule Giulia.Knowledge.Facade do
   end
 
   # ===========================================================================
+  # call_sites — call sites of any remote function, argument resolved
+  # ===========================================================================
+
+  @doc """
+  Call sites of the functions matching `mfa` (`Giulia.Knowledge.CallSites`),
+  with argument `arg` (default 0) resolved where the source allows.
+  `{:error, message}` for a missing or invalid `mfa` or `arg`.
+  """
+  @spec call_sites(String.t(), map()) :: {:ok, map()} | {:error, String.t()}
+  def call_sites(path, params) do
+    with {:ok, result} <- Giulia.Knowledge.CallSites.check_project(path, params) do
+      {:ok, Map.put(result, :schema_version, Giulia.Persistence.Store.schema_version())}
+    end
+  end
+
+  # ===========================================================================
   # undefined_calls — calls whose target function does not exist
   # ===========================================================================
 
