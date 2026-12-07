@@ -23,11 +23,16 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
 
   Alongside the calls the walk records per-module facts that define
   functions the definition index does not list: `use`, `@before_compile`,
-  `defstruct`/`defexception`, `defprotocol`, `defimpl` and `@callback`.
+  `defstruct`/`defexception`, `defprotocol`, `defimpl` and `@callback`;
+  and what each project module injects when used: the contributions
+  (`Giulia.Knowledge.UndefinedCalls.Using`) of the `quote` bodies of its
+  `defmacro __using__` and `defmacro __before_compile__`, and of the
+  `using` blocks of an `ExUnit.CaseTemplate`.
   """
 
   alias Giulia.AST.Extraction
   alias Giulia.AST.LexicalScope
+  alias Giulia.Knowledge.UndefinedCalls.Using
 
   @def_types [:def, :defp, :defmacro, :defmacrop, :defguard, :defguardp, :defdelegate]
   @module_kinds [:defmodule, :defprotocol, :defimpl]
@@ -51,7 +56,11 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
           uses: [String.t()],
           before_compile: [String.t()],
           struct: boolean(),
-          callbacks: boolean()
+          callbacks: boolean(),
+          using: [Using.contribution()],
+          using_quoteless: boolean(),
+          before_compile_defs: [Using.contribution()],
+          template_using: [Using.contribution()]
         }
 
   @type result :: %{
@@ -59,7 +68,8 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
           scopes: %{
             non_neg_integer() => %{imports: [LexicalScope.import_spec()], uses: [String.t()]}
           },
-          modules: %{String.t() => module_facts()}
+          modules: %{String.t() => module_facts()},
+          use_opts: %{String.t() => String.t() | nil}
         }
 
   @doc """
@@ -69,13 +79,14 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
   """
   @spec walk(Macro.t()) :: result()
   def walk(ast) do
-    {_scope, st} =
-      walk_seq([ast], LexicalScope.new(), :module, %{calls: [], scopes: %{}, modules: %{}})
+    initial = %{calls: [], scopes: %{}, modules: %{}, use_opts: %{}}
+    {_scope, st} = walk_seq([ast], LexicalScope.new(), :module, initial)
 
     %{
       calls: Enum.reverse(st.calls),
       scopes: Map.new(st.scopes, fn {scope, id} -> {id, scope} end),
-      modules: st.modules
+      modules: st.modules,
+      use_opts: st.use_opts
     }
   end
 
@@ -86,7 +97,8 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
       cond do
         LexicalScope.directive?(stmt) ->
           next = LexicalScope.apply_directive(stmt, sc)
-          {next, note_uses(acc, sc, next, ctx)}
+          acc = acc |> note_uses(sc, next, ctx) |> note_use_opts(stmt, sc, next)
+          {next, acc}
 
         true ->
           acc = walk(stmt, sc, ctx, acc)
@@ -113,9 +125,26 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
     end
   end
 
-  defp walk({def_type, _, [head | rest]}, scope, _ctx, st) when def_type in @def_types do
+  defp walk({def_type, _, [head | rest]}, scope, ctx, st) when def_type in @def_types do
+    st = note_injecting_macro(def_type, head, rest, scope, ctx, st)
     st = walk_head(head, scope, st)
     walk(rest, scope, :fn, st)
+  end
+
+  # `using do ... end` in an ExUnit.CaseTemplate.
+  defp walk({:using, _, args} = node, scope, :module, st) when is_list(args) do
+    st =
+      if "ExUnit.CaseTemplate" in scope.uses do
+        contributions = quote_contributions(args, scope)
+
+        update_module(st, scope.module, fn facts ->
+          %{facts | template_using: facts.template_using ++ contributions}
+        end)
+      else
+        st
+      end
+
+    walk_local_call(node, 0, scope, :module, st)
   end
 
   defp walk({:@, _, [{attr, _, args}]}, scope, ctx, st) when is_atom(attr) do
@@ -316,6 +345,77 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
     %{st | calls: [call | st.calls], scopes: scopes}
   end
 
+  defp note_injecting_macro(:defmacro, head, rest, scope, :module, st) do
+    case macro_name(head) do
+      :__using__ ->
+        contributions = quote_contributions(rest, scope)
+
+        update_module(st, scope.module, fn facts ->
+          %{
+            facts
+            | using: facts.using ++ contributions,
+              using_quoteless: facts.using_quoteless or contributions == []
+          }
+        end)
+
+      :__before_compile__ ->
+        contributions = quote_contributions(rest, scope)
+
+        update_module(st, scope.module, fn facts ->
+          %{facts | before_compile_defs: facts.before_compile_defs ++ contributions}
+        end)
+
+      _ ->
+        st
+    end
+  end
+
+  defp note_injecting_macro(_def_type, _head, _rest, _scope, _ctx, st), do: st
+
+  defp macro_name({:when, _, [call | _]}), do: macro_name(call)
+  defp macro_name({name, _, _}) when is_atom(name), do: name
+  defp macro_name(_), do: nil
+
+  # Contributions of every `quote` body under `ast` (not nested quotes).
+  defp quote_contributions(ast, scope) do
+    {_ast, bodies} =
+      Macro.prewalk(ast, [], fn
+        {:quote, _, args}, acc when is_list(args) -> {:quoted, [quote_body(args) | acc]}
+        node, acc -> {node, acc}
+      end)
+
+    bodies
+    |> Enum.reverse()
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&Using.from_quote(&1, scope, scope.module))
+  end
+
+  defp quote_body(args) do
+    case List.last(args) do
+      kw when is_list(kw) ->
+        Enum.find_value(kw, fn
+          {key, body} -> if unwrap(key) == :do, do: body
+          _ -> nil
+        end)
+
+      _ ->
+        nil
+    end
+  end
+
+  # The option expression of each `use`, by used module (first seen).
+  defp note_use_opts(st, {:use, _, _} = stmt, before, after_directive) do
+    case {after_directive.uses -- before.uses, Extraction.directive_info(stmt)} do
+      {[module], {:ok, info}} ->
+        %{st | use_opts: Map.put_new(st.use_opts, module, Map.get(info, :opts))}
+
+      _ ->
+        st
+    end
+  end
+
+  defp note_use_opts(st, _stmt, _before, _after), do: st
+
   # `use` at module level also defines functions in that module.
   defp note_uses(st, before, after_directive, :module) when is_binary(before.module) do
     case after_directive.uses -- before.uses do
@@ -345,7 +445,11 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
         uses: [],
         before_compile: [],
         struct: false,
-        callbacks: false
+        callbacks: false,
+        using: [],
+        using_quoteless: false,
+        before_compile_defs: [],
+        template_using: []
       })
 
     %{st | modules: Map.put(st.modules, name, fun.(facts))}

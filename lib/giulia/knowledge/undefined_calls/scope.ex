@@ -66,6 +66,23 @@ defmodule Giulia.Knowledge.UndefinedCalls.Scope do
     end)
   end
 
+  @doc """
+  Add function definitions (`Giulia.AST.Extraction` function maps, each
+  with its `:module`) to a definition table.
+  """
+  @spec add_functions(%{String.t() => entry()}, [map()]) :: %{String.t() => entry()}
+  def add_functions(table, functions), do: Enum.reduce(functions, table, &add_function/2)
+
+  @doc "Replace one gap of `module` by `replacement` gaps (absent gaps are only added)."
+  @spec replace_gap(%{String.t() => entry()}, String.t(), gap(), [gap()]) :: %{
+          String.t() => entry()
+        }
+  def replace_gap(table, module, gap, replacement) do
+    Map.update(table, module, %{empty_entry() | gaps: replacement}, fn entry ->
+      %{entry | gaps: Enum.uniq(List.delete(entry.gaps, gap) ++ replacement)}
+    end)
+  end
+
   defp empty_entry do
     %{
       defs: Map.new([{:__info__, 1}, {:module_info, 0}, {:module_info, 1}], &{&1, :public}),

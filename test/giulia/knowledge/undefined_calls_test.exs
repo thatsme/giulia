@@ -152,21 +152,38 @@ defmodule Giulia.Knowledge.UndefinedCallsTest do
       assert calls(report) == ["b/1"]
     end
 
-    test "a non-project import without a literal only: makes the call unverified" do
+    test "Elixir/OTP imports resolve through their exports, which are complete" do
       report =
         check([
           {"lib/m.ex",
            """
            defmodule Proj.M do
              import Bitwise
-             import ExUnit.CaptureLog, only: [capture_log: 1]
-             def r, do: {band(1, 2), capture_log(fn -> :ok end)}
+             import :math, only: [pi: 0]
+             def r, do: {band(1, 2), pi(), bnope(1)}
+           end
+           """}
+        ])
+
+      assert [%{call: "bnope/1", reason: "no function named bnope"}] = report.findings
+      assert report.calls_unverified == 0
+    end
+
+    test "a dependency import is unverified unless its only: is literal" do
+      report =
+        check([
+          {"lib/m.ex",
+           """
+           defmodule Proj.M do
+             import Jason
+             import Plug.Conn, only: [put_status: 2]
+             def r(c), do: {encode!(1), put_status(c, 200)}
            end
            """}
         ])
 
       assert report.findings == []
-      assert %{"import Bitwise" => %{calls: 1, only_cause: 1}} = reasons(report)
+      assert %{"import Jason" => %{calls: 1, only_cause: 1}} = reasons(report)
       assert report.calls_unverified == 1
     end
 
@@ -192,37 +209,32 @@ defmodule Giulia.Knowledge.UndefinedCallsTest do
   end
 
   describe "gaps" do
-    test "use makes otherwise unknown calls unverified, never findings" do
+    test "use of a dependency makes otherwise unknown calls unverified, never findings" do
       report =
         check([
-          {"test/m_test.exs",
+          {"lib/r.ex",
            """
-           defmodule Proj.MTest do
-             use ExUnit.Case, async: true
-
-             describe "x" do
-               test "y" do
-                 assert 1 == 1
-               end
-             end
+           defmodule Proj.Router do
+             use Plug.Router
+             plug(:match)
            end
            """}
         ])
 
       assert report.findings == []
-      assert %{"use ExUnit.Case" => %{calls: 3, only_cause: 3}} = reasons(report)
+      assert %{"use Plug.Router" => %{calls: 1, only_cause: 1}} = reasons(report)
       assert Enum.any?(report.notes, &(&1 =~ "not clean"))
     end
 
-    test "a remote call into a module that uses something is unverified" do
+    test "a remote call into a module that uses a dependency is unverified" do
       report =
         check([
-          {"lib/s.ex", "defmodule Proj.S do\n  use GenServer\nend\n"},
-          {"lib/m.ex", "defmodule Proj.M do\n  def r, do: Proj.S.child_spec([])\nend\n"}
+          {"lib/s.ex", "defmodule Proj.S do\n  use Plug.Builder\nend\n"},
+          {"lib/m.ex", "defmodule Proj.M do\n  def r, do: Proj.S.call(1, 2)\nend\n"}
         ])
 
       assert report.findings == []
-      assert %{"use GenServer" => %{calls: 1}} = reasons(report)
+      assert %{"use Plug.Builder" => %{calls: 1}} = reasons(report)
     end
 
     test "computed definitions make calls unverified" do
@@ -242,7 +254,7 @@ defmodule Giulia.Knowledge.UndefinedCallsTest do
       assert %{"computed_def Proj.C" => %{calls: 2}} = reasons(report)
     end
 
-    test "@before_compile makes unknown calls unverified" do
+    test "@before_compile of an unknown module makes unknown calls unverified" do
       report =
         check([
           {"lib/m.ex",
@@ -260,11 +272,215 @@ defmodule Giulia.Knowledge.UndefinedCallsTest do
     test "a gap in an unrelated module does not hide a finding" do
       report =
         check([
-          {"lib/s.ex", "defmodule Proj.S do\n  use GenServer\nend\n"},
+          {"lib/s.ex", "defmodule Proj.S do\n  use Plug.Builder\nend\n"},
           {"lib/m.ex", "defmodule Proj.M do\n  def r, do: gone()\nend\n"}
         ])
 
       assert calls(report) == ["gone/0"]
+    end
+  end
+
+  describe "use expansion" do
+    test "use ExUnit.Case brings test, describe, setup, assertions; a missing call is a finding" do
+      report =
+        check([
+          {"test/m_test.exs",
+           """
+           defmodule Proj.MTest do
+             use ExUnit.Case, async: true
+             import ExUnit.CaptureLog
+
+             setup do
+               {:ok, x: 1}
+             end
+
+             describe "x" do
+               test "y", %{x: x} do
+                 assert x == 1
+                 refute capture_log(fn -> :ok end) == "boom"
+                 gone(x)
+               end
+             end
+           end
+           """}
+        ])
+
+      assert [%{call: "gone/1", line: 13, path: "test/m_test.exs"}] = report.findings
+      assert report.calls_unverified == 0
+    end
+
+    test "use GenServer defines child_spec/1 and the default callbacks" do
+      report =
+        check([
+          {"lib/s.ex", "defmodule Proj.S do\n  use GenServer\nend\n"},
+          {"lib/m.ex",
+           "defmodule Proj.M do\n  def r, do: {Proj.S.child_spec([]), Proj.S.terminate(1, 2), Proj.S.nope()}\nend\n"}
+        ])
+
+      assert calls(report) == ["Proj.S.nope/0"]
+    end
+
+    @dsl """
+    defmodule Proj.DSL do
+      alias Proj.Util
+
+      defmacro __using__(_opts) do
+        quote do
+          import Util
+          import unquote(__MODULE__)
+          def injected, do: :ok
+        end
+      end
+
+      def dsl_helper, do: :ok
+    end
+    """
+
+    test "a project __using__ brings its imports and definitions (alias hygiene, unquote(__MODULE__))" do
+      report =
+        check([
+          {"lib/util.ex", @util},
+          {"lib/dsl.ex", @dsl},
+          {"lib/user.ex",
+           """
+           defmodule Proj.User do
+             use Proj.DSL
+             def r, do: {a(1), dsl_helper(), injected(), nope()}
+           end
+           """},
+          {"lib/m.ex", "defmodule Proj.M do\n  def r, do: Proj.User.injected()\nend\n"}
+        ])
+
+      assert calls(report) == ["nope/0"]
+      assert report.calls_unverified == 0
+    end
+
+    test "a project ExUnit.CaseTemplate brings ExUnit.Case and its using blocks" do
+      report =
+        check([
+          {"lib/util.ex", @util},
+          {"test/support/case.ex",
+           """
+           defmodule Proj.Case do
+             use ExUnit.CaseTemplate
+
+             using do
+               quote do
+                 import Proj.Util
+               end
+             end
+           end
+           """},
+          {"test/t_test.exs",
+           """
+           defmodule Proj.TTest do
+             use Proj.Case
+             test "t" do
+               assert a(1) == 1
+               gone()
+             end
+           end
+           """}
+        ])
+
+      assert calls(report) == ["gone/0"]
+      assert report.calls_unverified == 0
+    end
+
+    test "a __using__ without quote, or with a statement-level unquote, is a gap" do
+      report =
+        check([
+          {"lib/web.ex",
+           """
+           defmodule Proj.Web do
+             def controller, do: quote(do: import(Proj.Util))
+             defmacro __using__(which), do: apply(__MODULE__, which, [])
+           end
+           """},
+          {"lib/dyn.ex",
+           """
+           defmodule Proj.Dyn do
+             defmacro __using__(opts) do
+               quote do
+                 unquote(opts[:extra])
+               end
+             end
+           end
+           """},
+          {"lib/u.ex",
+           """
+           defmodule Proj.U1 do
+             use Proj.Web, :controller
+             def r, do: x()
+           end
+
+           defmodule Proj.U2 do
+             use Proj.Dyn
+             def r, do: y()
+           end
+           """}
+        ])
+
+      assert report.findings == []
+
+      assert %{"use Proj.Web" => %{calls: 1}, "unquote_in_using Proj.Dyn" => %{calls: 1}} =
+               reasons(report)
+    end
+
+    test "a project @before_compile hook brings its definitions" do
+      report =
+        check([
+          {"lib/hooks.ex",
+           """
+           defmodule Proj.Hooks do
+             defmacro __before_compile__(_env) do
+               quote do
+                 def injected, do: :ok
+               end
+             end
+           end
+           """},
+          {"lib/m.ex",
+           """
+           defmodule Proj.M do
+             @before_compile Proj.Hooks
+             def r, do: {injected(), nope()}
+           end
+           """}
+        ])
+
+      assert calls(report) == ["nope/0"]
+    end
+
+    test "a failed expansion marks the module incomplete, never skips it silently" do
+      failing = fn
+        "ExUnit.Case", _opts, _timeout ->
+          {:error, "timed out after 5000 ms"}
+
+        name, opts, timeout ->
+          Giulia.Knowledge.UndefinedCalls.Using.expand_stdlib(name, opts, timeout)
+      end
+
+      source = "defmodule Proj.MTest do
+  use ExUnit.Case
+  test \"t\" do
+    gone()
+  end
+end
+"
+      report = UndefinedCalls.check_sources([{"test/m_test.exs", source}], expand_stdlib: failing)
+
+      assert report.findings == []
+
+      assert [%{reason: "use_expansion_failed", count: 1, sample: ["Proj.MTest"]}] =
+               report.skipped
+
+      assert report.modules_skipped == 1
+      assert Enum.any?(report.notes, &(&1 =~ "incomplete"))
+
+      reasons = Enum.map(report.unverified, & &1.reason)
+      assert "use_expansion_failed ExUnit.Case (timed out after 5000 ms)" in reasons
+      assert report.calls_unverified == 2
     end
   end
 
