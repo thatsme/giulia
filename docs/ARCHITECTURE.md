@@ -29,7 +29,7 @@ memory across invocations.
  +-----------------------------+
  |   giulia-worker  :4000      |
  |   (Bandit + Plug.Router)    |
- |   88 API endpoints          |
+ |   92 API endpoints          |
  |   MCP server (/mcp)         |
  +-----------------------------+
 ```
@@ -60,8 +60,8 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 |  | - Semantic search           |    | - Burst detection         | |
 |  | - EmbeddingServing          |    | - High-frequency runtime  | |
 |  | - Inference engine          |    |   snapshots               | |
-|  | - 88 API endpoints          |    | - Performance profiling   | |
-|  | - MCP server (75 tools)     |    |                           | |
+|  | - 92 API endpoints          |    | - Performance profiling   | |
+|  | - MCP server (79 tools)     |    |                           | |
 |  | - CubDB persistence         |    | Skips:                    | |
 |  | - ArcadeDB L3 snapshots     |    |  EmbeddingServing (~90MB) | |
 |  |                             |    |  Inference pools           | |

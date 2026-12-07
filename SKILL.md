@@ -24,7 +24,7 @@ Giulia supports two access methods:
 | **REST API** | `http://localhost:4000/api/*` | None | curl, scripts, direct HTTP clients |
 | **MCP** | `http://localhost:4000/mcp` | Bearer token (`GIULIA_MCP_KEY`) | Claude Code, AI assistants with MCP support |
 
-**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token. In Claude Code, run `/mcp` to connect. All 74 skill endpoints become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
+**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token. In Claude Code, run `/mcp` to connect. All 79 skill endpoints (the 82 `@skill` routes minus 3 HTML/SSE ones) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
 
 **MCP tool naming:** `GET /api/knowledge/stats` → tool name `knowledge_stats`. Strip method, strip `/api/`, replace `/` with `_`.
 
@@ -36,7 +36,7 @@ Every endpoint carries a `@skill` annotation. Instead of memorizing routes, disc
 
 | Intent | Endpoint | Returns |
 |--------|----------|---------|
-| List all skills | `GET /api/discovery/skills` | All 74 skills with intent, endpoint, params, returns, category |
+| List all skills | `GET /api/discovery/skills` | All 82 skills with intent, endpoint, params, returns, category |
 | Filter by category | `GET /api/discovery/skills?category=knowledge` | Skills in one category |
 | List categories | `GET /api/discovery/categories` | All 9 categories with endpoint counts |
 | Search by keyword | `GET /api/discovery/search?q=blast+radius` | Skills matching keyword in intent |
@@ -83,7 +83,7 @@ Use these to inspect modules, functions, types, and dependencies before making c
 | Semantic search | `GET /api/search/semantic?path=P&concept=Q&top_k=N` | Top N modules + functions ranked by cosine similarity to concept Q (Bumblebee embeddings) |
 | Semantic index status | `GET /api/search/semantic/status?path=P` | Module/function vector counts, availability |
 | What X depends on | `GET /api/knowledge/dependencies?path=P&module=X` | Upstream dependencies |
-| Index status | `GET /api/index/status?path=P` | State (`idle` / `scanning` / `empty`), file count, last scan time, cache_status, merkle_root. `empty` means the scan completed but found zero source files — wrong path or over-aggressive ignore rules. |
+| Index status | `GET /api/index/status?path=P` | State (`idle` / `scanning` / `empty`), file count, last scan time, cache_status, merkle_root, compile_coverage (paths `MIX_ENV=dev` compiles that the daemon's `MIX_ENV=test` compile leaves out). `empty` means the scan completed but found zero source files — wrong path or over-aggressive ignore rules. |
 
 ### 2. Analyzing Impact
 
@@ -110,6 +110,8 @@ Use these BEFORE modifying any shared module. They reveal the blast radius.
 | Pre-impact check | `POST /api/knowledge/pre_impact_check` | Risk analysis for rename/remove operations — callers, risk score, phased migration plan, hub warnings. Body: `{"path":"P","module":"M","action":"rename_function\|remove_function\|rename_module","target":"func/arity","new_name":"new"}`. When external-tool enrichments are ingested, each `affected_callers[*]` entry also carries `:enrichments` (per-tool findings, capped: errors uncapped, top-3 warnings/caller, drop info, per-response cap of 30 dedup'd by `{check, severity}`) |
 | Heatmap | `GET /api/knowledge/heatmap?path=P` | All modules scored 0-100 by composite health (centrality 30%, complexity 25%, test coverage 25%, coupling 20%) — zones: red >=60, yellow >=30, green <30 |
 | Unprotected hubs | `GET /api/knowledge/unprotected_hubs?path=P&hub_threshold=3&spec_threshold=0.5` | Hub modules (in-degree >= threshold) with low spec/doc coverage — severity: red (<50% specs), yellow (<80% specs). Merges centrality with type safety gaps |
+| Undefined calls | `GET /api/knowledge/undefined_calls?path=P` | Calls to functions that do not exist (undefined, wrong arity, private). Compiled files are checked by xref, the rest from source with `use`/`@before_compile` expanded. Calls that cannot be verified are grouped by cause (`calls`, `only_cause`); empty `findings` with `calls_unverified > 0` is not a clean result. Each finding and file names its route (`compiled` or `source`) |
+| Call sites | `GET /api/knowledge/call_sites?path=P&mfa=:ranch.*,GenServer.call/2&arg=0` | Every call site of a remote function (project, dependency, Elixir, OTP) in any formatting — piped, split, aliased — with argument `arg` resolved through aliases, `__MODULE__`, module attributes and block-local variables, or reported unresolved with a reason and counted |
 | Struct lifecycle | `GET /api/knowledge/struct_lifecycle?path=P&struct=Module.Name` | Data flow tracing per struct: which modules create/consume it, logic leaks (non-defining modules that use the struct). Optional `struct` filter |
 | Semantic duplicates | `GET /api/knowledge/duplicates?path=P&threshold=0.85&max=20[&relevance=high\|medium\|all]` | Clusters of semantically similar functions (cosine similarity >= threshold on Bumblebee embeddings). Returns connected components with avg similarity. Optional `?relevance=` shorthand (v0.3.8+) tightens the threshold (`high` → 0.95, `medium` → 0.90); a user-supplied `threshold` higher than the bucket wins (relevance can only tighten, never loosen). Requires EmbeddingServing |
 | Unified audit | `GET /api/knowledge/audit?path=P` | Combines all 4 Principal Consultant features: unprotected hubs + struct lifecycle + semantic duplicates + behaviour integrity (enriched with optional/heuristic fields). Single call for comprehensive project health report |

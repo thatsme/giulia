@@ -696,7 +696,7 @@ curl "http://localhost:4000/api/index/complexity?path=C:/Development/GitHub/Giul
 
 ## Knowledge
 
-Property Graph topology analysis endpoints. Managed by `Giulia.Daemon.Routers.Knowledge`. This is the largest category with 27 endpoints.
+Property Graph topology analysis endpoints. Managed by `Giulia.Daemon.Routers.Knowledge`. This is the largest category with 31 endpoints.
 
 All GET endpoints require `?path=P` in the query string.
 
@@ -3276,7 +3276,7 @@ The MCP server only starts if `GIULIA_MCP_KEY` is set. Without it, `/mcp` return
 
 ### How It Works
 
-The 78 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus 3 HTML/SSE endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 75 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
+The 82 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus 3 HTML/SSE endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 79 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
 
 **Tool naming convention** — endpoint path maps to tool name:
 
@@ -3332,7 +3332,7 @@ Five resource templates are available via the `giulia://` URI scheme:
 
 HTML pages (`/api/monitor`, `/api/monitor/graph`) and SSE streams (`/api/monitor/stream`) are excluded from MCP — they are not compatible with the tool call/response model.
 
-The gap between the 88 REST endpoints and the 75 MCP tools is the 10 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus these 3 HTML/SSE endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
+The gap between the 92 REST endpoints and the 79 MCP tools is the 10 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus these 3 HTML/SSE endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
 
 ---
 
@@ -3342,7 +3342,7 @@ The gap between the 88 REST endpoints and the 75 MCP tools is the 10 core endpoi
 |--------------|-------|-----------------------|
 | Core         | 10    | `/health`, `/api/*`   |
 | Index        | 10    | `/api/index/*`        |
-| Knowledge    | 27    | `/api/knowledge/*`    |
+| Knowledge    | 31    | `/api/knowledge/*`    |
 | Intelligence | 6     | `/api/intelligence/*`, `/api/briefing/*`, `/api/brief/*`, `/api/plan/*` |
 | Runtime      | 16    | `/api/runtime/*`      |
 | Search       | 3     | `/api/search/*`       |
@@ -3350,7 +3350,7 @@ The gap between the 88 REST endpoints and the 75 MCP tools is the 10 core endpoi
 | Approval     | 2     | `/api/approval/*`     |
 | Monitor      | 7     | `/api/monitor/*`      |
 | Discovery    | 4     | `/api/discovery/*`    |
-| MCP          | 75    | `/mcp` (tools) + `giulia://` (resources) |
-| **Total**    | **88 REST + 75 MCP tools** |                |
+| MCP          | 79    | `/mcp` (tools) + `giulia://` (resources) |
+| **Total**    | **92 REST + 79 MCP tools** |                |
 
-Note: The 88 REST total includes 10 core endpoints defined in the Endpoint module. The 9 sub-routers contribute 78 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 75 MCP tools are auto-generated from these same skills (minus 3 HTML/SSE endpoints; core endpoints are not exposed via MCP).
+Note: The 92 REST total includes 10 core endpoints defined in the Endpoint module. The 9 sub-routers contribute 82 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 79 MCP tools are auto-generated from these same skills (minus 3 HTML/SSE endpoints; core endpoints are not exposed via MCP).
