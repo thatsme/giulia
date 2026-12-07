@@ -107,11 +107,20 @@ defmodule Giulia.Persistence.VerifierTest do
     :ok
   end
 
+  # Make L2 hold exactly `ast_data`. `ContextStore.put_ast/3` also queues
+  # a write-behind of every file (100 ms debounce); drain it first, or it
+  # can land after this and undo the drift a test sets up.
   defp persist_ast_to_l2!(project, ast_data) do
+    :ok = Giulia.Persistence.Writer.flush_now(project)
     {:ok, db} = Store.get_db(project)
 
-    entries = Enum.map(ast_data, fn {file, data} -> {{:ast, file}, data} end)
-    CubDB.put_multi(db, entries)
+    extra =
+      for {{:ast, file} = key, _data} <- CubDB.select(db),
+          not Map.has_key?(ast_data, file),
+          do: key
+
+    CubDB.delete_multi(db, extra)
+    CubDB.put_multi(db, Enum.map(ast_data, fn {file, data} -> {{:ast, file}, data} end))
     :ok
   end
 
@@ -167,6 +176,7 @@ defmodule Giulia.Persistence.VerifierTest do
       CubDB.put(db, {:graph, :serialized}, :erlang.term_to_binary(tampered, [:compressed]))
 
       {:ok, report} = Verifier.verify_graph(project)
+
       assert report.overall == :fail,
              "dropping an edge from L2 must be caught — report was: #{inspect(report)}"
 
