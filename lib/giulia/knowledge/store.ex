@@ -170,6 +170,12 @@ defmodule Giulia.Knowledge.Store do
   @spec check_all_behaviours(project_path()) :: {:ok, :consistent} | {:error, map()}
   defdelegate check_all_behaviours(project_path), to: Reader
 
+  @spec behaviour_coverage(project_path()) :: %{
+          behaviours_checked: non_neg_integer(),
+          implementers_checked: non_neg_integer()
+        }
+  defdelegate behaviour_coverage(project_path), to: Reader
+
   @spec all_modules(project_path()) :: {:ok, [map()]}
   defdelegate all_modules(project_path), to: Reader
 
@@ -310,18 +316,29 @@ defmodule Giulia.Knowledge.Store do
 
   @doc """
   Behaviour integrity report — `check_all_behaviours/1` plus consistent
-  serialization shape for the `consistent` and `fractured` cases.
+  serialization shape for the `consistent` and `fractured` cases, with
+  `behaviours_checked` / `implementers_checked` so a `consistent` result
+  over nothing is distinguishable from a real check.
   """
   @spec integrity_report(project_path()) ::
-          {:ok, %{status: String.t(), fractures: [map()]}}
+          {:ok,
+           %{
+             status: String.t(),
+             fractures: [map()],
+             behaviours_checked: non_neg_integer(),
+             implementers_checked: non_neg_integer()
+           }}
   def integrity_report(project_path) do
-    case check_all_behaviours(project_path) do
-      {:ok, :consistent} ->
-        {:ok, %{status: "consistent", fractures: []}}
+    report =
+      case check_all_behaviours(project_path) do
+        {:ok, :consistent} ->
+          %{status: "consistent", fractures: []}
 
-      {:error, fractures} when is_map(fractures) ->
-        {:ok, %{status: "fractured", fractures: format_fracture_map(fractures)}}
-    end
+        {:error, fractures} when is_map(fractures) ->
+          %{status: "fractured", fractures: format_fracture_map(fractures)}
+      end
+
+    {:ok, Map.merge(report, behaviour_coverage(project_path))}
   end
 
   @doc """

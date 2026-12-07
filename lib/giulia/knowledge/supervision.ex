@@ -7,6 +7,13 @@ defmodule Giulia.Knowledge.Supervision do
   with their child lists, so the knowledge graph can carry `{:supervises, ...}`
   edges.
 
+  Supervisors written against the Erlang behaviour (`@behaviour :supervisor`,
+  or `use Supervisor` with a hand-built return) declare their tree as the
+  `{:ok, {flags, child_specs}}` that `init/1` returns; that tuple is read
+  with the same bounded resolution. Flags may be a map (`%{strategy: ...}`,
+  strategy defaulting to `one_for_one`) or the legacy
+  `{strategy, intensity, period}` tuple.
+
   ## Identity
 
   Supervision identity is not module identity. In a typical OTP app the root
@@ -310,9 +317,12 @@ defmodule Giulia.Knowledge.Supervision do
     # standard AST keeps those as plain terms.
     with {:ok, source} <- File.read(path),
          {:ok, ast} <- Code.string_to_quoted(source) do
-      ast
-      |> function_bodies()
-      |> Enum.flat_map(fn {module, body} -> declarations_in_body(body, module) end)
+      call_site_declarations =
+        ast
+        |> function_bodies()
+        |> Enum.flat_map(fn {module, body} -> declarations_in_body(body, module) end)
+
+      call_site_declarations ++ init_return_declarations(ast)
     else
       _ -> []
     end
@@ -383,6 +393,113 @@ defmodule Giulia.Knowledge.Supervision do
 
     declarations ++ Enum.flat_map(declarations, &dynamic_children_as_declarations/1)
   end
+
+  # ============================================================================
+  # init/1 return discovery (Erlang `:supervisor` behaviour)
+  # ============================================================================
+
+  # One declaration per `{:ok, {flags, children}}` returned from `init/1` of a
+  # module that declares the supervisor behaviour. Only the module's own
+  # top-level statements are read for the behaviour and `init/1`; nested
+  # modules are visited as modules in their own right.
+  defp init_return_declarations(ast) do
+    {_ast, modules} =
+      Macro.prewalk(ast, [], fn
+        {:defmodule, _meta, [alias_ast, [do: body]]} = node, acc ->
+          {node, [{render_module(alias_ast), top_level_statements(body)} | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    modules
+    |> Enum.filter(fn {module, statements} ->
+      module != nil and Enum.any?(statements, &supervisor_behaviour?/1)
+    end)
+    |> Enum.flat_map(fn {module, statements} ->
+      statements
+      |> Enum.flat_map(&init_body/1)
+      |> Enum.flat_map(&declarations_from_init(&1, module))
+    end)
+  end
+
+  defp top_level_statements({:__block__, _meta, statements}), do: statements
+  defp top_level_statements(statement), do: [statement]
+
+  defp supervisor_behaviour?({:@, _, [{:behaviour, _, [:supervisor]}]}), do: true
+  defp supervisor_behaviour?({:use, _, [{:__aliases__, _, [:Supervisor]} | _]}), do: true
+  defp supervisor_behaviour?(_statement), do: false
+
+  defp init_body({:def, _, [{:when, _, [{:init, _, [_arg]}, _guard]}, [do: body]]}), do: [body]
+  defp init_body({:def, _, [{:init, _, [_arg]}, [do: body]]}), do: [body]
+  defp init_body(_statement), do: []
+
+  # Only values `init/1` returns are read — its last expression, through
+  # `if`/`case` branches — so an `{:ok, {a, b}}` pattern elsewhere in the
+  # body is never mistaken for a supervisor spec.
+  defp declarations_from_init(body, module) do
+    bindings = collect_bindings(body)
+
+    body
+    |> returned_expressions()
+    |> Enum.flat_map(fn
+      {:ok, sup_spec} -> [resolve_expr(sup_spec, bindings, 0)]
+      _other -> []
+    end)
+    |> Enum.flat_map(fn
+      {flags_expr, children_expr} ->
+        [init_return_declaration(flags_expr, children_expr, bindings, module)]
+
+      _other ->
+        []
+    end)
+  end
+
+  defp returned_expressions({:__block__, _meta, [_ | _] = statements}),
+    do: returned_expressions(List.last(statements))
+
+  defp returned_expressions({:if, _meta, [_cond, branches]}) when is_list(branches) do
+    Enum.flat_map([Keyword.get(branches, :do), Keyword.get(branches, :else)], &returned_expressions/1)
+  end
+
+  defp returned_expressions({:case, _meta, [_subject, [do: clauses]]}) when is_list(clauses) do
+    Enum.flat_map(clauses, fn
+      {:->, _, [_pattern, clause_body]} -> returned_expressions(clause_body)
+      _other -> []
+    end)
+  end
+
+  defp returned_expressions(expression), do: [expression]
+
+  defp init_return_declaration(flags_expr, children_expr, bindings, module) do
+    {specs, unresolved?} = resolve_children(children_expr, bindings)
+
+    children =
+      specs
+      |> Enum.with_index()
+      |> Enum.map(fn {{spec, conditional?}, order} ->
+        child_from_spec(spec, order, conditional?)
+      end)
+      |> Enum.reject(&is_nil/1)
+
+    %{
+      key: module,
+      module: module,
+      registered_name: nil,
+      dynamic: false,
+      strategy: flags_expr |> resolve_expr(bindings, 0) |> flags_strategy(),
+      children: children,
+      children_unresolved: unresolved?
+    }
+  end
+
+  # Map flags default to `one_for_one`, as in the Erlang supervisor.
+  defp flags_strategy({:%{}, _meta, pairs}) do
+    pairs |> keyword_value(:strategy) |> render_atom() || "one_for_one"
+  end
+
+  defp flags_strategy({:{}, _meta, [strategy, _intensity, _period]}), do: render_atom(strategy)
+  defp flags_strategy(_other), do: nil
 
   # A `{DynamicSupervisor, name: X}` child spec declares a supervisor in its own
   # right: X supervises runtime-started children that static analysis cannot
@@ -590,8 +707,9 @@ defmodule Giulia.Knowledge.Supervision do
   Render one child-spec AST node into a child map, or `nil` when the shape
   carries no statically determinable module.
 
-  Handles the four forms in general use: bare module alias, `{module, opts}`,
-  a full `%{id:, start:, restart:}` spec map, and `Supervisor.child_spec/2`.
+  Handles the forms in general use: bare module alias, `{module, opts}`,
+  a full `%{id:, start:, restart:}` spec map, `Supervisor.child_spec/2`, and
+  the Erlang `{id, {m, f, a}, restart, shutdown, type, modules}` tuple.
   """
   @spec child_from_spec(Macro.t(), non_neg_integer(), boolean()) :: child() | nil
   def child_from_spec(spec, order, conditional?)
@@ -627,6 +745,15 @@ defmodule Giulia.Knowledge.Supervision do
       end
 
     build_child(module, keyword_value(pairs, :restart), order, conditional?)
+  end
+
+  # Erlang tuple spec: `{Id, {Mod, Fun, Args}, Restart, Shutdown, Type, Modules}`.
+  def child_from_spec(
+        {:{}, _meta, [_id, {:{}, _, [mod_ast, _fun, _args]}, restart, _shutdown, _type, _mods]},
+        order,
+        conditional?
+      ) do
+    build_child(render_module(mod_ast), restart, order, conditional?)
   end
 
   # `{Module, opts}` — the most common tuple form.

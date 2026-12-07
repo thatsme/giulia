@@ -120,8 +120,17 @@ defmodule Giulia.AST.Extraction do
     end
   end
 
+  # An atom-named module (`defmodule :foo`) is never nested under the
+  # enclosing module: the atom is the module's full name.
+  defp qualify(_stack, {:absolute, name}), do: name
   defp qualify([], local_name), do: local_name
   defp qualify([top | _rest], local_name), do: "#{top}.#{local_name}"
+
+  # `:"Elixir.Foo.Bar"` names the Elixir module `Foo.Bar`; any other atom
+  # (`:foo_bar`) is an Erlang-style module name.
+  defp atom_module_name(atom) do
+    {:absolute, String.replace_prefix(Atom.to_string(atom), "Elixir.", "")}
+  end
 
   # Safe wrapper that never crashes. Returns
   # `{:ok, local_name, line, body, impl_for}` for module-producing
@@ -146,9 +155,15 @@ defmodule Giulia.AST.Extraction do
     {:ok, name, Keyword.get(meta, :line, 0), rest, nil}
   end
 
-  # defmodule :atom_name do ... end (rare)
+  # defmodule :atom_name do ... end. Sourceror wraps the atom literal as
+  # `{:__block__, _, [atom]}`; the bare-atom form comes from `Code` ASTs.
+  defp module_node_info({:defmodule, meta, [{:__block__, _, [module_atom]} | rest]})
+       when is_atom(module_atom) do
+    {:ok, atom_module_name(module_atom), Keyword.get(meta, :line, 0), rest, nil}
+  end
+
   defp module_node_info({:defmodule, meta, [module_atom | rest]}) when is_atom(module_atom) do
-    {:ok, Atom.to_string(module_atom), Keyword.get(meta, :line, 0), rest, nil}
+    {:ok, atom_module_name(module_atom), Keyword.get(meta, :line, 0), rest, nil}
   end
 
   # defprotocol Name do ... end — same shape as defmodule for naming.
@@ -523,7 +538,13 @@ defmodule Giulia.AST.Extraction do
     }}
   end
 
-  # @behaviour with atom module (e.g. @behaviour :gen_server)
+  # @behaviour with atom module (e.g. @behaviour :gen_server). Sourceror
+  # wraps the atom literal as `{:__block__, _, [atom]}`.
+  defp extract_import_info({:@, meta, [{:behaviour, _, [{:__block__, _, [module_atom]}]}]})
+       when is_atom(module_atom) do
+    extract_import_info({:@, meta, [{:behaviour, [], [module_atom]}]})
+  end
+
   defp extract_import_info({:@, meta, [{:behaviour, _, [module_atom]}]})
        when is_atom(module_atom) do
     {:ok, %{
@@ -665,24 +686,22 @@ defmodule Giulia.AST.Extraction do
 
   @doc """
   Extract @callback definitions from AST.
-  Tags each callback with `optional: true/false` based on `@optional_callbacks`.
+  Tags each callback with `optional: true/false` based on `@optional_callbacks`,
+  and with `module`, the module that declares it (`nil` outside any module).
   """
   @spec extract_callbacks(Macro.t()) :: [Giulia.AST.Processor.callback_info()]
   def extract_callbacks(ast) do
     try do
       optional_set = extract_optional_callbacks(ast)
 
-      {_ast, callbacks} = Macro.prewalk(ast, [], fn node, acc ->
-        case extract_callback_info(node) do
-          {:ok, callback_info} ->
-            tagged = Map.put(callback_info, :optional,
-              MapSet.member?(optional_set, {callback_info.function, callback_info.arity}))
-            {node, [tagged | acc]}
-          :skip -> {node, acc}
-        end
-      end)
+      {_ast, {callbacks, _stack}} =
+        Macro.traverse(ast, {[], []}, &callback_traverse_pre/2, &callback_traverse_post/2)
 
-      Enum.reverse(callbacks)
+      callbacks
+      |> Enum.reverse()
+      |> Enum.map(fn cb ->
+        Map.put(cb, :optional, MapSet.member?(optional_set, {cb.function, cb.arity}))
+      end)
     rescue
       _ -> []
     catch
@@ -747,6 +766,37 @@ defmodule Giulia.AST.Extraction do
   end
 
   defp extract_optional_pairs(_), do: []
+
+  defp callback_traverse_pre(node, {callbacks, stack}) do
+    case safe_module_node_info(node) do
+      {:ok, local_name, _line, _body, _impl_for} ->
+        {node, {callbacks, [qualify(stack, local_name) | stack]}}
+
+      {:ok_multi, local_names, _line, _body, _impl_for} ->
+        {node, {callbacks, [qualify(stack, List.first(local_names)) | stack]}}
+
+      :skip ->
+        case extract_callback_info(node) do
+          {:ok, info} -> {node, {[Map.put(info, :module, List.first(stack)) | callbacks], stack}}
+          :skip -> {node, {callbacks, stack}}
+        end
+    end
+  end
+
+  defp callback_traverse_post(node, {callbacks, stack}) do
+    case safe_module_node_info(node) do
+      :skip -> {node, {callbacks, stack}}
+      _ -> {node, {callbacks, Enum.drop(stack, 1)}}
+    end
+  end
+
+  # @callback name(args) :: return_type when var: type — the `when` form
+  # wraps the plain spec.
+  defp extract_callback_info(
+         {:@, meta, [{:callback, cb_meta, [{:when, _, [{:"::", _, _} = spec, _guards]}]}]}
+       ) do
+    extract_callback_info({:@, meta, [{:callback, cb_meta, [spec]}]})
+  end
 
   # @callback function_name(args) :: return_type
   defp extract_callback_info({:@, meta, [{:callback, _, [{:"::", _, [{name, _, args}, _return]}]}]})

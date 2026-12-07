@@ -79,8 +79,9 @@ defmodule Giulia.Context.Store.Formatter do
         private_funcs = Enum.filter(functions, &(&1.type in [:defp, :defmacrop, :defguardp]))
 
         moduledoc_section = case mod[:moduledoc] do
-          nil -> ""
-          doc -> "\nModuledoc:\n  #{String.slice(doc, 0, 200)}#{if String.length(doc) > 200, do: "...", else: ""}\n"
+          doc when is_binary(doc) -> "\nModuledoc:\n  #{doc}\n"
+          # nil (none) or false (`@moduledoc false`)
+          _ -> ""
         end
 
         struct_section = case struct_info do

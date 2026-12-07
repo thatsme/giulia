@@ -37,7 +37,7 @@ defmodule Giulia.AST.Processor do
   @type import_info :: %{type: :import | :alias | :use | :require, module: String.t(), line: non_neg_integer()}
   @type type_info :: %{name: atom(), arity: non_neg_integer(), visibility: :type | :typep | :opaque, line: non_neg_integer(), definition: String.t()}
   @type spec_info :: %{function: atom(), arity: non_neg_integer(), spec: String.t(), line: non_neg_integer()}
-  @type callback_info :: %{function: atom(), arity: non_neg_integer(), spec: String.t(), optional: boolean(), line: non_neg_integer()}
+  @type callback_info :: %{function: atom(), arity: non_neg_integer(), spec: String.t(), optional: boolean(), line: non_neg_integer(), module: String.t() | nil}
   @type struct_info :: %{module: String.t(), fields: [atom()], line: non_neg_integer()}
   @type doc_info :: %{function: atom(), arity: non_neg_integer(), doc: String.t(), line: non_neg_integer()}
 

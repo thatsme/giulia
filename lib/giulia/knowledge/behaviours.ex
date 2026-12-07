@@ -134,12 +134,7 @@ defmodule Giulia.Knowledge.Behaviours do
 
   @spec all_behaviours(Graph.t(), String.t()) :: {:ok, :consistent} | {:error, map()}
   def all_behaviours(graph, project_path) do
-    # Find behaviour modules from ETS (modules that declare @callback).
-    behaviour_modules =
-      Giulia.Context.Store.Query.list_callbacks(project_path, nil)
-      |> Enum.map(& &1.module)
-      |> Enum.uniq()
-      |> Enum.filter(&Graph.has_vertex?(graph, &1))
+    behaviour_modules = behaviour_modules(graph, project_path)
 
     # Check each behaviour
     all_fractures =
@@ -158,6 +153,38 @@ defmodule Giulia.Knowledge.Behaviours do
     else
       {:error, all_fractures}
     end
+  end
+
+  @doc """
+  How much `all_behaviours/2` checks: the project behaviours (modules that
+  declare `@callback`) and the implementer pairs (`:implements` edges into
+  them). A `consistent` result over zero pairs checked nothing.
+  """
+  @spec coverage(Graph.t(), String.t()) :: %{
+          behaviours_checked: non_neg_integer(),
+          implementers_checked: non_neg_integer()
+        }
+  def coverage(graph, project_path) do
+    behaviours = behaviour_modules(graph, project_path)
+
+    implementers =
+      Enum.sum_by(behaviours, fn behaviour ->
+        graph
+        |> Graph.in_edges(behaviour)
+        |> Enum.filter(&(&1.label == :implements))
+        |> Enum.uniq_by(& &1.v1)
+        |> length()
+      end)
+
+    %{behaviours_checked: length(behaviours), implementers_checked: implementers}
+  end
+
+  # Modules that declare @callback and are graph vertices.
+  defp behaviour_modules(graph, project_path) do
+    Giulia.Context.Store.Query.list_callbacks(project_path, nil)
+    |> Enum.map(& &1.module)
+    |> Enum.uniq()
+    |> Enum.filter(&Graph.has_vertex?(graph, &1))
   end
 
   # ============================================================================

@@ -50,7 +50,21 @@ defmodule Giulia.Knowledge.Store.Reader do
 
   @spec stats(String.t()) :: map()
   def stats(project_path) do
-    project_path |> get_graph() |> Analyzer.stats()
+    graph = get_graph(project_path)
+
+    # A behaviour module's vertex is created as a :module in Pass 1, and
+    # `Graph.add_vertex/3` on an existing vertex adds no label, so the
+    # graph never carries :behaviour for project modules. Count the
+    # modules that declare @callback instead.
+    behaviours =
+      Giulia.Context.Store.Query.list_callbacks(project_path, nil)
+      |> Enum.map(& &1.module)
+      |> Enum.uniq()
+      |> Enum.count(&Graph.has_vertex?(graph, &1))
+
+    graph
+    |> Analyzer.stats()
+    |> put_in([:type_counts, :behaviours], behaviours)
   end
 
   # Built from extraction, not the graph. Pass 12 cannot label a supervisor
@@ -321,6 +335,14 @@ defmodule Giulia.Knowledge.Store.Reader do
   def check_all_behaviours(project_path) do
     graph = get_graph(project_path)
     Analyzer.all_behaviours(graph, project_path)
+  end
+
+  @spec behaviour_coverage(String.t()) :: %{
+          behaviours_checked: non_neg_integer(),
+          implementers_checked: non_neg_integer()
+        }
+  def behaviour_coverage(project_path) do
+    project_path |> get_graph() |> Giulia.Knowledge.Behaviours.coverage(project_path)
   end
 
   @spec logic_flow(String.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}

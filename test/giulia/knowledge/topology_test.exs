@@ -413,6 +413,24 @@ defmodule Giulia.Knowledge.TopologyTest do
       refute "qux/2" in short_names
     end
 
+    test "excludes function vertices of child modules", %{graph: graph} do
+      # "Foo.Child.run/1" starts with "Foo." too. Stripping the prefix would
+      # report it as Foo's own function "Child.run/1".
+      graph =
+        graph
+        |> Graph.add_vertex("Foo.Child", :module)
+        |> Graph.add_vertex("Foo.Child.run/1", :function)
+        |> Graph.add_edge("Foo.Child.run/1", "FooBar")
+
+      {:ok, result} = Topology.impact_map(graph, "Foo", 1)
+      short_names = Enum.map(result.function_edges, fn {name, _targets} -> name end)
+      refute "Child.run/1" in short_names
+      assert "bar/1" in short_names
+
+      {:ok, child} = Topology.impact_map(graph, "Foo.Child", 1)
+      assert Enum.map(child.function_edges, &elem(&1, 0)) == ["run/1"]
+    end
+
     test "excludes function vertices with no outgoing edges", %{graph: graph} do
       # "Foo.baz/0" has no out-neighbors, so the filter's final
       # `Enum.reject(&(targets == []))` step must drop it.

@@ -4,6 +4,45 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
+## [Unreleased – Build 169] — 2026-12-07 — Behaviour, supervision and module-detail correctness
+
+### Fixed
+
+  - `@callback` declarations with a `when` clause
+    (`@callback f(x) :: x when x: term()`) were not extracted. They are now,
+    so module details list them and `/api/knowledge/integrity` checks
+    implementers against them.
+  - Callbacks were attributed to the first module of their file. Each
+    callback now belongs to the module that declares it, including nested
+    modules and files that define several modules.
+  - `/api/knowledge/stats` always reported `type_counts.behaviours: 0`. It now
+    counts the project modules that declare `@callback`.
+  - `/api/knowledge/impact` `function_edges` for module `M` included the
+    functions of child modules (`M.Child.f/1`), listed as `Child.f/1`. Only
+    `M`'s own functions are listed now.
+  - Modules defined with an atom name (`defmodule :codec do`) were not indexed,
+    and `@behaviour :supervisor` was not recorded. Both are now. An atom module
+    is named by the atom (`codec`), or by the Elixir module for
+    `:"Elixir.Foo"`, and is not prefixed by an enclosing module.
+  - `/api/index/module_details` cut moduledocs at 200 characters. The full
+    moduledoc is returned now; `@moduledoc false` modules have no moduledoc
+    section.
+
+### Added
+
+  - `/api/knowledge/integrity` reports `behaviours_checked` and
+    `implementers_checked`. A `consistent` status with both at 0 means no
+    behaviour was checked.
+  - `/api/knowledge/supervision` reads supervisors written against the Erlang
+    behaviour: in modules declaring `@behaviour :supervisor` or
+    `use Supervisor`, the `{:ok, {flags, child_specs}}` returned by `init/1`
+    becomes a declaration. Map and `{strategy, intensity, period}` flags, and
+    map and six-element tuple child specs, are recognised. A child list that
+    cannot be resolved statically is flagged `children_unresolved`.
+
+Cached project data from earlier builds is re-extracted on the first scan
+after upgrading, because the build number changed.
+
 ## [0.3.9 – Build 168] — 2026-12-04 — Test files indexed; text-search file pattern and result limit
 
 ### `test/` added to the default scan roots

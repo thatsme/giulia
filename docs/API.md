@@ -856,6 +856,8 @@ curl "http://localhost:4000/api/knowledge/impact?path=C:/Development/GitHub/Giul
 
 Behaviour-implementer integrity check. Detects missing or extra callbacks.
 
+`behaviours_checked` counts the project modules that declare `@callback`; `implementers_checked` counts the implementer–behaviour pairs examined. A `consistent` status with both at 0 means nothing was checked.
+
 **Parameters (query string):**
 
 | Param  | Required | Description            |
@@ -880,7 +882,9 @@ curl "http://localhost:4000/api/knowledge/integrity?path=C:/Development/GitHub/G
         {"implementor": "Giulia.Provider.Ollama", "missing": ["stream/3"], "extra": []}
       ]
     }
-  ]
+  ],
+  "behaviours_checked": 3,
+  "implementers_checked": 9
 }
 ```
 
@@ -1297,6 +1301,8 @@ curl "http://localhost:4000/api/knowledge/heatmap?path=C:/Development/GitHub/Giu
 ### GET /api/knowledge/supervision
 
 The OTP supervision tree — process architecture, not module structure. Answers questions the call graph cannot: what dies when this crashes, and in what order things start.
+
+Supervisors are read from `Supervisor.start_link/2`, `Supervisor.init/2` and `DynamicSupervisor.start_link` call sites, and, for modules declaring `@behaviour :supervisor` or `use Supervisor`, from the `{:ok, {flags, child_specs}}` returned by `init/1`. Flags may be a map or the `{strategy, intensity, period}` tuple; child specs may be maps or `{id, {m, f, a}, restart, shutdown, type, modules}` tuples.
 
 **Parameters (query string):**
 

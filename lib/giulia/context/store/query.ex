@@ -280,19 +280,19 @@ defmodule Giulia.Context.Store.Query do
       callbacks = ast_data[:callbacks] || []
       modules = ast_data[:modules] || []
 
-      module_name =
+      # Each callback carries the module that declares it. Entries cached
+      # before that field existed fall back to the file's first module.
+      file_module =
         case modules do
           [%{name: name} | _] -> name
           _ -> "Unknown"
         end
 
-      if module_filter == nil or module_name == module_filter do
-        Enum.map(callbacks, fn cb ->
-          Map.merge(cb, %{module: module_name, file: path})
-        end)
-      else
-        []
-      end
+      callbacks
+      |> Enum.map(fn cb ->
+        Map.merge(cb, %{module: Map.get(cb, :module) || file_module, file: path})
+      end)
+      |> Enum.filter(&(module_filter == nil or &1.module == module_filter))
     end)
   end
 

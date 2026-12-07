@@ -281,10 +281,13 @@ defmodule Giulia.Knowledge.Topology do
   end
 
   defp get_function_edges(graph, module_name) do
-    # Find function vertices belonging to this module
+    # Find function vertices belonging to this module. The prefix alone also
+    # matches child modules' functions ("Mod.Child.f/1"); the remainder of an
+    # owned vertex is a bare "name/arity" with no further module segment.
     Graph.vertices(graph)
     |> Enum.filter(fn v ->
       is_binary(v) and String.starts_with?(v, module_name <> ".") and
+        own_function?(v, module_name) and
         Graph.vertex_labels(graph, v) == [:function]
     end)
     |> Enum.map(fn func_vertex ->
@@ -293,6 +296,15 @@ defmodule Giulia.Knowledge.Topology do
       {short_name, targets}
     end)
     |> Enum.reject(fn {_name, targets} -> targets == [] end)
+  end
+
+  defp own_function?(vertex, module_name) do
+    [name | _arity] =
+      vertex
+      |> String.replace_prefix(module_name <> ".", "")
+      |> String.split("/")
+
+    not String.contains?(name, ".")
   end
 
   # Simple fuzzy scoring: substring match + bonus for matching final segment.
