@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 169 · v0.3.10 · 2026-12-07
+> **Document version**: Build 170 · v0.3.10 · 2026-12-07
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -55,7 +55,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker",
-  "version": "v0.3.10.169",
+  "version": "v0.3.10.170",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -453,9 +453,18 @@ curl "http://localhost:4000/api/index/summary?path=C:/Development/GitHub/Giulia"
 
 ### GET /api/index/status
 
-Indexer status including scan state, cache warmth, and Merkle root.
+Indexer status including scan state, cache warmth, Merkle root and, for a
+project, compile coverage.
 
-**Parameters:** None.
+**Parameters:** `path` (optional, query): project path for per-project status.
+
+Target projects are compiled once with `MIX_ENV=test`, so test-only
+`elixirc_paths` entries such as `test/support` have BEAMs. `compile_coverage`
+compares the `:dev` and `:test` clauses of `elixirc_paths` in `mix.exs`:
+`missing_paths` lists paths that `:dev` compiles and `:test` leaves out, and
+`complete` is `false` when any exist, when either clause cannot be resolved
+statically, or when the project has no `mix.exs`. `reason` explains a
+`false`.
 
 **Example:**
 
@@ -472,7 +481,13 @@ curl http://localhost:4000/api/index/status
   "file_count": 138,
   "last_scan": "2026-03-16T10:05:00Z",
   "cache_status": "warm",
-  "merkle_root": "a1b2c3d4e5f6"
+  "merkle_root": "a1b2c3d4e5f6",
+  "compile_coverage": {
+    "env": "test",
+    "complete": true,
+    "missing_paths": [],
+    "reason": null
+  }
 }
 ```
 

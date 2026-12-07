@@ -144,6 +144,7 @@ defmodule Giulia.Knowledge.Conventions do
 
     functions
     |> Enum.filter(fn f -> f.type == :def end)
+    |> Enum.reject(&Map.has_key?(&1, :generated))
     |> Enum.reject(fn f -> MapSet.member?(@implicit_callbacks, {f.name, f.arity}) end)
     |> Enum.reject(fn f -> MapSet.member?(spec_set, {f.name, f.arity}) end)
     |> Enum.reject(fn f -> String.starts_with?(to_string(f.name), "__") end)

@@ -44,7 +44,7 @@ defmodule Giulia.AST.Analysis do
     modules = Extraction.extract_modules(ast)
     Logger.info("ANALYZE: got #{length(modules)} modules")
 
-    raw_functions = Extraction.extract_functions(ast)
+    {raw_functions, definition_gaps} = Extraction.extract_definitions(ast)
     Logger.info("ANALYZE: got #{length(raw_functions)} functions")
 
     # Enrich functions with per-function cognitive complexity
@@ -73,6 +73,7 @@ defmodule Giulia.AST.Analysis do
       optional_callbacks: MapSet.to_list(optional_callbacks),
       structs: structs,
       docs: docs,
+      definition_gaps: definition_gaps,
       line_count: safe_count_lines(source),
       complexity: estimate_complexity(ast)
     }

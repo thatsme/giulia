@@ -473,7 +473,8 @@ defmodule Giulia.Knowledge.Metrics do
       |> Enum.reject(fn func ->
         name_arity = {to_string(func.name), func.arity}
 
-        MapSet.member?(ignored_modules, func.module) or
+        Map.has_key?(func, :generated) or
+          MapSet.member?(ignored_modules, func.module) or
           MapSet.member?(protocol_impl_modules, func.module) or
           MapSet.member?(router_actions, {func.module, to_string(func.name), func.arity}) or
           MapSet.member?(dispatch_entries, {func.module, to_string(func.name), func.arity}) or

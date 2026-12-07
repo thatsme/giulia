@@ -314,13 +314,42 @@ defmodule Giulia.AST.Extraction do
   (slice E3). The complementary "synthesize templates as members of
   every `use Mod` consumer" half is filed for a follow-up slice — it
   needs the use-graph the Pass 11 work produced.
+
+  ## Generated definitions
+
+  `defrecord`/`defrecordp` (bare or `Record.`-qualified) with a literal
+  name yield one entry `name/0..2` of type `:defmacro`/`:defmacrop`.
+  `defexception` yields `exception/1`, plus `message/1` when the field
+  list contains `:message`. These entries carry `generated:` set to the
+  definer; an explicit `def` of the same name and arity takes precedence.
+
+  Definitions whose name is computed (`def unquote(name)(...)`, a
+  `defrecord` with a non-literal name) are not listed here. See
+  `extract_definitions/1`.
   """
   @spec extract_functions(Macro.t()) :: [Giulia.AST.Processor.function_info()]
   def extract_functions(ast) do
+    {functions, _gaps} = extract_definitions(ast)
+    functions
+  end
+
+  @doc """
+  Extract function definitions together with definition gaps.
+
+  A gap is a definition outside any `quote` whose name cannot be known
+  from source: `def unquote(name)(...)` in any form (`:computed_def`), a
+  `defrecord`/`defrecordp` whose name is not a literal atom
+  (`:computed_record`), or a `defexception` whose field list is not a
+  literal (`:computed_exception_fields`). A module with a gap defines
+  functions that source analysis cannot enumerate.
+  """
+  @spec extract_definitions(Macro.t()) ::
+          {[Giulia.AST.Processor.function_info()], [Giulia.AST.Processor.definition_gap()]}
+  def extract_definitions(ast) do
     require Logger
 
     try do
-      {_ast, {functions, _stack, _quote_depth}} =
+      {_ast, {items, _stack, _quote_depth}} =
         Macro.traverse(
           ast,
           {[], [], 0},
@@ -328,17 +357,21 @@ defmodule Giulia.AST.Extraction do
           &function_traverse_post/2
         )
 
-      funcs =
-        functions
+      {gaps, functions} =
+        items
         |> Enum.reverse()
-        |> Enum.uniq_by(fn f -> {f.module, f.name, f.arity} end)
+        |> Enum.split_with(&match?({:gap, _}, &1))
+
+      {authored, generated} = Enum.split_with(functions, &(not Map.has_key?(&1, :generated)))
+
+      funcs = Enum.uniq_by(authored ++ generated, fn f -> {f.module, f.name, f.arity} end)
 
       Logger.info("extract_functions found #{length(funcs)} functions")
-      funcs
+      {funcs, Enum.map(gaps, fn {:gap, gap} -> gap end)}
     rescue
-      _ -> []
+      _ -> {[], []}
     catch
-      _, _ -> []
+      _, _ -> {[], []}
     end
   end
 
@@ -374,27 +407,32 @@ defmodule Giulia.AST.Extraction do
           {node, acc}
         else
           case safe_extract_function_info(node) do
-            {:ok, func_info} ->
-              new_funcs =
-                case List.first(stack) do
-                  {:multi, names} ->
-                    Enum.reduce(names, funcs, fn name, acc_funcs ->
-                      [Map.put(func_info, :module, name) | acc_funcs]
-                    end)
+            {:ok, infos} ->
+              {node, {emit_definitions(infos, stack, funcs), stack, quote_depth}}
 
-                  nil ->
-                    [Map.put(func_info, :module, "Unknown") | funcs]
-
-                  name when is_binary(name) ->
-                    [Map.put(func_info, :module, name) | funcs]
-                end
-
-              {node, {new_funcs, stack, quote_depth}}
+            {:gap, kind, line} ->
+              gap = fn module -> {:gap, %{module: module, kind: kind, line: line}} end
+              {node, {emit_with_module(stack, funcs, gap), stack, quote_depth}}
 
             :skip ->
               {node, acc}
           end
         end
+    end
+  end
+
+  defp emit_definitions(infos, stack, funcs) do
+    Enum.reduce(infos, funcs, fn info, acc ->
+      emit_with_module(stack, acc, &Map.put(info, :module, &1))
+    end)
+  end
+
+  # Attach the current module (or every sibling of a multi-type defimpl).
+  defp emit_with_module(stack, acc, build) do
+    case List.first(stack) do
+      {:multi, names} -> Enum.reduce(names, acc, fn name, a -> [build.(name) | a] end)
+      nil -> [build.("Unknown") | acc]
+      name when is_binary(name) -> [build.(name) | acc]
     end
   end
 
@@ -433,21 +471,87 @@ defmodule Giulia.AST.Extraction do
   end
 
   @def_types [:def, :defp, :defmacro, :defmacrop, :defdelegate, :defguard, :defguardp]
+  @record_types [:defrecord, :defrecordp]
 
-  # def/defp/defmacro/defguard with when clause: def foo(x) when is_integer(x), do: ...
-  defp extract_function_info({def_type, meta, [{:when, _, [{name, _, args} | _]} | _]})
-       when def_type in @def_types and is_atom(name) do
-    {:ok, build_function_info(name, args, def_type, meta)}
+  # def/defp/defmacro/defdelegate/defguard, with or without a `when` guard.
+  # A head whose name is `unquote(...)` (or otherwise not a literal atom)
+  # is a computed definition: reported as a gap, never as a function.
+  defp extract_function_info({def_type, meta, [head | _]}) when def_type in @def_types do
+    case def_head(head) do
+      {:ok, name, args} -> {:ok, [build_function_info(name, args, def_type, meta)]}
+      :computed -> {:gap, :computed_def, Keyword.get(meta, :line, 0)}
+    end
   end
 
-  # Standard def/defp/defmacro/defdelegate/defguard: def foo(x), do: ...
-  defp extract_function_info({def_type, meta, [{name, _, args} | _]})
-       when def_type in @def_types and is_atom(name) do
-    {:ok, build_function_info(name, args, def_type, meta)}
+  defp extract_function_info({record_type, meta, [name | _]}) when record_type in @record_types do
+    record_info(record_type, name, meta)
+  end
+
+  defp extract_function_info(
+         {{:., _, [{:__aliases__, _, [:Record]}, record_type]}, meta, [name | _]}
+       )
+       when record_type in @record_types do
+    record_info(record_type, name, meta)
+  end
+
+  defp extract_function_info({:defexception, meta, [fields]}) do
+    exception = generated_info(:exception, 1, 1, :def, :defexception, meta)
+    message = generated_info(:message, 1, 1, :def, :defexception, meta)
+
+    case exception_field_names(unwrap_literal(fields)) do
+      {:ok, names} ->
+        if :message in names, do: {:ok, [exception, message]}, else: {:ok, [exception]}
+
+      :computed ->
+        {:gap, :computed_exception_fields, Keyword.get(meta, :line, 0)}
+    end
   end
 
   # Not a function definition
   defp extract_function_info(_), do: :skip
+
+  defp def_head({:when, _, [inner | _]}), do: def_head(inner)
+  defp def_head({:unquote, _, _}), do: :computed
+  defp def_head({name, _, args}) when is_atom(name), do: {:ok, name, args}
+  defp def_head(_), do: :computed
+
+  defp record_info(record_type, name, meta) do
+    case unwrap_literal(name) do
+      atom when is_atom(atom) and not is_nil(atom) ->
+        macro_type = if record_type == :defrecord, do: :defmacro, else: :defmacrop
+        {:ok, [generated_info(atom, 2, 0, macro_type, record_type, meta)]}
+
+      _ ->
+        {:gap, :computed_record, Keyword.get(meta, :line, 0)}
+    end
+  end
+
+  # `defexception [:a, :message]` or `defexception message: "x", code: 1`.
+  defp exception_field_names(fields) when is_list(fields) do
+    names =
+      Enum.map(fields, fn
+        {key, _default} -> unwrap_literal(key)
+        field -> unwrap_literal(field)
+      end)
+
+    if Enum.all?(names, &is_atom/1), do: {:ok, names}, else: :computed
+  end
+
+  defp exception_field_names(_), do: :computed
+
+  defp generated_info(name, arity, min_arity, type, definer, meta) do
+    %{
+      name: name,
+      arity: arity,
+      min_arity: min_arity,
+      type: type,
+      line: Keyword.get(meta, :line, 0),
+      generated: definer
+    }
+  end
+
+  defp unwrap_literal({:__block__, _, [value]}), do: value
+  defp unwrap_literal(value), do: value
 
   defp build_function_info(name, args, def_type, meta) do
     arity = if is_list(args), do: length(args), else: 0
@@ -555,27 +659,102 @@ defmodule Giulia.AST.Extraction do
   end
 
   # Standard: import Foo.Bar
-  defp extract_import_info({directive, meta, [{:__aliases__, _, parts} | _]})
+  defp extract_import_info({directive, meta, [{:__aliases__, _, parts} | rest]})
        when directive in [:import, :alias, :use, :require] and is_list(parts) do
-    {:ok, %{
-      type: directive,
-      module: parts |> Enum.map(&safe_part_to_string/1) |> Enum.join("."),
-      line: Keyword.get(meta, :line, 0)
-    }}
+    {:ok,
+     Map.merge(
+       %{
+         type: directive,
+         module: parts |> Enum.map(&safe_part_to_string/1) |> Enum.join("."),
+         line: Keyword.get(meta, :line, 0)
+       },
+       directive_options(directive, rest)
+     )}
+  end
+
+  # Atom module as Sourceror emits it: import :math. The literal is
+  # wrapped as `{:__block__, _, [atom]}`.
+  defp extract_import_info({directive, meta, [{:__block__, _, [module_atom]} | rest]})
+       when directive in [:import, :alias, :use, :require] and is_atom(module_atom) and
+              not is_nil(module_atom) do
+    extract_import_info({directive, meta, [module_atom | rest]})
   end
 
   # Atom module: use :logger
-  defp extract_import_info({directive, meta, [module_atom | _]})
+  defp extract_import_info({directive, meta, [module_atom | rest]})
        when directive in [:import, :alias, :use, :require] and is_atom(module_atom) do
-    {:ok, %{
-      type: directive,
-      module: Atom.to_string(module_atom),
-      line: Keyword.get(meta, :line, 0)
-    }}
+    {:ok,
+     Map.merge(
+       %{
+         type: directive,
+         module: Atom.to_string(module_atom),
+         line: Keyword.get(meta, :line, 0)
+       },
+       directive_options(directive, rest)
+     )}
   end
 
   # Not an import directive
   defp extract_import_info(_), do: :skip
+
+  # Options kept per directive, in JSON-safe form:
+  #   import  — only:/except: as ["name/arity", ...], or "functions" |
+  #             "macros" | "sigils"; "unresolved" when not a literal
+  #   alias, require — as: the alias name; "unresolved" when not literal
+  #   use     — opts: the option expression as source text
+  # Keys are present only when the directive carries the option.
+  defp directive_options(directive, [opts | _]) do
+    pairs =
+      case unwrap_literal(opts) do
+        list when is_list(list) -> Enum.map(list, fn {k, v} -> {unwrap_literal(k), v} end)
+        _ -> :not_keyword
+      end
+
+    directive_options_from(directive, pairs, opts)
+  rescue
+    _ -> directive_unresolved(directive)
+  end
+
+  defp directive_options(_directive, []), do: %{}
+
+  defp directive_options_from(:use, _pairs, opts), do: %{opts: Sourceror.to_string(opts)}
+  defp directive_options_from(directive, :not_keyword, _opts), do: directive_unresolved(directive)
+
+  defp directive_options_from(:import, pairs, _opts) do
+    pairs
+    |> Enum.filter(fn {k, _} -> k in [:only, :except] end)
+    |> Map.new(fn {k, v} -> {k, import_selector(unwrap_literal(v))} end)
+  end
+
+  defp directive_options_from(directive, pairs, _opts) when directive in [:alias, :require] do
+    case List.keyfind(pairs, :as, 0) do
+      {:as, {:__aliases__, _, [part]}} when is_atom(part) -> %{as: Atom.to_string(part)}
+      {:as, _} -> %{as: "unresolved"}
+      nil -> %{}
+    end
+  end
+
+  defp directive_unresolved(:import), do: %{only: "unresolved"}
+  defp directive_unresolved(:use), do: %{opts: "unresolved"}
+  defp directive_unresolved(_), do: %{as: "unresolved"}
+
+  defp import_selector(kind) when kind in [:functions, :macros, :sigils], do: Atom.to_string(kind)
+
+  defp import_selector(list) when is_list(list) do
+    entries =
+      Enum.map(list, fn
+        {name, arity} -> {unwrap_literal(name), unwrap_literal(arity)}
+        _ -> :invalid
+      end)
+
+    if Enum.all?(entries, &match?({n, a} when is_atom(n) and is_integer(a), &1)) do
+      Enum.map(entries, fn {n, a} -> "#{n}/#{a}" end)
+    else
+      "unresolved"
+    end
+  end
+
+  defp import_selector(_), do: "unresolved"
 
   # ============================================================================
   # Type Extraction (@type, @typep, @opaque)

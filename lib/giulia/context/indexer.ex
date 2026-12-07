@@ -129,6 +129,8 @@ defmodule Giulia.Context.Indexer do
   Status report enriched with the L2 Merkle cache_status (`"warm" |
   "cold" | "no_project"`). Single source of truth for both the HTTP
   `GET /api/index/status` route and the MCP `index_status` tool.
+  With a project, also carries `compile_coverage`
+  (`Giulia.Context.ScanConfig.compile_coverage/1`).
 
   When `path` is `nil`, returns the global Indexer.status/0; when given,
   resolves via PathMapper before consulting the Indexer + Loader cache.
@@ -160,7 +162,8 @@ defmodule Giulia.Context.Indexer do
 
           %{
             cache_status: if(merkle_root, do: "warm", else: "cold"),
-            merkle_root: merkle_root
+            merkle_root: merkle_root,
+            compile_coverage: Giulia.Context.ScanConfig.compile_coverage(project_path)
           }
       end
 
@@ -706,11 +709,15 @@ defmodule Giulia.Context.Indexer do
 
       # Compile with project-specific build path to isolate multi-project builds.
       # MIX_BUILD_PATH overrides _build/{env} so each project gets its own BEAM output.
+      # MIX_ENV=test so test-only elixirc_paths (test/support) get BEAMs too;
+      # paths that only :dev compiles are reported by compile_coverage/1.
+      log_compile_coverage(project_path)
+
       {output, exit_code} =
         System.cmd("mix", ["compile"],
           cd: project_path,
           stderr_to_stdout: true,
-          env: [{"MIX_BUILD_PATH", build_path}, {"MIX_ENV", "dev"}]
+          env: [{"MIX_BUILD_PATH", build_path}, {"MIX_ENV", "test"}]
         )
 
       if exit_code == 0 do
@@ -733,6 +740,19 @@ defmodule Giulia.Context.Indexer do
     end
   end
 
+  defp log_compile_coverage(project_path) do
+    case Giulia.Context.ScanConfig.compile_coverage(project_path) do
+      %{complete: true} ->
+        :ok
+
+      %{missing_paths: missing, reason: reason} ->
+        Logger.warning(
+          "[Indexer] MIX_ENV=test compile of #{project_path} is incomplete: #{reason}" <>
+            if(missing == [], do: "", else: " (#{Enum.join(missing, ", ")})")
+        )
+    end
+  end
+
   @doc false
   @spec giulia_build_path(String.t()) :: String.t()
   def giulia_build_path(project_path) do
@@ -741,7 +761,8 @@ defmodule Giulia.Context.Indexer do
       |> Base.encode16(case: :lower)
       |> String.slice(0, 12)
 
-    Path.join(["/tmp/giulia_build", "targets", hash])
+    # `-test`: the build is MIX_ENV=test; kept apart from any earlier dev build.
+    Path.join(["/tmp/giulia_build", "targets", hash <> "-test"])
   end
 
   # True when `project_path` resolves to the same source tree as the

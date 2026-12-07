@@ -120,7 +120,9 @@ defmodule Giulia.Daemon.Routers.Index do
     returns: "JSON indexer status",
     notes:
       "state is idle | scanning | empty; empty = scan completed with zero source files " <>
-        "(wrong path or over-aggressive ignore rules). Also returns cache_status and merkle_root.",
+        "(wrong path or over-aggressive ignore rules). Also returns cache_status, merkle_root and " <>
+        "compile_coverage (env, complete, missing_paths, reason: paths dev compiles that the " <>
+        "MIX_ENV=test compile leaves out).",
     category: "index"
   }
   get "/status" do

@@ -85,6 +85,132 @@ defmodule Giulia.Context.ScanConfig do
   end
 
   @doc """
+  Compares what `MIX_ENV=test` compiles against what `MIX_ENV=dev`
+  compiles, from the `elixirc_paths` clauses in the project's `mix.exs`.
+
+  The daemon compiles target projects once, with `MIX_ENV=test`, so that
+  test-only paths (`test/support`) have BEAMs. A path that the `:dev`
+  clause compiles and the `:test` clause leaves out has no BEAMs; it is
+  listed in `missing_paths` and the coverage is `complete: false`.
+
+  Clauses are matched in order the way Elixir matches them: a literal
+  env atom, a variable or `_`, or a `when env in [...]` / `env == :x`
+  guard. When either env cannot be resolved statically, `complete` is
+  `false` and `reason` says so. A project without `elixirc_paths`
+  clauses compiles the same paths in both envs.
+  """
+  @spec compile_coverage(String.t()) :: %{
+          env: String.t(),
+          complete: boolean(),
+          missing_paths: [String.t()],
+          reason: String.t() | nil
+        }
+  def compile_coverage(project_path) do
+    if File.regular?(Path.join(project_path, "mix.exs")) do
+      coverage_from_clauses(elixirc_paths_clauses(project_path))
+    else
+      %{env: "test", complete: false, missing_paths: [], reason: "no mix.exs: nothing is compiled"}
+    end
+  end
+
+  defp coverage_from_clauses(clauses) do
+    case {paths_for_env(clauses, :dev), paths_for_env(clauses, :test)} do
+      {{:ok, dev}, {:ok, test}} ->
+        missing = Enum.reject(dev, fn path -> Enum.any?(test, &path_within?(path, &1)) end)
+
+        %{
+          env: "test",
+          complete: missing == [],
+          missing_paths: missing,
+          reason: if(missing == [], do: nil, else: "dev compiles paths that test does not")
+        }
+
+      _ ->
+        %{
+          env: "test",
+          complete: false,
+          missing_paths: [],
+          reason: "elixirc_paths is not statically resolvable from mix.exs"
+        }
+    end
+  end
+
+  defp elixirc_paths_clauses(project_path) do
+    mix_path = Path.join(project_path, "mix.exs")
+
+    with true <- File.regular?(mix_path),
+         {:ok, content} <- File.read(mix_path),
+         {:ok, ast} <- Sourceror.parse_string(content) do
+      {_, clauses} =
+        Macro.prewalk(ast, [], fn
+          {def_type, _, [head, body_kw]} = node, acc when def_type in [:def, :defp] ->
+            case elixirc_paths_head(head) do
+              {:ok, matcher} -> {node, [{matcher, get_do_value(body_kw)} | acc]}
+              :skip -> {node, acc}
+            end
+
+          node, acc ->
+            {node, acc}
+        end)
+
+      Enum.reverse(clauses)
+    else
+      _ -> []
+    end
+  end
+
+  defp elixirc_paths_head({:when, _, [{:elixirc_paths, _, [arg]}, guard]}),
+    do: {:ok, {:guard, unwrap(arg), guard}}
+
+  defp elixirc_paths_head({:elixirc_paths, _, [arg]}), do: {:ok, {:arg, unwrap(arg)}}
+  defp elixirc_paths_head(_), do: :skip
+
+  # No clauses: the same paths in every env.
+  defp paths_for_env([], _env), do: {:ok, ["lib"]}
+
+  defp paths_for_env(clauses, env) do
+    Enum.reduce_while(clauses, :no_match, fn {matcher, body}, _acc ->
+      case clause_matches?(matcher, env) do
+        true -> {:halt, {:ok, body |> extract_string_literals() |> Enum.reverse() |> normalize()}}
+        false -> {:cont, :no_match}
+        :unknown -> {:halt, :unknown}
+      end
+    end)
+  end
+
+  defp clause_matches?({:arg, atom}, env) when is_atom(atom), do: atom == env
+  defp clause_matches?({:arg, {_var, _, ctx}}, _env) when is_atom(ctx), do: true
+  defp clause_matches?({:arg, _}, _env), do: :unknown
+
+  defp clause_matches?({:guard, {var, _, ctx}, guard}, env) when is_atom(ctx) do
+    case guard do
+      {:in, _, [{^var, _, _}, list]} -> literal_atoms_member(unwrap(list), env)
+      {:==, _, [{^var, _, _}, value]} -> literal_atoms_member([unwrap(value)], env)
+      _ -> :unknown
+    end
+  end
+
+  defp clause_matches?({:guard, _, _}, _env), do: :unknown
+
+  defp literal_atoms_member(list, env) when is_list(list) do
+    atoms = Enum.map(list, &unwrap/1)
+    if Enum.all?(atoms, &is_atom/1), do: env in atoms, else: :unknown
+  end
+
+  defp literal_atoms_member(_, _env), do: :unknown
+
+  defp unwrap({:__block__, _, [value]}), do: value
+  defp unwrap(value), do: value
+
+  defp normalize(paths) do
+    paths
+    |> Enum.map(fn p -> p |> String.trim_leading("./") |> String.trim_trailing("/") end)
+    |> Enum.uniq()
+  end
+
+  defp path_within?(path, root), do: path == root or String.starts_with?(path, root <> "/")
+
+  @doc """
   Returns `true` when the target project's `mix.exs` declares an
   `application/0` callback whose return value contains a `:mod` entry
   (i.e. the project is an OTP application with a top-level supervision

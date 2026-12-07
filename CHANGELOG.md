@@ -4,6 +4,38 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
+## [Unreleased – Build 170]
+
+### Changed
+
+  - Target projects are compiled with `MIX_ENV=test` instead of
+    `MIX_ENV=dev`, into a separate build directory, so modules under
+    test-only `elixirc_paths` (typically `test/support`) have BEAMs and
+    take part in xref module edges. `GET /api/index/status?path=` reports
+    `compile_coverage`: paths that the `:dev` clause of `elixirc_paths`
+    compiles and the `:test` clause leaves out are listed in
+    `missing_paths`, with `complete: false`.
+  - Import entries keep their options: `only:`/`except:` for `import`
+    (as `"name/arity"` lists, or `"functions"`/`"macros"`/`"sigils"`),
+    `as:` for `alias` and `require`, and the option expression for `use`.
+    A non-literal option is recorded as `"unresolved"`. Imports of Erlang
+    modules (`import :math`) are now recorded.
+
+### Fixed
+
+  - `defrecord`/`defrecordp` (bare or `Record.`-qualified) and
+    `defexception` defined functions that were not indexed. Records now
+    yield `name/0..2` and exceptions `exception/1` (plus `message/1` when a
+    `:message` field exists). These entries carry `generated` in function
+    listings and are never reported as dead code or as missing a `@spec`.
+  - `def unquote(name), do: ...` was indexed as a function named
+    `unquote/1`, and `def unquote(name)(args)` was skipped without trace.
+    Both are now recorded as definition gaps (`definition_gaps` in the
+    file's index entry: `computed_def`, `computed_record`,
+    `computed_exception_fields`) and never as functions.
+
+Cached index data from earlier builds is re-extracted on first start.
+
 ## [0.3.10 – Build 169] — 2026-12-07 — Behaviour, supervision and module-detail correctness
 
 ### Fixed

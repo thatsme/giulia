@@ -133,7 +133,7 @@ defmodule Giulia.Context.Store.Query do
 
       functions
       |> Enum.map(fn func ->
-        %{
+        entry = %{
           module: Map.get(func, :module) || fallback_module,
           name: func.name,
           arity: func.arity,
@@ -142,6 +142,12 @@ defmodule Giulia.Context.Store.Query do
           line: func.line,
           complexity: Map.get(func, :complexity, 0)
         }
+
+        # Present only for record/exception-generated entries.
+        case Map.get(func, :generated) do
+          nil -> entry
+          definer -> Map.put(entry, :generated, definer)
+        end
       end)
       |> Enum.filter(fn entry ->
         module_filter == nil or entry.module == module_filter
