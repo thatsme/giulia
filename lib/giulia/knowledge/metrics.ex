@@ -43,6 +43,10 @@ defmodule Giulia.Knowledge.Metrics do
     # directory layouts that this set wouldn't catch.
     test_refs = Giulia.Tools.TestReferences.referenced_modules(project_path)
 
+    # One walk of test/ for the filename-based fallback, instead of up to
+    # three globs (one a full-tree `test/**`) per module.
+    test_index = Giulia.Tools.RunTests.test_file_index(project_path)
+
     # Get all module vertices
     module_vertices =
       Enum.filter(Graph.vertices(graph), fn v -> :module in Graph.vertex_labels(graph, v) end)
@@ -56,21 +60,12 @@ defmodule Giulia.Knowledge.Metrics do
         # Factor 1: Centrality (in-degree)
         centrality_val = length(Graph.in_neighbors(graph, mod))
 
-        # Factor 2: Complexity
+        # Factor 2: Complexity — the file's estimate stored at extraction
+        # (`Giulia.AST.Analysis.estimate_complexity/1`), not a re-parse.
         complexity =
-          if path do
-            case File.read(path) do
-              {:ok, source} ->
-                case Sourceror.parse_string(source) do
-                  {:ok, ast} -> Giulia.AST.Processor.estimate_complexity(ast)
-                  _ -> 0
-                end
-
-              _ ->
-                0
-            end
-          else
-            0
+          case path && Map.get(all_asts, path) do
+            %{} = data -> Map.get(data, :complexity, 0)
+            _ -> 0
           end
 
         # Factor 3: Test coverage. Reference-based check first; falls back
@@ -79,7 +74,7 @@ defmodule Giulia.Knowledge.Metrics do
         # layouts where neither approach catches everything).
         has_test =
           MapSet.member?(test_refs, mod) or
-            (path != nil and Giulia.Tools.RunTests.has_test_file?(path, project_path))
+            (path != nil and Giulia.Tools.RunTests.has_test_file_in?(path, test_index))
 
         # Factor 4: Max coupling
         max_coupling = Map.get(coupling_map, mod, 0)

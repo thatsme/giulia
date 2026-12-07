@@ -224,54 +224,16 @@ defmodule Giulia.Context.Indexer do
           file_count: 0
         })
 
-      cond do
-        force? ->
-          # Bypass warm-cache entirely. Cold-extract from disk so any
-          # extractor/builder code change is reflected in the next scan.
-          Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-            do_scan(project_path)
-            GenServer.cast(__MODULE__, {:scan_complete, project_path})
-          end)
+      # All scan work runs in a supervised task: the warm-start staleness
+      # check reads every project file and the restores are heavy, and the
+      # GenServer must stay free to answer status calls meanwhile. A forced
+      # scan bypasses the warm cache so extractor changes take effect.
+      Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
+        if force?, do: do_scan(project_path), else: warm_or_cold_scan(project_path)
+        GenServer.cast(__MODULE__, {:scan_complete, project_path})
+      end)
 
-          {:noreply, new_state}
-
-        true ->
-          case Giulia.Persistence.Loader.load_project(project_path) do
-            {:ok, []} ->
-              # All cached, skip scan entirely
-              Logger.info("Warm start: all files cached, skipping scan for #{project_path}")
-
-              # Restore graph + metrics + embeddings from cache
-              Giulia.Persistence.Loader.restore_graph(project_path)
-              Giulia.Persistence.Loader.restore_metrics(project_path)
-              Giulia.Persistence.Loader.restore_embeddings(project_path)
-
-              GenServer.cast(__MODULE__, {:scan_complete, project_path})
-              {:noreply, new_state}
-
-            {:ok, stale_files} ->
-              # Incremental scan of stale files only
-              Logger.info(
-                "Warm start: #{length(stale_files)} stale files to re-scan for #{project_path}"
-              )
-
-              Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-                do_incremental_scan(project_path, stale_files)
-                GenServer.cast(__MODULE__, {:scan_complete, project_path})
-              end)
-
-              {:noreply, new_state}
-
-            {:cold_start, :no_cache} ->
-              # Full scan (original behavior)
-              Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-                do_scan(project_path)
-                GenServer.cast(__MODULE__, {:scan_complete, project_path})
-              end)
-
-              {:noreply, new_state}
-          end
-      end
+      {:noreply, new_state}
     else
       Logger.error(
         "SCAN REFUSED: No project root marker found at #{project_path}. " <>
@@ -454,6 +416,28 @@ defmodule Giulia.Context.Indexer do
   end
 
   # Private
+
+  # Non-forced scan: restore from the L2 cache when every file is fresh,
+  # re-scan only stale files, or scan everything when there is no cache.
+  defp warm_or_cold_scan(project_path) do
+    case Giulia.Persistence.Loader.load_project(project_path) do
+      {:ok, []} ->
+        Logger.info("Warm start: all files cached, skipping scan for #{project_path}")
+        Giulia.Persistence.Loader.restore_graph(project_path)
+        Giulia.Persistence.Loader.restore_metrics(project_path)
+        Giulia.Persistence.Loader.restore_embeddings(project_path)
+
+      {:ok, stale_files} ->
+        Logger.info(
+          "Warm start: #{length(stale_files)} stale files to re-scan for #{project_path}"
+        )
+
+        do_incremental_scan(project_path, stale_files)
+
+      {:cold_start, :no_cache} ->
+        do_scan(project_path)
+    end
+  end
 
   defp do_incremental_scan(project_path, stale_files) do
     Logger.info("Incremental scan: re-indexing #{length(stale_files)} files")
