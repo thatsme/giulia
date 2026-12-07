@@ -322,7 +322,7 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   defp add_xref_edges(graph, project_root) do
-    beam_dir = find_beam_directory(project_root)
+    beam_dir = beam_directory(project_root)
 
     if beam_dir do
       Logger.info("Found BEAM files at #{beam_dir}, running xref analysis")
@@ -333,7 +333,14 @@ defmodule Giulia.Knowledge.Builder do
     end
   end
 
-  defp find_beam_directory(project_root) do
+  @doc """
+  The compiled `ebin` directory of the project at `project_root`, or `nil`.
+  Prefers the running Mix build on a self-scan, then the daemon's
+  per-project build (`Giulia.Context.Indexer.giulia_build_path/1`), then
+  the project's own `_build/{dev,prod,test}`.
+  """
+  @spec beam_directory(String.t()) :: String.t() | nil
+  def beam_directory(project_root) do
     app_name = infer_app_name(project_root)
     giulia_build = Giulia.Context.Indexer.giulia_build_path(project_root)
 

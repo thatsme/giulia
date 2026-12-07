@@ -155,6 +155,22 @@ defmodule Giulia.Knowledge.Facade do
   end
 
   # ===========================================================================
+  # undefined_calls — calls whose target function does not exist
+  # ===========================================================================
+
+  @doc """
+  Undefined calls in the project (`Giulia.Knowledge.UndefinedCalls.check_project/1`):
+  findings, unverified calls grouped by cause, routes, skipped modules and
+  compile coverage. No parameters beyond `path`. Runs in the caller's
+  process, not in a store GenServer.
+  """
+  @spec undefined_calls(String.t(), map()) :: {:ok, map()}
+  def undefined_calls(path, _params) do
+    result = Giulia.Knowledge.UndefinedCalls.check_project(path)
+    {:ok, Map.put(result, :schema_version, Giulia.Persistence.Store.schema_version())}
+  end
+
+  # ===========================================================================
   # unprotected_hubs — hubs with weak spec/doc coverage
   # ===========================================================================
 

@@ -756,6 +756,41 @@ defmodule Giulia.Daemon.Routers.Knowledge do
   end
 
   # -------------------------------------------------------------------
+  # GET /api/knowledge/undefined_calls — calls to functions that do not exist
+  # -------------------------------------------------------------------
+  @skill %{
+    intent:
+      "Find calls to functions that do not exist (undefined, wrong arity, private), " <>
+        "with calls that cannot be verified grouped by cause",
+    endpoint: "GET /api/knowledge/undefined_calls",
+    params: %{
+      path: %{required: true, in: "query", doc: "Absolute project path"}
+    },
+    returns:
+      "JSON %{calls_checked, calls_unverified, findings: [%{path, line, call, reason, text, " <>
+        "route}], unverified: [%{reason, calls, only_cause, example}], modules_skipped, " <>
+        "skipped, routes: %{compiled, source}, compile_coverage, notes, schema_version}",
+    notes:
+      "Compiled files (fresh .beam with debug info) are checked by xref; other files from " <>
+        "source with use/@before_compile expansion. Empty findings with calls_unverified > 0 " <>
+        "is not a clean result (see notes). Calls into Elixir/OTP and dependencies are not checked.",
+    category: "knowledge"
+  }
+  get "/undefined_calls" do
+    case Giulia.Daemon.Edge.resolve_ready(conn.query_params) do
+      {:error, :missing_path} ->
+        send_json(conn, 400, %{error: "Missing required query param: path"})
+
+      {:not_ready, info} ->
+        send_not_ready(conn, info)
+
+      {:ok, project_path} ->
+        {:ok, result} = Giulia.Knowledge.Facade.undefined_calls(project_path, conn.query_params)
+        send_json(conn, 200, result)
+    end
+  end
+
+  # -------------------------------------------------------------------
   # GET /api/knowledge/supervision — Process architecture (Builder Pass 12)
   # -------------------------------------------------------------------
   @skill %{

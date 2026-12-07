@@ -650,7 +650,7 @@ defmodule Giulia.Context.Indexer do
         # was observed to SIGSEGV the BEAM (exit 139) right after xref
         # finishes — the inner Mix's writes to `deps/` and the outer's
         # ongoing compilation overlap unsafely. The outer Mix has
-        # already produced BEAMs; `Knowledge.Builder.find_beam_directory/1`
+        # already produced BEAMs; `Knowledge.Builder.beam_directory/1`
         # falls back to `Mix.Project.build_path/0` for self-scans.
         Logger.info(
           "[Indexer] Skipping sub-mix compile for self-scan of #{project_path} " <>
@@ -752,7 +752,7 @@ defmodule Giulia.Context.Indexer do
   # True when `project_path` resolves to the same source tree as the
   # currently-running BEAM's working directory. Used to short-circuit
   # the recursive sub-mix compile in `ensure_compiled/1` (and to pick
-  # the right BEAM directory in `Knowledge.Builder.find_beam_directory/1`).
+  # the right BEAM directory in `Knowledge.Builder.beam_directory/1`).
   #
   # In a release/prod context the daemon is launched with
   # `cwd != project_path`, so this returns `false` and the normal

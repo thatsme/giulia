@@ -34,6 +34,7 @@ defmodule Giulia.Knowledge.UndefinedCalls do
   """
 
   alias Giulia.AST.LexicalScope
+  alias Giulia.Knowledge.UndefinedCalls.Compiled
   alias Giulia.Knowledge.UndefinedCalls.Expansions
   alias Giulia.Knowledge.UndefinedCalls.Scope
   alias Giulia.Knowledge.UndefinedCalls.Using
@@ -60,6 +61,47 @@ defmodule Giulia.Knowledge.UndefinedCalls do
           routes: %{compiled: [String.t()], source: [String.t()]},
           notes: [String.t()]
         }
+
+  @doc """
+  Check an indexed project: every file in its index, the compiled route
+  over its `.beam` directory (`Giulia.Knowledge.Builder.beam_directory/1`)
+  when there is one, the source route for the rest. The report also
+  carries `compile_coverage` (`Giulia.Context.ScanConfig.compile_coverage/1`):
+  files under paths only `MIX_ENV=dev` compiles have no BEAMs and are
+  checked from source.
+  """
+  @spec check_project(String.t(), keyword()) :: map()
+  def check_project(project_path, opts \\ []) do
+    {sources, unreadable} =
+      project_path
+      |> Giulia.Context.Store.all_asts()
+      |> Map.keys()
+      |> Enum.sort()
+      |> Enum.map(fn path -> {path, File.read(path)} end)
+      |> Enum.split_with(&match?({_path, {:ok, _}}, &1))
+
+    compiled =
+      case Giulia.Knowledge.Builder.beam_directory(project_path) do
+        nil -> {:error, "no compiled .beam directory for #{project_path}"}
+        ebin -> Compiled.check(ebin)
+      end
+
+    report =
+      sources
+      |> Enum.map(fn {path, {:ok, source}} -> {path, source} end)
+      |> check_sources(Keyword.put(opts, :compiled, compiled))
+
+    unreadable_entry =
+      for {path, {:error, reason}} <- unreadable,
+          do: %{reason: "unreadable: #{reason}", count: 1, sample: [path]}
+
+    %{
+      report
+      | modules_skipped: report.modules_skipped + length(unreadable),
+        skipped: report.skipped ++ unreadable_entry
+    }
+    |> Map.put(:compile_coverage, Giulia.Context.ScanConfig.compile_coverage(project_path))
+  end
 
   @doc """
   Check a set of source files, given as `{path, source}`. Every file is

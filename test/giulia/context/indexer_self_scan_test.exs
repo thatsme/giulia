@@ -2,7 +2,7 @@ defmodule Giulia.Context.IndexerSelfScanTest do
   @moduledoc """
   Coverage for `Giulia.Context.Indexer.self_scan?/1` — the predicate that
   short-circuits the recursive sub-mix compile in `ensure_compiled/1`
-  (and is mirrored in `Knowledge.Builder.find_beam_directory/1` to fall
+  (and is mirrored in `Knowledge.Builder.beam_directory/1` to fall
   back to the outer mix's build path).
 
   The fix it gates: `Indexer.scan/1` against the same source tree the

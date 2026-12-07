@@ -1,6 +1,6 @@
 # Giulia
 
-> **Build 171** · v0.3.10 · 2026-12-07 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
+> **Build 176** · v0.3.10 · 2026-12-07 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
 ![Giulia Logic Monitor](docs/screenshot/giulia_monitor.jpg)
 
@@ -148,7 +148,7 @@ Claude Code / CLI Client
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | Prerequisites, setup, configuration, troubleshooting |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, OTP supervision tree, data flow, 11 graph-builder passes |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Per-variable reference for `priv/config/*.json` (scoring, dispatch patterns, scan roots, dispatch invariants, relevance buckets) and the cache-invalidation contract |
-| [docs/API.md](docs/API.md) | REST API and MCP reference (88 endpoints across 10 categories) |
+| [docs/API.md](docs/API.md) | REST API and MCP reference (89 endpoints across 10 categories) |
 | [docs/REPORT_RULES.md](docs/REPORT_RULES.md) | Standard report-generation procedure for AI agents and humans |
 | [docs/TESTING.md](docs/TESTING.md) | Test environment setup, running tests, conventions |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow, build counter rules, PR process |
@@ -189,13 +189,13 @@ Highlights from the Build 146 snapshot:
 
 ### Status
 
-- **Version**: v0.3.10 (Build 171)
+- **Version**: v0.3.10 (Build 176)
 - **Stability**: pre-1.0 — API contracts may break between minor releases until v1.0.
 - **Tests**: 1000+ unit/integration tests across `ast/`, `knowledge/`, `persistence/`, `context/`, `tools/`, `enrichment/` subsets, plus 13 StreamData property tests and 7 golden-fixture tests for extraction output.
 
 ### Capabilities
 
-- **API**: 88 endpoints across 10 categories (core, discovery, index, knowledge, intelligence, runtime, search, transaction, approval, monitor)
+- **API**: 89 endpoints across 10 categories (core, discovery, index, knowledge, intelligence, runtime, search, transaction, approval, monitor)
 - **MCP**: native server exposing 75 tools + 5 resource templates, bearer-token auth
 - **Storage**: three-tier (ETS L1 + CubDB L2 + ArcadeDB L3) with startup warm-restore from L2 so `/api/projects` stays populated across `docker compose restart`. L2 cache auto-invalidates on code-tier or config-file edits via the CodeDigest envelope.
 - **Containers**: dual-container (worker + monitor)

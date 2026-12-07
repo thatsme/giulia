@@ -221,6 +221,22 @@ defmodule Giulia.MCP.RestMcpParityTest do
     end
   end
 
+  describe "undefined_calls — REST/MCP parity through facade" do
+    test "ready: identical body" do
+      rest = rest_get("/api/knowledge/undefined_calls", path: @project_path)
+      assert {:ok, mcp} = Dispatch.Knowledge.undefined_calls(%{"path" => @project_path})
+
+      assert rest == mcp |> Jason.encode!() |> Jason.decode!()
+      assert is_integer(rest["calls_checked"]) and rest["calls_checked"] > 0
+      assert %{"compiled" => _, "source" => _} = rest["routes"]
+    end
+
+    test "unscanned path: MCP carries the scan hint (shared readiness via Edge)" do
+      assert {:error, msg} = Dispatch.Knowledge.undefined_calls(%{"path" => @unscanned})
+      assert msg =~ "scan"
+    end
+  end
+
   describe "otp_risks — REST/MCP parity through facade" do
     test "ready: identical body" do
       rest = rest_get("/api/knowledge/otp_risks", path: @project_path)

@@ -4,7 +4,21 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
-## [Unreleased – Build 171]
+## [Unreleased – Build 176]
+
+### Added
+
+  - `GET /api/knowledge/undefined_calls` (MCP `knowledge_undefined_calls`):
+    calls whose target function does not exist — not defined, defined
+    with another arity, or private — in project code. Files with a fresh
+    `.beam` are checked with `:xref`; other files (`*_test.exs`, paths only
+    `MIX_ENV=dev` compiles) from source, through each call's lexical scope,
+    with `use` and `@before_compile` expanded (project `__using__` quote
+    bodies, `ExUnit.CaseTemplate` `using` blocks, Elixir/OTP modules in the
+    daemon). Calls that something in scope could define but source analysis
+    cannot see are reported as unverified, grouped by cause; a failed
+    expansion marks the module incomplete. The response lists each file's
+    route and the project's compile coverage.
 
 ### Changed
 
@@ -50,6 +64,14 @@ and test-only changes are not listed here — see the git log for those.
     Both are now recorded as definition gaps (`definition_gaps` in the
     file's index entry: `computed_def`, `computed_record`,
     `computed_exception_fields`) and never as functions.
+
+  - The daemon no longer blocks while a project is scanned from its warm
+    cache: the staleness check and cache restores run in the scan task,
+    so status requests answer immediately instead of timing out.
+  - Heatmap and unprotected-hubs computation read each module's complexity
+    from the index instead of re-parsing its file, and look up test files
+    in one walk of `test/` instead of up to three directory scans per
+    module.
 
 Cached index data from earlier builds is re-extracted on first start.
 

@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 171 · v0.3.10 · 2026-12-07
+> **Document version**: Build 176 · v0.3.10 · 2026-12-07
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -20,7 +20,7 @@ Complete reference for all REST API endpoints exposed by the Giulia daemon on po
 
 1. [Core](#core) (10 endpoints)
 2. [Index](#index) (10 endpoints)
-3. [Knowledge](#knowledge) (29 endpoints)
+3. [Knowledge](#knowledge) (30 endpoints)
 4. [Intelligence](#intelligence) (6 endpoints)
 5. [Runtime](#runtime) (16 endpoints)
 6. [Search](#search) (3 endpoints)
@@ -55,7 +55,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker",
-  "version": "v0.3.10.171",
+  "version": "v0.3.10.176",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -1417,6 +1417,97 @@ curl "http://localhost:4000/api/knowledge/otp_risks?path=/Users/you/Development/
 `"unavailable"` when no runtime data exists (the monitor role may not be
 running). Static findings are unchanged in that case — absence of telemetry
 never suppresses or fails the check.
+
+### GET /api/knowledge/undefined_calls
+
+Calls whose target function does not exist: a function that is not defined,
+defined with another arity, or private and called from another module.
+Calls into Elixir, OTP and dependencies are not checked.
+
+**Parameters (query string):**
+
+| Param  | Required | Description            |
+|--------|----------|------------------------|
+| `path` | Yes      | Host-side project path |
+
+Every indexed file is checked by one of two routes:
+
+- **compiled** — files whose modules have a `.beam` that is newer than the
+  source and carries debug information. `:xref` reports the undefined
+  calls; `use`, imports, records and computed definitions are already
+  expanded, and the compiler has rejected undefined local calls. Target
+  projects are compiled with `MIX_ENV=test`, so `test/support` is covered.
+- **source** — every other file (`*_test.exs`, paths only `MIX_ENV=dev`
+  compiles, stale or missing BEAMs). Calls are resolved from the AST
+  through the lexical scope of each call: aliases, imports with
+  `only:`/`except:`, `Kernel`, `use` and `@before_compile`. A `use` of a
+  project module is read from its `__using__` quote bodies (an
+  `ExUnit.CaseTemplate` from its `using` blocks); a `use` of an Elixir or
+  OTP module is expanded in the daemon; a `use` of a dependency is not
+  expanded.
+
+On the source route a call that matches no definition is **unverified**,
+not a finding, when something in its scope can define functions that
+source analysis cannot see. Each such cause is reported:
+
+| Cause | Meaning |
+|---|---|
+| `use X` | `X` is a dependency, or a project module without a readable `__using__` |
+| `import X` | `X` is a dependency imported without a literal `only:` |
+| `before_compile X` | `@before_compile` of a module outside the project and outside Elixir/OTP |
+| `computed_def M` / `computed_record M` / `computed_exception_fields M` | `M` defines functions whose name is computed (`def unquote(name)(...)`) |
+| `unquote_in_using X` | `X`'s `__using__` injects code through a statement-level `unquote` |
+| `use_expansion_failed X (reason)` | expanding an Elixir/OTP `use` raised, threw, exited or timed out; the module is also listed in `skipped` |
+
+`unverified` groups calls by cause: `calls` counts the calls a cause could
+explain, `only_cause` those nothing else explains. A call with several
+causes counts in each group, so the counts can add up to more than
+`calls_unverified`. An empty `findings` list with `calls_unverified > 0` is
+not a clean result; `notes` says so.
+
+Expansions and Elixir/OTP export lists come from the daemon's Elixir and
+OTP versions, which may differ from the analysed project's.
+
+**Example:**
+
+```bash
+curl "http://localhost:4000/api/knowledge/undefined_calls?path=/Users/you/Development/GitHub/giulia"
+```
+
+**Response:**
+
+```json
+{
+  "calls_checked": 24227,
+  "calls_unverified": 137,
+  "findings": [
+    {
+      "path": "/projects/app/test/app/widget_test.exs",
+      "line": 42,
+      "call": "App.Widget.render/2",
+      "reason": "render defined with arity 1, called with 2",
+      "text": "assert App.Widget.render(w, :compact) =~ \"x\"",
+      "route": "source"
+    }
+  ],
+  "unverified": [
+    {
+      "reason": "use ExUnitProperties",
+      "calls": 94,
+      "only_cause": 94,
+      "example": {"path": "/projects/app/test/app/prop_test.exs", "line": 12, "call": "check/2", "text": "check all x <- integer() do"}
+    }
+  ],
+  "modules_skipped": 0,
+  "skipped": [],
+  "routes": {"compiled": ["/projects/app/lib/app/widget.ex"], "source": ["/projects/app/test/app/widget_test.exs"]},
+  "compile_coverage": {"env": "test", "complete": true, "missing_paths": [], "reason": null},
+  "notes": ["A call with several causes counts in each of its unverified groups; group counts can add up to more than calls_unverified."],
+  "schema_version": 8
+}
+```
+
+---
 
 ### GET /api/knowledge/unprotected_hubs
 
