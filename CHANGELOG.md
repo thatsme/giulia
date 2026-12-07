@@ -4,9 +4,16 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
-## [Unreleased – Build 177]
+## [0.3.11 – Build 178] — 2026-12-07 — Undefined calls and call sites
 
 ### Added
+
+  - `GET /api/knowledge/call_sites` (MCP `knowledge_call_sites`): every call
+    site of a remote function — project, dependency, Elixir or OTP — matching
+    `mfa` patterns (`:ranch.*`, `GenServer.call/2`), in any formatting
+    (piped, split across lines, through aliases), with one argument
+    resolved through literals, aliases, `__MODULE__`, module attributes and
+    block-local variables, or reported unresolved with a reason and counted.
 
   - `GET /api/knowledge/undefined_calls` (MCP `knowledge_undefined_calls`):
     calls whose target function does not exist — not defined, defined

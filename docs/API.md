@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 177 · v0.3.10 · 2026-12-07
+> **Document version**: Build 178 · v0.3.11 · 2026-12-07
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -20,7 +20,7 @@ Complete reference for all REST API endpoints exposed by the Giulia daemon on po
 
 1. [Core](#core) (10 endpoints)
 2. [Index](#index) (10 endpoints)
-3. [Knowledge](#knowledge) (30 endpoints)
+3. [Knowledge](#knowledge) (31 endpoints)
 4. [Intelligence](#intelligence) (6 endpoints)
 5. [Runtime](#runtime) (16 endpoints)
 6. [Search](#search) (3 endpoints)
@@ -55,7 +55,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker",
-  "version": "v0.3.10.177",
+  "version": "v0.3.11.178",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -1417,6 +1417,73 @@ curl "http://localhost:4000/api/knowledge/otp_risks?path=/Users/you/Development/
 `"unavailable"` when no runtime data exists (the monitor role may not be
 running). Static findings are unchanged in that case — absence of telemetry
 never suppresses or fails the check.
+
+### GET /api/knowledge/call_sites
+
+Every call site of a remote function — a project module, a dependency,
+Elixir or OTP — with one of its arguments resolved to a value where the
+source allows. Sites are found in the AST, so formatting does not matter:
+piped calls (the piped value is argument 0), calls split across lines,
+calls through an alias (`as:` included) or `__MODULE__`, and calls inside
+`test`, `setup` and `describe` blocks. Code inside `quote` is not counted.
+
+**Parameters (query string):**
+
+| Param  | Required | Description |
+|--------|----------|-------------|
+| `path` | Yes      | Host-side project path |
+| `mfa`  | Yes      | Comma-separated patterns: `:ranch.procs/2`, `:ranch.procs` (any arity), `:ranch.*`, `GenServer.call` |
+| `arg`  | No       | 0-based argument position to resolve (default `0`) |
+
+The argument is resolved through literals, aliases, `__MODULE__`, module
+attributes set earlier in the module, variables bound earlier in the same
+function, `test` or `setup` block (`name = expr`, latest binding), and
+tuples and lists of those; `via` lists the steps taken. Otherwise it is
+unresolved, with a reason: `parameter` (function parameter or test
+context), `destructured` (bound by a pattern match), `expression` (the
+result of a call or other expression), `unbound`, `attribute` (not set
+before use) or `absent` (the call has fewer arguments). `unresolved > 0`
+means the list of values is not complete; `notes` says so. Files that
+cannot be parsed are listed in `files_skipped`. An invalid `mfa` or `arg`
+is a 400.
+
+**Example:**
+
+```bash
+curl "http://localhost:4000/api/knowledge/call_sites?path=/Users/you/Development/GitHub/app&mfa=:ranch.*"
+```
+
+**Response:**
+
+```json
+{
+  "patterns": [":ranch.*"],
+  "argument_position": 0,
+  "sites": [
+    {
+      "path": "/projects/app/test/ranch_protocol_test.exs",
+      "line": 108,
+      "start_line": 107,
+      "end_line": 108,
+      "call": ":ranch.procs/2",
+      "module": "App.RanchProtocolTest",
+      "piped": true,
+      "argument": {"resolved": true, "value": "{App.RanchProtocol, App.Server}", "via": ["@m", "alias"]},
+      "text": "{@m, App.Server} |> :ranch.procs(:connections)"
+    }
+  ],
+  "total": 25,
+  "resolved": 20,
+  "unresolved": 5,
+  "unresolved_by_reason": {"absent": 1, "expression": 3, "parameter": 1},
+  "files_scanned": 488,
+  "files_skipped": [],
+  "notes": ["5 sites have an argument that could not be resolved: the list of values is not complete."],
+  "schema_version": 8
+}
+```
+
+---
 
 ### GET /api/knowledge/undefined_calls
 
