@@ -4,9 +4,26 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
-## [Unreleased – Build 170]
+## [Unreleased – Build 171]
 
 ### Changed
+
+  - Call and function-reference edges resolve names through the lexical
+    scope of each function instead of one alias table per file.
+    `alias ..., as:` and `require ..., as:` now resolve under the chosen
+    name (previously the last segment of the aliased module was used). A
+    directive at module level applies to the rest of that module and to
+    modules nested after it, but no longer to sibling modules in the same
+    file; a directive inside a function body applies to that function only.
+  - Unqualified calls resolve through `import` of project modules,
+    honouring `only:` and `except:`, as new `{:calls, :import}` edges
+    (previously they were assumed local and dropped when no local function
+    matched). Module-level edges are promoted from them as from other
+    function call edges.
+  - Use-injected import edges (`{:calls, :use_import_ref}`) credit a
+    `defmacro __using__` to the module that defines it and apply a `use`
+    only to the module whose scope contains it; previously both were
+    attributed to the first module of the file.
 
   - Target projects are compiled with `MIX_ENV=test` instead of
     `MIX_ENV=dev`, into a separate build directory, so modules under

@@ -5,7 +5,7 @@ defmodule Giulia.Storage.Arcade.Verifier do
   MFA identities.
 
   Stratifies the sample across the `via` buckets emitted in Pass 4
-  (:direct, :alias_resolved, :erlang_atom, :local) plus an orthogonal
+  (:direct, :alias_resolved, :erlang_atom, :local, :import) plus an orthogonal
   predicate/bang cross-cut (`?`/`!` function names). Uniform random
   sampling would over-represent the dominant :local bucket and miss the
   high-risk resolution buckets.

@@ -146,8 +146,9 @@ defmodule Giulia.Knowledge.Builder do
     #      its `quote do ... end` body for top-level `import N` directives
     #      (literal alias or `__MODULE__`). Record `M => [N, ...]` in a
     #      use-injection map.
-    #   2. For each file with `use M` directives, accumulate the union of
-    #      M's injected imports as the file's effective extra imports.
+    #   2. For each module, accumulate the union of injected imports of
+    #      every `use M` in its lexical scope (module-level `use` in the
+    #      module itself or an enclosing module, declared before it).
     #      Walk each function body for unqualified calls; for each such
     #      call, if any effective import N defines `<name>/<arity>` as a
     #      function vertex, emit edge `caller_mfa --{:calls,
@@ -469,31 +470,16 @@ defmodule Giulia.Knowledge.Builder do
 
   defp add_function_call_edges(graph, ast_data, all_modules) do
     Enum.reduce(ast_data, graph, fn {path, data}, g ->
-      # Build alias map for this file — the multi-segment fix is
-      # resolved inside `extract_calls_from_body` via `resolve_alias/2`.
-      alias_map =
-        (data[:imports] || [])
-        |> Enum.filter(fn imp -> imp.type == :alias end)
-        |> Map.new(fn imp ->
-          short = imp.module |> String.split(".") |> List.last()
-          {short, imp.module}
-        end)
-
-      source =
-        case File.read(path) do
-          {:ok, content} -> content
-          _ -> ""
-        end
-
-      case Sourceror.parse_string(source) do
+      case parse_file_ast(path) do
         {:ok, ast} ->
-          fallback_caller =
-            case data[:modules] do
-              [%{name: name} | _] -> name
-              _ -> "Unknown"
-            end
+          func_call_map =
+            reduce_defs_with_scope(ast, first_module_name(data), %{}, fn acc, d ->
+              scope = with_body_directives(d.scope, d.body)
+              calls = extract_calls_from_body(d.body, d.module, scope, all_modules)
+              merge_calls(acc, "#{d.module}.#{d.name}/#{d.arity}", calls)
+            end)
 
-          extract_calls_per_function(g, ast, fallback_caller, alias_map, all_modules)
+          add_call_edges(g, func_call_map)
 
         _ ->
           g
@@ -501,57 +487,11 @@ defmodule Giulia.Knowledge.Builder do
     end)
   end
 
-  # Walk the AST with an enclosing-module stack so def/defp nodes are
-  # attributed to their real enclosing `defmodule` — not the file's
-  # first module. Previously all def nodes inherited `caller_module =
-  # data[:modules] |> List.first().name`, which silently miscounted
-  # call-edges in every file with multiple top-level defmodules
-  # (e.g. a file declaring `MyApp.Utils`, `MyApp.Utils.Interface`, and
-  # `MyApp.Utils.Error` would miss every private-helper call inside
-  # any module after the first — MFAs didn't match and no edges landed
-  # in the graph).
-  defp extract_calls_per_function(graph, ast, fallback_caller, alias_map, all_modules) do
-    {_ast, {func_call_map, _stack}} =
-      Macro.traverse(
-        ast,
-        {%{}, []},
-        fn node, {acc, stack} = state ->
-          case def_module_local_name(node) do
-            {:ok, local_name} ->
-              {node, {acc, [join_module_name(stack, local_name) | stack]}}
-
-            :skip ->
-              current_caller = List.first(stack) || fallback_caller
-
-              case def_node_signature(node) do
-                {:ok, func_name, arity, body} ->
-                  caller_mfa = "#{current_caller}.#{func_name}/#{arity}"
-                  calls = extract_calls_from_body(body, current_caller, alias_map, all_modules)
-                  {node, {merge_calls(acc, caller_mfa, calls), stack}}
-
-                :skip ->
-                  {node, state}
-              end
-          end
-        end,
-        fn node, {acc, stack} = state ->
-          case def_module_local_name(node) do
-            {:ok, _} ->
-              case stack do
-                [_ | rest] -> {node, {acc, rest}}
-                [] -> {node, {acc, []}}
-              end
-
-            :skip ->
-              {node, state}
-          end
-        end
-      )
-
-    # Add edges for all discovered caller→callee relationships.
-    # Each edge is labeled {:calls, via} where via ∈ :direct | :alias_resolved
-    # | :erlang_atom | :local, recording how the target module resolved at
-    # extraction time. Used by the stratified sample-identity check in L3.
+  # Add edges for all discovered caller→callee relationships.
+  # Each edge is labeled {:calls, via} where via ∈ :direct | :alias_resolved
+  # | :erlang_atom | :local | :import, recording how the target resolved at
+  # extraction time. Used by the stratified sample-identity check in L3.
+  defp add_call_edges(graph, func_call_map) do
     Enum.reduce(func_call_map, graph, fn {caller_mfa, call_targets}, g ->
       if Graph.has_vertex?(g, caller_mfa) do
         Enum.reduce(call_targets, g, fn {target_mfa, via}, g2 ->
@@ -565,6 +505,188 @@ defmodule Giulia.Knowledge.Builder do
         g
       end
     end)
+  end
+
+  # ----------------------------------------------------------------------------
+  # Lexical scope walk (Passes 4, 10, 11)
+  # ----------------------------------------------------------------------------
+
+  # Visits every def/defp with the alias/import/use scope in effect for it.
+  # Each def is attributed to its enclosing `defmodule` (not the file's first
+  # module). As in Elixir, a directive at module level — outside function
+  # bodies and `quote` blocks — applies to the rest of that module and to
+  # modules nested after it. `fun.(acc, %{module, name, arity, body, scope})`
+  # folds over the defs; `scope` is `%{module, aliases, imports, uses}`.
+  defp reduce_defs_with_scope(ast, fallback_module, acc, fun) do
+    root = %{module: nil, aliases: %{}, imports: [], uses: []}
+
+    {_ast, {acc, _frames, _fn_depth, _quote_depth}} =
+      Macro.traverse(
+        ast,
+        {acc, [root], 0, 0},
+        fn node, state -> scope_pre(node, state, fallback_module, fun) end,
+        &scope_post/2
+      )
+
+    acc
+  end
+
+  defp scope_pre({:quote, _, _} = node, {acc, frames, fn_depth, quote_depth}, _fallback, _fun),
+    do: {node, {acc, frames, fn_depth, quote_depth + 1}}
+
+  defp scope_pre(node, {acc, [frame | _] = frames, fn_depth, quote_depth}, fallback, fun) do
+    case def_module_local_name(node) do
+      {:ok, local_name} ->
+        name = if frame.module, do: "#{frame.module}.#{local_name}", else: local_name
+        {node, {acc, [%{frame | module: name} | frames], fn_depth, quote_depth}}
+
+      :skip ->
+        acc =
+          case def_node_signature(node) do
+            {:ok, func_name, arity, body} ->
+              def_info = %{
+                module: frame.module || fallback,
+                name: func_name,
+                arity: arity,
+                body: body,
+                scope: frame
+              }
+
+              fun.(acc, def_info)
+
+            :skip ->
+              acc
+          end
+
+        cond do
+          function_body_node?(node) ->
+            {node, {acc, frames, fn_depth + 1, quote_depth}}
+
+          fn_depth == 0 and quote_depth == 0 and directive_node?(node) ->
+            [_ | rest] = frames
+            {node, {acc, [apply_directive(node, frame) | rest], fn_depth, quote_depth}}
+
+          true ->
+            {node, {acc, frames, fn_depth, quote_depth}}
+        end
+    end
+  end
+
+  defp scope_post({:quote, _, _} = node, {acc, frames, fn_depth, quote_depth}),
+    do: {node, {acc, frames, fn_depth, max(quote_depth - 1, 0)}}
+
+  defp scope_post(node, {acc, frames, fn_depth, quote_depth} = state) do
+    cond do
+      match?({:ok, _}, def_module_local_name(node)) ->
+        case frames do
+          [_, _ | _] -> {node, {acc, tl(frames), fn_depth, quote_depth}}
+          _ -> {node, state}
+        end
+
+      function_body_node?(node) ->
+        {node, {acc, frames, max(fn_depth - 1, 0), quote_depth}}
+
+      true ->
+        {node, state}
+    end
+  end
+
+  defp function_body_node?({def_type, _, [_head, _body]})
+       when def_type in [:def, :defp, :defmacro, :defmacrop],
+       do: true
+
+  defp function_body_node?(_), do: false
+
+  defp directive_node?({directive, _, args})
+       when directive in [:alias, :import, :use, :require] and is_list(args),
+       do: true
+
+  defp directive_node?(_), do: false
+
+  # Directives inside a function body apply to that function only.
+  defp with_body_directives(scope, body) do
+    {_body, scope} =
+      Macro.prewalk(body, scope, fn node, acc ->
+        if directive_node?(node), do: {node, apply_directive(node, acc)}, else: {node, acc}
+      end)
+
+    scope
+  end
+
+  defp apply_directive(node, scope) do
+    case Giulia.AST.Extraction.directive_info(node) do
+      {:ok, info} -> add_directive(scope, info)
+      {:ok_multi, infos} -> Enum.reduce(infos, scope, &add_directive(&2, &1))
+      :skip -> scope
+    end
+  end
+
+  defp add_directive(scope, %{type: type, module: module} = info)
+       when type in [:alias, :require] do
+    full = expand_module_name(module, scope)
+
+    case Map.get(info, :as) do
+      "unresolved" -> scope
+      nil when type == :require -> scope
+      nil -> put_in(scope, [:aliases, full |> String.split(".") |> List.last()], full)
+      short -> put_in(scope, [:aliases, short], full)
+    end
+  end
+
+  defp add_directive(scope, %{type: :import, module: module} = info) do
+    spec = %{
+      module: expand_module_name(module, scope),
+      only: Map.get(info, :only),
+      except: Map.get(info, :except)
+    }
+
+    %{scope | imports: scope.imports ++ [spec]}
+  end
+
+  defp add_directive(scope, %{type: :use, module: module}),
+    do: %{scope | uses: scope.uses ++ [expand_module_name(module, scope)]}
+
+  defp add_directive(scope, _info), do: scope
+
+  defp expand_module_name(name, scope) do
+    case String.split(name, ".", parts: 2) do
+      ["__MODULE__"] -> scope.module || name
+      ["__MODULE__", rest] -> if scope.module, do: "#{scope.module}.#{rest}", else: name
+      _ -> resolve_alias_prefix(name, scope.aliases)
+    end
+  end
+
+  # Whether `import M, only:/except:` admits name/arity. Kind selectors
+  # ("functions", "macros") and non-literal options admit everything —
+  # the target vertex still has to exist.
+  defp import_admits?(spec, name, arity) do
+    signature = "#{name}/#{arity}"
+
+    only_ok =
+      case spec.only do
+        list when is_list(list) -> signature in list
+        "sigils" -> String.starts_with?(to_string(name), "sigil_")
+        _ -> true
+      end
+
+    except_ok =
+      case spec.except do
+        list when is_list(list) -> signature not in list
+        _ -> true
+      end
+
+    only_ok and except_ok
+  end
+
+  defp parse_file_ast(path) do
+    with {:ok, source} <- File.read(path), do: Sourceror.parse_string(source)
+  end
+
+  defp first_module_name(data) do
+    case data[:modules] do
+      [%{name: name} | _] -> name
+      _ -> "Unknown"
+    end
   end
 
   # Narrow helpers for the module-stack traversal. Kept separate from
@@ -654,9 +776,11 @@ defmodule Giulia.Knowledge.Builder do
 
   # Walk a function body AST and collect all call targets.
   # Returns %{target_mfa => via} where via ∈ :direct | :alias_resolved
-  # | :erlang_atom | :local. First-writer-wins if the same target appears
-  # through multiple paths.
-  defp extract_calls_from_body(body, caller_module, alias_map, all_modules) do
+  # | :erlang_atom | :local | :import. First-writer-wins if the same target
+  # appears through multiple paths. An unqualified call is a candidate both
+  # locally and in every project module the scope imports (honouring
+  # only:/except:); only candidates that exist as vertices become edges.
+  defp extract_calls_from_body(body, caller_module, scope, all_modules) do
     {_body, calls} =
       Macro.prewalk(body, %{}, fn
         # Remote call: Module.func(args) — resolve aliases, including
@@ -668,7 +792,7 @@ defmodule Giulia.Knowledge.Builder do
         {{:., _, [{:__aliases__, _meta, parts}, func_name]}, _call_meta, args} = node, acc
         when is_atom(func_name) and is_list(args) ->
           raw_mod = resolve_module_parts(parts, caller_module)
-          mod = resolve_alias_prefix(raw_mod, alias_map)
+          mod = resolve_alias_prefix(raw_mod, scope.aliases)
 
           if MapSet.member?(all_modules, mod) do
             target_mfa = "#{mod}.#{func_name}/#{length(args)}"
@@ -746,8 +870,20 @@ defmodule Giulia.Knowledge.Builder do
                  :sigil_c,
                  :sigil_w
                ] ->
-          target_mfa = "#{caller_module}.#{local_name}/#{length(args)}"
-          {node, Map.put_new(acc, target_mfa, :local)}
+          arity = length(args)
+          acc = Map.put_new(acc, "#{caller_module}.#{local_name}/#{arity}", :local)
+
+          acc =
+            Enum.reduce(scope.imports, acc, fn spec, a ->
+              if spec.module != caller_module and MapSet.member?(all_modules, spec.module) and
+                   import_admits?(spec, local_name, arity) do
+                Map.put_new(a, "#{spec.module}.#{local_name}/#{arity}", :import)
+              else
+                a
+              end
+            end)
+
+          {node, acc}
 
         node, acc ->
           {node, acc}
@@ -1502,77 +1638,23 @@ defmodule Giulia.Knowledge.Builder do
 
   defp add_function_reference_edges(graph, ast_data) do
     Enum.reduce(ast_data, graph, fn {path, data}, g ->
-      alias_map =
-        (data[:imports] || [])
-        |> Enum.filter(fn imp -> imp.type == :alias end)
-        |> Map.new(fn imp ->
-          short = imp.module |> String.split(".") |> List.last()
-          {short, imp.module}
-        end)
-
-      fallback_caller =
-        case data[:modules] do
-          [%{name: name} | _] -> name
-          _ -> "Unknown"
-        end
-
-      case File.read(path) do
-        {:ok, source} ->
-          case Sourceror.parse_string(source) do
-            {:ok, ast} ->
-              extract_references_per_function(g, ast, fallback_caller, alias_map)
-
-            _ ->
-              g
-          end
-
-        _ ->
-          g
+      case parse_file_ast(path) do
+        {:ok, ast} -> extract_references_per_function(g, ast, first_module_name(data))
+        _ -> g
       end
     end)
   end
 
-  # Walk the file's AST with a module stack. Every `def`/`defp` body is
-  # scanned for the three reference forms (MFA tuple, capture, apply) and
-  # the discovered references are accumulated as
-  # `caller_mfa => %{target_mfa => label}`.
-  defp extract_references_per_function(graph, ast, fallback_caller, alias_map) do
-    {_ast, {ref_map, _stack}} =
-      Macro.traverse(
-        ast,
-        {%{}, []},
-        fn node, {acc, stack} = state ->
-          case def_module_local_name(node) do
-            {:ok, local_name} ->
-              {node, {acc, [join_module_name(stack, local_name) | stack]}}
-
-            :skip ->
-              current_caller = List.first(stack) || fallback_caller
-
-              case def_node_signature(node) do
-                {:ok, func_name, arity, body} ->
-                  caller_mfa = "#{current_caller}.#{func_name}/#{arity}"
-                  refs = extract_references_from_body(body, current_caller, alias_map)
-                  {node, {merge_refs(acc, caller_mfa, refs), stack}}
-
-                :skip ->
-                  {node, state}
-              end
-          end
-        end,
-        fn node, {acc, stack} = state ->
-          case def_module_local_name(node) do
-            {:ok, _} ->
-              case stack do
-                [_ | rest] -> {node, {acc, rest}}
-                [] -> {node, {acc, []}}
-              end
-
-            :skip ->
-              {node, state}
-          end
-        end
-      )
+  # Every `def`/`defp` body is scanned for the three reference forms (MFA
+  # tuple, capture, apply), resolving aliases through the def's lexical
+  # scope. References accumulate as `caller_mfa => %{target_mfa => label}`.
+  defp extract_references_per_function(graph, ast, fallback_caller) do
+    ref_map =
+      reduce_defs_with_scope(ast, fallback_caller, %{}, fn acc, d ->
+        aliases = with_body_directives(d.scope, d.body).aliases
+        refs = extract_references_from_body(d.body, d.module, aliases)
+        merge_refs(acc, "#{d.module}.#{d.name}/#{d.arity}", refs)
+      end)
 
     Enum.reduce(ref_map, graph, fn {caller_mfa, refs}, g ->
       if Graph.has_vertex?(g, caller_mfa) do
@@ -1740,41 +1822,21 @@ defmodule Giulia.Knowledge.Builder do
 
   defp add_use_import_edges(graph, ast_data) do
     # Step 1: build %{module => [imported_module, ...]} from each module's
-    # `defmacro __using__/1` body.
+    # `defmacro __using__/1` body, credited to the module that defines it.
     use_injections = build_use_injection_map(ast_data)
 
     if map_size(use_injections) == 0 do
       graph
     else
-      # Step 2: for each file, derive the effective extra-import set (union
-      # of injections from every `use X` whose X is in `use_injections`),
-      # then walk each function body looking for unqualified calls that
-      # resolve through those imports.
+      # Step 2: for each def, the effective extra imports are the
+      # injections of every `use X` in its module's lexical scope; walk the
+      # body for unqualified calls that resolve through them.
       Enum.reduce(ast_data, graph, fn {path, data}, g ->
-        extra_imports = effective_use_imports(data, use_injections)
-
-        if extra_imports == [] do
-          g
+        with true <- Enum.any?(data[:imports] || [], &(&1.type == :use)),
+             {:ok, ast} <- parse_file_ast(path) do
+          emit_use_import_edges(g, ast, first_module_name(data), use_injections)
         else
-          fallback_caller =
-            case data[:modules] do
-              [%{name: name} | _] -> name
-              _ -> "Unknown"
-            end
-
-          case File.read(path) do
-            {:ok, source} ->
-              case Sourceror.parse_string(source) do
-                {:ok, ast} ->
-                  emit_use_import_edges(g, ast, fallback_caller, extra_imports)
-
-                _ ->
-                  g
-              end
-
-            _ ->
-              g
-          end
+          _ -> g
         end
       end)
     end
@@ -1784,51 +1846,54 @@ defmodule Giulia.Knowledge.Builder do
   # `import N` directives. Returns `%{using_module => [imported, ...]}`.
   defp build_use_injection_map(ast_data) do
     Enum.reduce(ast_data, %{}, fn {path, data}, acc ->
-      primary_module =
-        case data[:modules] do
-          [%{name: name} | _] -> name
-          _ -> nil
-        end
+      case parse_file_ast(path) do
+        {:ok, ast} ->
+          Map.merge(acc, scan_using_imports(ast, first_module_name(data)), fn _k, a, b ->
+            Enum.uniq(a ++ b)
+          end)
 
-      if primary_module == nil do
-        acc
-      else
-        case File.read(path) do
-          {:ok, source} ->
-            case Sourceror.parse_string(source) do
-              {:ok, ast} ->
-                injected = scan_using_imports(ast, primary_module)
-
-                if injected == [],
-                  do: acc,
-                  else: Map.put(acc, primary_module, injected)
-
-              _ ->
-                acc
-            end
-
-          _ ->
-            acc
-        end
+        _ ->
+          acc
       end
     end)
   end
 
   # Extract import directives nested inside `defmacro __using__(_) do quote
-  # do ... end end`. Only literal aliases and `__MODULE__` are resolved;
-  # anything more elaborate (alias-table lookup, conditional imports,
-  # nested quotes) is skipped — false negatives over false positives.
-  defp scan_using_imports(ast, current_module) do
-    {_ast, imports} =
-      Macro.prewalk(ast, [], fn
-        {:defmacro, _, [{:__using__, _, _args}, body]} = node, acc ->
-          {node, acc ++ collect_imports_in_using_body(body, current_module)}
+  # do ... end end`, keyed by the enclosing module. Only literal aliases and
+  # `__MODULE__` are resolved; anything more elaborate (alias-table lookup,
+  # conditional imports, nested quotes) is skipped — false negatives over
+  # false positives.
+  defp scan_using_imports(ast, fallback_module) do
+    {_ast, {found, _stack}} =
+      Macro.traverse(
+        ast,
+        {%{}, []},
+        fn node, {found, stack} ->
+          case {def_module_local_name(node), node} do
+            {{:ok, local_name}, _} ->
+              {node, {found, [join_module_name(stack, local_name) | stack]}}
 
-        other, acc ->
-          {other, acc}
-      end)
+            {:skip, {:defmacro, _, [{:__using__, _, _args}, body]}} ->
+              module = List.first(stack) || fallback_module
+              imports = collect_imports_in_using_body(body, module)
+              {node, {Map.update(found, module, imports, &(&1 ++ imports)), stack}}
 
-    Enum.uniq(imports)
+            _ ->
+              {node, {found, stack}}
+          end
+        end,
+        fn node, {found, stack} = state ->
+          case {def_module_local_name(node), stack} do
+            {{:ok, _}, [_ | rest]} -> {node, {found, rest}}
+            _ -> {node, state}
+          end
+        end
+      )
+
+    found
+    |> Enum.map(fn {module, imports} -> {module, Enum.uniq(imports)} end)
+    |> Enum.reject(fn {_module, imports} -> imports == [] end)
+    |> Map.new()
   end
 
   defp collect_imports_in_using_body(body, current_module) do
@@ -1855,55 +1920,21 @@ defmodule Giulia.Knowledge.Builder do
 
   defp import_alias_name(_, _), do: :skip
 
-  # Union of injected imports across every `use X` directive in the file
-  # whose X is registered in `use_injections`.
-  defp effective_use_imports(data, use_injections) do
-    (data[:imports] || [])
-    |> Enum.filter(fn imp -> imp.type == :use end)
-    |> Enum.flat_map(fn imp -> Map.get(use_injections, imp.module, []) end)
-    |> Enum.uniq()
-  end
+  defp emit_use_import_edges(graph, ast, fallback_caller, use_injections) do
+    edge_acc =
+      reduce_defs_with_scope(ast, fallback_caller, [], fn edges, d ->
+        extra_imports =
+          d.scope.uses
+          |> Enum.flat_map(&Map.get(use_injections, &1, []))
+          |> Enum.uniq()
 
-  defp emit_use_import_edges(graph, ast, fallback_caller, extra_imports) do
-    {_ast, {edge_acc, _stack}} =
-      Macro.traverse(
-        ast,
-        {[], []},
-        fn node, {edges, stack} = state ->
-          case def_module_local_name(node) do
-            {:ok, local_name} ->
-              {node, {edges, [join_module_name(stack, local_name) | stack]}}
-
-            :skip ->
-              current_caller = List.first(stack) || fallback_caller
-
-              case def_node_signature(node) do
-                {:ok, func_name, arity, body} ->
-                  caller_mfa = "#{current_caller}.#{func_name}/#{arity}"
-
-                  new_edges =
-                    collect_unqualified_call_edges(body, caller_mfa, extra_imports, graph)
-
-                  {node, {new_edges ++ edges, stack}}
-
-                :skip ->
-                  {node, state}
-              end
-          end
-        end,
-        fn node, {edges, stack} = state ->
-          case def_module_local_name(node) do
-            {:ok, _} ->
-              case stack do
-                [_ | rest] -> {node, {edges, rest}}
-                [] -> {node, {edges, []}}
-              end
-
-            :skip ->
-              {node, state}
-          end
+        if extra_imports == [] do
+          edges
+        else
+          caller_mfa = "#{d.module}.#{d.name}/#{d.arity}"
+          collect_unqualified_call_edges(d.body, caller_mfa, extra_imports, graph) ++ edges
         end
-      )
+      end)
 
     Enum.reduce(edge_acc, graph, fn {from, to, label}, g ->
       if from != to and Graph.has_vertex?(g, from) and Graph.has_vertex?(g, to) and

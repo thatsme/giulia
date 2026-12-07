@@ -601,6 +601,18 @@ defmodule Giulia.AST.Extraction do
     end
   end
 
+  @doc """
+  Directive info for a single `alias`/`import`/`use`/`require` node, in the
+  same shape as `extract_imports/1` entries (`{:ok_multi, entries}` for
+  `alias A.{B, C}`). Used by the knowledge-graph builder to track lexical
+  scope while it walks a file.
+  """
+  @spec directive_info(Macro.t()) ::
+          {:ok, Giulia.AST.Processor.import_info()}
+          | {:ok_multi, [Giulia.AST.Processor.import_info()]}
+          | :skip
+  def directive_info(node), do: safe_extract_import_info(node)
+
   # Safe wrapper that never crashes
   defp safe_extract_import_info(node) do
     try do

@@ -537,7 +537,7 @@ defmodule Giulia.Knowledge.Store.Reader do
 
   Returns `{:ok, [{from_mfa, to_mfa, :calls, via}, ...]}` where via records
   how the target module was resolved at extraction time — one of
-  :direct | :alias_resolved | :erlang_atom | :local. Used by the stratified
+  :direct | :alias_resolved | :erlang_atom | :local | :import. Used by the stratified
   sample-identity check to cover the high-risk resolution buckets.
   """
   @spec all_function_call_edges_with_via(String.t()) ::

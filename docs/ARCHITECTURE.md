@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 170 · v0.3.10 · 2026-12-07
+> **Document version**: Build 171 · v0.3.10 · 2026-12-07
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -543,14 +543,14 @@ walker cannot resolve directly.
 | 1. Vertices | Adds module, function, struct, behaviour vertices | (none — vertices) |
 | 2. Dependency / implements edges | `import`/`alias`/`use`/`require` → `:depends_on`; `use`/`require` of a project module → `:implements` | `:depends_on`, `:implements` |
 | 3. xref call edges | Optional, requires compiled BEAMs in target project | `{:calls, :xref}` |
-| 4. Function-level call edges (AST) | Walks each function body for remote and local calls; module-stack-aware so def nodes attribute to their real enclosing `defmodule` | `{:calls, :direct \| :alias_resolved \| :erlang_atom \| :local}` |
+| 4. Function-level call edges (AST) | Walks each function body for remote and local calls; module-stack-aware so def nodes attribute to their real enclosing `defmodule`. Names resolve through the def's lexical scope: `alias` (including `as:` and alias groups), `import` (honouring `only:`/`except:`) and `require ..., as:` declared at module level apply to the rest of that module and to modules nested after it; directives inside a function body apply to that function only. An unqualified call is a candidate both locally and in every imported project module | `{:calls, :direct \| :alias_resolved \| :erlang_atom \| :local \| :import}` |
 | 5. Module edge promotion | Collapses MFA → MFA `:calls` edges into module-level edges | `:calls` |
 | 6. Module-reference edges | Catches modules passed as atom args to framework macros (Phoenix router, plug, supervision children, struct literals) | `:references` |
 | 7. Protocol-dispatch edges | `defimpl` impl modules → protocol module: synthesizes function-level edges from the protocol to each impl's function vertices | `{:calls, :protocol_impl}` |
 | 8. Behaviour-dispatch edges | External-framework behaviours (GenServer, Ecto.Type, Phoenix.LiveView, etc.) → callback functions in implementer modules | `{:calls, :behaviour_impl}` |
 | 9. Phoenix router-dispatch edges | Parses `get/post/put/...`, `resources`, scoped routes; emits edges from router module to each controller action | `{:calls, :router_dispatch}` |
-| 10. Function-reference edges | Detects four runtime-reference forms: literal MFA tuples `{Mod, :fn, [args]}`, function captures `&Mod.fn/N`, `apply/3`, and any 3-arg call carrying MFA-shape args (`Task.start_link(M, F, A)`, supervisor child specs, etc.) | `{:calls, :mfa_ref \| :capture_ref \| :apply_ref \| :mfa_arg_ref}` |
-| 11. Use-injected import edges | Detects modules whose `defmacro __using__/1` injects `import N` directives, then resolves unqualified calls in consumer files against those imports | `{:calls, :use_import_ref}` |
+| 10. Function-reference edges | Resolves aliases through the same lexical scope as pass 4. Detects four runtime-reference forms: literal MFA tuples `{Mod, :fn, [args]}`, function captures `&Mod.fn/N`, `apply/3`, and any 3-arg call carrying MFA-shape args (`Task.start_link(M, F, A)`, supervisor child specs, etc.) | `{:calls, :mfa_ref \| :capture_ref \| :apply_ref \| :mfa_arg_ref}` |
+| 11. Use-injected import edges | Detects modules whose `defmacro __using__/1` injects `import N` directives (credited to the module that defines `__using__`), then resolves unqualified calls in each consumer module against the imports injected by the `use` directives in its lexical scope | `{:calls, :use_import_ref}` |
 | 12. Supervision topology | Parses `Supervisor.start_link/2`, `Supervisor.init/2` and `DynamicSupervisor.start_link/1,2` into the supervision tree. Every endpoint is keyed `name_option \|\| module`, because supervision identity is not module identity — a root supervisor is typically a registered name with no `defmodule`, several children are external modules, and two `{DynamicSupervisor, name: X}` declarations share one module | `{:supervises, %{restart, order, strategy, conditional}}` |
 
 Pass 12 only ever *adds*. It never re-labels an existing vertex, because
@@ -964,7 +964,7 @@ both as HTTP endpoints for live-daemon use and as mix-test jobs for CI:
   parity, and stratified sample identity per payload.
 - `GET /api/knowledge/verify_l3?path=...&sample_per_bucket=N` — L1 → L3
   ArcadeDB CALLS. Stratified sample across `:via` buckets (`:direct`,
-  `:alias_resolved`, `:erlang_atom`, `:local`) plus a `?`/`!` orthogonal
+  `:alias_resolved`, `:erlang_atom`, `:local`, `:import`) plus a `?`/`!` orthogonal
   cross-cut, and total-count parity.
 - `test/giulia/persistence/verifier_test.exs` (11 tests) and
   `test/giulia/storage/arcade/verifier_test.exs` (4 tests) drive the same
