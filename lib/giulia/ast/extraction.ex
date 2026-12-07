@@ -120,6 +120,24 @@ defmodule Giulia.AST.Extraction do
     end
   end
 
+  @doc """
+  For a module-producing node (`defmodule`, `defprotocol`, `defimpl`),
+  its full name as `extract_modules/1` and `extract_definitions/1` name it,
+  given the enclosing module (`nil` at top level), and the node's
+  remaining arguments (the `do` block). A multi-type `defimpl` yields its
+  first module, the one its functions are attributed to.
+  """
+  @spec module_frame(Macro.t(), String.t() | nil) :: {:ok, String.t(), Macro.t()} | :skip
+  def module_frame(node, enclosing) do
+    stack = if enclosing, do: [enclosing], else: []
+
+    case safe_module_node_info(node) do
+      {:ok, local_name, _line, body, _impl_for} -> {:ok, qualify(stack, local_name), body}
+      {:ok_multi, [first | _], _line, body, _impl_for} -> {:ok, qualify(stack, first), body}
+      :skip -> :skip
+    end
+  end
+
   # An atom-named module (`defmodule :foo`) is never nested under the
   # enclosing module: the atom is the module's full name.
   defp qualify(_stack, {:absolute, name}), do: name

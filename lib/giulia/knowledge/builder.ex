@@ -13,6 +13,8 @@ defmodule Giulia.Knowledge.Builder do
 
   require Logger
 
+  alias Giulia.AST.LexicalScope
+
   @doc """
   Build a complete knowledge graph from AST data.
 
@@ -474,7 +476,7 @@ defmodule Giulia.Knowledge.Builder do
         {:ok, ast} ->
           func_call_map =
             reduce_defs_with_scope(ast, first_module_name(data), %{}, fn acc, d ->
-              scope = with_body_directives(d.scope, d.body)
+              scope = LexicalScope.with_body_directives(d.scope, d.body)
               calls = extract_calls_from_body(d.body, d.module, scope, all_modules)
               merge_calls(acc, "#{d.module}.#{d.name}/#{d.arity}", calls)
             end)
@@ -518,7 +520,7 @@ defmodule Giulia.Knowledge.Builder do
   # modules nested after it. `fun.(acc, %{module, name, arity, body, scope})`
   # folds over the defs; `scope` is `%{module, aliases, imports, uses}`.
   defp reduce_defs_with_scope(ast, fallback_module, acc, fun) do
-    root = %{module: nil, aliases: %{}, imports: [], uses: []}
+    root = LexicalScope.new()
 
     {_ast, {acc, _frames, _fn_depth, _quote_depth}} =
       Macro.traverse(
@@ -562,9 +564,9 @@ defmodule Giulia.Knowledge.Builder do
           function_body_node?(node) ->
             {node, {acc, frames, fn_depth + 1, quote_depth}}
 
-          fn_depth == 0 and quote_depth == 0 and directive_node?(node) ->
+          fn_depth == 0 and quote_depth == 0 and LexicalScope.directive?(node) ->
             [_ | rest] = frames
-            {node, {acc, [apply_directive(node, frame) | rest], fn_depth, quote_depth}}
+            {node, {acc, [LexicalScope.apply_directive(node, frame) | rest], fn_depth, quote_depth}}
 
           true ->
             {node, {acc, frames, fn_depth, quote_depth}}
@@ -596,87 +598,6 @@ defmodule Giulia.Knowledge.Builder do
        do: true
 
   defp function_body_node?(_), do: false
-
-  defp directive_node?({directive, _, args})
-       when directive in [:alias, :import, :use, :require] and is_list(args),
-       do: true
-
-  defp directive_node?(_), do: false
-
-  # Directives inside a function body apply to that function only.
-  defp with_body_directives(scope, body) do
-    {_body, scope} =
-      Macro.prewalk(body, scope, fn node, acc ->
-        if directive_node?(node), do: {node, apply_directive(node, acc)}, else: {node, acc}
-      end)
-
-    scope
-  end
-
-  defp apply_directive(node, scope) do
-    case Giulia.AST.Extraction.directive_info(node) do
-      {:ok, info} -> add_directive(scope, info)
-      {:ok_multi, infos} -> Enum.reduce(infos, scope, &add_directive(&2, &1))
-      :skip -> scope
-    end
-  end
-
-  defp add_directive(scope, %{type: type, module: module} = info)
-       when type in [:alias, :require] do
-    full = expand_module_name(module, scope)
-
-    case Map.get(info, :as) do
-      "unresolved" -> scope
-      nil when type == :require -> scope
-      nil -> put_in(scope, [:aliases, full |> String.split(".") |> List.last()], full)
-      short -> put_in(scope, [:aliases, short], full)
-    end
-  end
-
-  defp add_directive(scope, %{type: :import, module: module} = info) do
-    spec = %{
-      module: expand_module_name(module, scope),
-      only: Map.get(info, :only),
-      except: Map.get(info, :except)
-    }
-
-    %{scope | imports: scope.imports ++ [spec]}
-  end
-
-  defp add_directive(scope, %{type: :use, module: module}),
-    do: %{scope | uses: scope.uses ++ [expand_module_name(module, scope)]}
-
-  defp add_directive(scope, _info), do: scope
-
-  defp expand_module_name(name, scope) do
-    case String.split(name, ".", parts: 2) do
-      ["__MODULE__"] -> scope.module || name
-      ["__MODULE__", rest] -> if scope.module, do: "#{scope.module}.#{rest}", else: name
-      _ -> resolve_alias_prefix(name, scope.aliases)
-    end
-  end
-
-  # Whether `import M, only:/except:` admits name/arity. Kind selectors
-  # ("functions", "macros") and non-literal options admit everything —
-  # the target vertex still has to exist.
-  defp import_admits?(spec, name, arity) do
-    signature = "#{name}/#{arity}"
-
-    only_ok =
-      case spec.only do
-        list when is_list(list) -> signature in list
-        "sigils" -> String.starts_with?(to_string(name), "sigil_")
-        _ -> true
-      end
-
-    except_ok =
-      case spec.except do
-        list when is_list(list) -> signature not in list
-        _ -> true
-      end
-
-    only_ok and except_ok
-  end
 
   defp parse_file_ast(path) do
     with {:ok, source} <- File.read(path), do: Sourceror.parse_string(source)
@@ -792,7 +713,7 @@ defmodule Giulia.Knowledge.Builder do
         {{:., _, [{:__aliases__, _meta, parts}, func_name]}, _call_meta, args} = node, acc
         when is_atom(func_name) and is_list(args) ->
           raw_mod = resolve_module_parts(parts, caller_module)
-          mod = resolve_alias_prefix(raw_mod, scope.aliases)
+          mod = LexicalScope.resolve_alias_prefix(raw_mod, scope.aliases)
 
           if MapSet.member?(all_modules, mod) do
             target_mfa = "#{mod}.#{func_name}/#{length(args)}"
@@ -876,7 +797,7 @@ defmodule Giulia.Knowledge.Builder do
           acc =
             Enum.reduce(scope.imports, acc, fn spec, a ->
               if spec.module != caller_module and MapSet.member?(all_modules, spec.module) and
-                   import_admits?(spec, local_name, arity) do
+                   LexicalScope.import_admits?(spec, local_name, arity) do
                 Map.put_new(a, "#{spec.module}.#{local_name}/#{arity}", :import)
               else
                 a
@@ -1165,23 +1086,6 @@ defmodule Giulia.Knowledge.Builder do
 
   # Resolve __MODULE__ AST tuples in alias parts to the enclosing module name.
   # Sourceror represents `__MODULE__.Foo` as [{:__MODULE__, meta, nil}, :Foo].
-  # `raw_mod` is the dot-joined name as written at the call site.
-  # Split on the first dot, look the prefix up in the alias map, and
-  # prepend the resolved form to the suffix if present. Falls back to
-  # `raw_mod` when the prefix isn't aliased.
-  defp resolve_alias_prefix(raw_mod, alias_map) do
-    case String.split(raw_mod, ".", parts: 2) do
-      [first] ->
-        Map.get(alias_map, first, raw_mod)
-
-      [first, rest] ->
-        case Map.get(alias_map, first) do
-          nil -> raw_mod
-          full -> "#{full}.#{rest}"
-        end
-    end
-  end
-
   defp resolve_module_parts(parts, caller_module) do
     parts
     |> Enum.map(fn
@@ -1574,7 +1478,7 @@ defmodule Giulia.Knowledge.Builder do
         "#{current_scope_ns}.#{raw}"
       end
 
-    resolve_alias_prefix(with_scope, alias_map)
+    LexicalScope.resolve_alias_prefix(with_scope, alias_map)
   end
 
   defp resources_actions_from_opts(opts) do
@@ -1651,7 +1555,7 @@ defmodule Giulia.Knowledge.Builder do
   defp extract_references_per_function(graph, ast, fallback_caller) do
     ref_map =
       reduce_defs_with_scope(ast, fallback_caller, %{}, fn acc, d ->
-        aliases = with_body_directives(d.scope, d.body).aliases
+        aliases = LexicalScope.with_body_directives(d.scope, d.body).aliases
         refs = extract_references_from_body(d.body, d.module, aliases)
         merge_refs(acc, "#{d.module}.#{d.name}/#{d.arity}", refs)
       end)
@@ -1776,7 +1680,7 @@ defmodule Giulia.Knowledge.Builder do
 
   defp resolve_module_term({:__aliases__, _, parts}, _current, alias_map) when is_list(parts) do
     raw = parts |> Enum.map(&safe_part_to_string/1) |> Enum.join(".")
-    {:ok, resolve_alias_prefix(raw, alias_map)}
+    {:ok, LexicalScope.resolve_alias_prefix(raw, alias_map)}
   end
 
   defp resolve_module_term(atom, _current, _alias_map)
