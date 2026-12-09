@@ -43,18 +43,21 @@ defmodule Giulia.Context.Indexer do
     .nuxt
   )
 
-  @type scan_status :: :idle | :scanning | :building | :empty
+  @type scan_status :: :idle | :scanning | :building | :empty | :failed
 
+  # `:error` is present only when `status` is `:failed`.
   @type project_status :: %{
-          status: scan_status(),
-          last_scan: DateTime.t() | nil,
-          file_count: non_neg_integer()
+          required(:status) => scan_status(),
+          required(:last_scan) => DateTime.t() | nil,
+          required(:file_count) => non_neg_integer(),
+          optional(:error) => String.t()
         }
   @type indexer_status :: %{
-          project_path: String.t() | nil,
-          status: scan_status(),
-          last_scan: DateTime.t() | nil,
-          file_count: non_neg_integer()
+          required(:project_path) => String.t() | nil,
+          required(:status) => scan_status(),
+          required(:last_scan) => DateTime.t() | nil,
+          required(:file_count) => non_neg_integer(),
+          optional(:error) => String.t()
         }
 
   # File patterns to ignore
@@ -192,7 +195,9 @@ defmodule Giulia.Context.Indexer do
   @spec init(term()) :: {:ok, map()}
   def init(_) do
     # Per-project state: %{project_path => %{status, last_scan, file_count}}
-    {:ok, %{projects: %{}, last_project: nil}}
+    # tasks: %{task_ref => project_path} for the scan / post-scan task that
+    # currently owns each project's status (see track_task/3).
+    {:ok, %{projects: %{}, last_project: nil, tasks: %{}}}
   end
 
   defp get_project_status(state, project_path) do
@@ -228,12 +233,15 @@ defmodule Giulia.Context.Indexer do
       # check reads every project file and the restores are heavy, and the
       # GenServer must stay free to answer status calls meanwhile. A forced
       # scan bypasses the warm cache so extractor changes take effect.
-      Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-        if force?, do: do_scan(project_path), else: warm_or_cold_scan(project_path)
-        GenServer.cast(__MODULE__, {:scan_complete, project_path})
-      end)
+      # Monitored (async_nolink) so a task that dies never leaves the
+      # project stuck in :scanning — see handle_info({:DOWN, ...}).
+      task =
+        Task.Supervisor.async_nolink(Giulia.TaskSupervisor, fn ->
+          if force?, do: do_scan(project_path), else: warm_or_cold_scan(project_path)
+          GenServer.cast(__MODULE__, {:scan_complete, project_path})
+        end)
 
-      {:noreply, new_state}
+      {:noreply, track_task(new_state, task, project_path)}
     else
       Logger.error(
         "SCAN REFUSED: No project root marker found at #{project_path}. " <>
@@ -333,12 +341,13 @@ defmodule Giulia.Context.Indexer do
 
       new_state = put_project_status(state, project_path, project_state)
 
-      Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-        run_post_scan_pipeline(project_path)
-        GenServer.cast(__MODULE__, {:scan_complete_done, project_path})
-      end)
+      task =
+        Task.Supervisor.async_nolink(Giulia.TaskSupervisor, fn ->
+          run_post_scan_pipeline(project_path)
+          GenServer.cast(__MODULE__, {:scan_complete_done, project_path})
+        end)
 
-      {:noreply, new_state}
+      {:noreply, track_task(new_state, task, project_path)}
     end
   end
 
@@ -362,6 +371,51 @@ defmodule Giulia.Context.Indexer do
       Logger.warning("scan_complete received with no project context — ignoring")
       {:noreply, state}
     end
+  end
+
+  # A scan or post-scan task returned normally: its cast already moved the
+  # project on, so only the monitor needs dropping.
+  @impl true
+  def handle_info({ref, _result}, state) when is_reference(ref) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, %{state | tasks: Map.delete(state.tasks, ref)}}
+  end
+
+  # A task died before replying (raise, exit, kill). If it still owns its
+  # project's status, the project would otherwise stay :scanning/:building
+  # forever and every scan-gated endpoint would 409 until a daemon restart.
+  def handle_info({:DOWN, ref, :process, _pid, reason}, state) do
+    case Map.pop(state.tasks, ref) do
+      {nil, _tasks} ->
+        # Superseded by a newer task for the same project — not ours to report.
+        {:noreply, state}
+
+      {project_path, tasks} ->
+        error = Exception.format_exit(reason)
+
+        Logger.error(
+          "[Indexer] Scan task for #{project_path} died: #{error}. " <>
+            "Status set to :failed — re-run the scan."
+        )
+
+        project_state =
+          get_project_status(state, project_path)
+          |> Map.put(:status, :failed)
+          |> Map.put(:error, error)
+
+        {:noreply, put_project_status(%{state | tasks: tasks}, project_path, project_state)}
+    end
+  end
+
+  # The newest task for a project owns its status; older ones for the same
+  # project are forgotten so their late :DOWN cannot clobber a newer scan.
+  defp track_task(state, %Task{ref: ref}, project_path) do
+    tasks =
+      state.tasks
+      |> Map.reject(fn {_ref, path} -> path == project_path end)
+      |> Map.put(ref, project_path)
+
+    %{state | tasks: tasks}
   end
 
   # Heavy follow-up work run inside Task.Supervisor — must NOT block

@@ -170,6 +170,9 @@ defmodule Giulia.Daemon.Helpers do
       %{status: :idle, file_count: n} when is_integer(n) and n > 0 ->
         :ready
 
+      %{status: :failed, error: error} ->
+        {:not_indexed, "last scan failed (#{error}) — re-run POST /api/index/scan"}
+
       _ ->
         {:not_indexed, "scan state unknown"}
     end

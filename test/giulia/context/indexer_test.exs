@@ -19,14 +19,113 @@ defmodule Giulia.Context.IndexerTest do
     end
 
     test "status is one of the declared scan_status states" do
-      # Pinned to `@type scan_status` in indexer.ex, which declares four states.
+      # Pinned to `@type scan_status` in indexer.ex, which declares five states.
       # The list previously omitted `:building` — the post-scan graph-build
       # phase — so this snapshot assertion raced against any concurrently
       # building project and failed whenever it caught one. Anything that makes
       # graph construction slower widens that window; the assertion, not the
       # timing, was the bug.
       %{status: s} = Indexer.status()
-      assert s in [:idle, :scanning, :building, :empty]
+      assert s in [:idle, :scanning, :building, :empty, :failed]
+    end
+  end
+
+  describe "scan task death" do
+    # The scan task blocks in Context.Store.clear_asts/1 → Persistence.Writer
+    # while the Writer is suspended — the same wedge seen in production when
+    # clear_project exceeded its 30s timeout. Killing the blocked task is a
+    # real process death, observed only through the public status/1.
+    setup do
+      project =
+        Path.join(System.tmp_dir!(), "giulia_scan_death_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(Path.join(project, "lib"))
+      File.write!(Path.join(project, "mix.exs"), "defmodule ScanDeath.MixProject do\nend\n")
+      File.write!(Path.join(project, "lib/a.ex"), "defmodule ScanDeath.A do\nend\n")
+
+      writer = Process.whereis(Giulia.Persistence.Writer)
+
+      on_exit(fn ->
+        if Process.alive?(writer), do: :sys.resume(writer)
+        File.rm_rf!(project)
+      end)
+
+      %{project: project, writer: writer}
+    end
+
+    # Protects: a dead scan task moves the project to :failed with a reason,
+    # instead of leaving it :scanning (409 on every endpoint) until restart.
+    test "a scan whose task dies reports :failed, not :scanning forever", ctx do
+      :sys.suspend(ctx.writer)
+      [task] = start_blocked_scan(ctx.project)
+
+      Process.exit(task, :kill)
+
+      assert %{status: :failed, error: error} = wait_for_status(ctx.project, :failed)
+      assert error =~ "killed"
+      assert {:not_indexed, reason} = Giulia.Daemon.Helpers.scan_state(ctx.project)
+      assert reason =~ "last scan failed"
+    end
+
+    # Protects: :failed is not terminal — a new scan resets status and error.
+    test "a new scan after a failure starts clean", ctx do
+      :sys.suspend(ctx.writer)
+      [first] = start_blocked_scan(ctx.project)
+      Process.exit(first, :kill)
+      wait_for_status(ctx.project, :failed)
+
+      [second] = start_blocked_scan(ctx.project)
+
+      status = Indexer.status(ctx.project)
+      assert status.status == :scanning
+      refute Map.has_key?(status, :error)
+
+      Process.exit(second, :kill)
+      wait_for_status(ctx.project, :failed)
+    end
+
+    # Protects: the death of a superseded scan task must not overwrite the
+    # status owned by the newer scan of the same project.
+    test "death of a superseded scan task does not fail the newer scan", ctx do
+      :sys.suspend(ctx.writer)
+      [older] = start_blocked_scan(ctx.project)
+      [newer] = start_blocked_scan(ctx.project)
+
+      Process.exit(older, :kill)
+      Process.sleep(100)
+      assert %{status: :scanning} = Indexer.status(ctx.project)
+
+      Process.exit(newer, :kill)
+      wait_for_status(ctx.project, :failed)
+    end
+  end
+
+  # Casts a forced scan and returns the pid(s) of the task(s) it started.
+  # status/1 is a call from this same process, so it is handled after the
+  # cast: once it returns, the task has been started.
+  defp start_blocked_scan(project) do
+    before = MapSet.new(Task.Supervisor.children(Giulia.TaskSupervisor))
+    :ok = Indexer.scan(project, force: true)
+    assert %{status: :scanning} = Indexer.status(project)
+
+    Giulia.TaskSupervisor
+    |> Task.Supervisor.children()
+    |> Enum.reject(&MapSet.member?(before, &1))
+  end
+
+  defp wait_for_status(project, wanted, attempts \\ 50) do
+    status = Indexer.status(project)
+
+    cond do
+      status.status == wanted ->
+        status
+
+      attempts > 0 ->
+        Process.sleep(20)
+        wait_for_status(project, wanted, attempts - 1)
+
+      true ->
+        flunk("expected status #{inspect(wanted)}, still #{inspect(status)}")
     end
   end
 
