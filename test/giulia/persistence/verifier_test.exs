@@ -200,6 +200,88 @@ defmodule Giulia.Persistence.VerifierTest do
     end
   end
 
+  # Adds an edge with `label` to the L1 graph and persists the result to
+  # L2, so the round-trip itself is faithful and only label handling is
+  # under test.
+  defp add_edge_everywhere!(project, from, to, label) do
+    [{_, graph}] = :ets.lookup(@knowledge_table, {:graph, project})
+    graph = Graph.add_edge(graph, from, to, label: label)
+    :ets.insert(@knowledge_table, {{:graph, project}, graph})
+    persist_graph_to_l2!(project)
+  end
+
+  describe "verify_graph/2 — compound edge labels" do
+    # Protects: the report is JSON-encodable for Pass 12 supervision edges
+    # (tuple-with-map label). Regression for verify_l2 returning HTTP 500.
+    test "supervision edge gets an atom bucket and the report encodes", %{project: project} do
+      populate_l1!(project)
+
+      add_edge_everywhere!(
+        project,
+        "Alpha",
+        "Beta",
+        {:supervises, %{restart: :unknown, strategy: "one_for_one", conditional: false, order: 2}}
+      )
+
+      {:ok, report} = Verifier.verify_graph(project)
+
+      assert report.overall == :pass, "faithful round-trip must pass: #{inspect(report)}"
+      assert %{supervises: %{sampled: 1, ok: 1}} = report.sample_identity.per_label
+      assert {:ok, _json} = Jason.encode(report)
+    end
+
+    # Protects: an unknown label shape (non-atom tag) still yields an
+    # encodable bucket key instead of crashing the endpoint.
+    test "label with a non-atom tag gets a string bucket", %{project: project} do
+      populate_l1!(project)
+      add_edge_everywhere!(project, "Gamma", "Alpha", {"weird", 1})
+
+      {:ok, report} = Verifier.verify_graph(project)
+
+      assert Map.has_key?(report.sample_identity.per_label, ~s({"weird", 1}))
+      assert {:ok, _json} = Jason.encode(report)
+    end
+
+    # Protects: drift detection still works inside a compound-label bucket —
+    # collapsing the bucket key must not collapse edge identity.
+    test "supervision edge with different metadata in L2 is a miss", %{project: project} do
+      populate_l1!(project)
+      l1_label = {:supervises, %{restart: :permanent, strategy: "one_for_one", order: 0}}
+      add_edge_everywhere!(project, "Alpha", "Beta", l1_label)
+
+      # Overwrite L2 with the same edge but different supervision metadata.
+      [{_, graph}] = :ets.lookup(@knowledge_table, {:graph, project})
+
+      tampered =
+        graph
+        |> Graph.delete_edge("Alpha", "Beta", l1_label)
+        |> Graph.add_edge("Alpha", "Beta",
+          label: {:supervises, %{restart: :temporary, strategy: "one_for_one", order: 0}}
+        )
+
+      {:ok, db} = Store.get_db(project)
+      CubDB.put(db, {:graph, :serialized}, :erlang.term_to_binary(tampered, [:compressed]))
+
+      {:ok, report} = Verifier.verify_graph(project)
+
+      assert report.overall == :fail
+      assert %{supervises: %{missing: 1}} = report.sample_identity.per_label
+    end
+
+    # Protects: a graph with no edges yields an empty, encodable sample.
+    test "graph with no edges passes with an empty per_label", %{project: project} do
+      graph = Graph.add_vertex(Graph.new(type: :directed), "Lonely", :module)
+      :ets.insert(@knowledge_table, {{:graph, project}, graph})
+      persist_graph_to_l2!(project)
+
+      {:ok, report} = Verifier.verify_graph(project)
+
+      assert report.overall == :pass
+      assert report.sample_identity.per_label == %{}
+      assert {:ok, _json} = Jason.encode(report)
+    end
+  end
+
   # ============================================================================
   # verify_ast/2
   # ============================================================================

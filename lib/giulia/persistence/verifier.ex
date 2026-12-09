@@ -197,13 +197,13 @@ defmodule Giulia.Persistence.Verifier do
   # when we don't care about via (but we do, so keep the full label).
   defp edge_key(edge), do: {edge.v1, edge.v2, edge.label}
 
-  defp label_key(edge) do
-    case edge.label do
-      {:calls, _via} -> :calls
-      {:semantic, _reason} -> :semantic
-      other -> other
-    end
-  end
+  # Bucket key for stratified sampling. Must be total over every label
+  # shape the graph can hold — it becomes a key of the per_label report
+  # map, which is JSON-encoded, so a tuple key (e.g. Pass 12's
+  # {:supervises, %{...}}) crashes the endpoint.
+  defp label_key(%{label: {tag, _detail}}) when is_atom(tag), do: tag
+  defp label_key(%{label: label}) when is_atom(label), do: label
+  defp label_key(%{label: label}), do: inspect(label)
 
   defp absent_report(project_path, reason) do
     %{
