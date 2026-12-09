@@ -37,7 +37,8 @@ defmodule Giulia.Integration.ApiAdversarialTest do
       MIX_ENV=test mix test test/integration/
   """
   use ExUnit.Case, async: false
-  use Plug.Test
+  import Plug.Test
+  import Plug.Conn
 
   alias Giulia.Daemon.Endpoint
 

@@ -81,7 +81,7 @@ defmodule Giulia.Provider.LMStudio do
              {"Content-Type", "application/json"}
            ],
            connect_options: [timeout: 60_000],
-           pool_timeout: 60_000,
+           finch: [pool_timeout: 60_000],
            receive_timeout: opts[:timeout] || 300_000,
            retry: false
          ) do
