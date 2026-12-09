@@ -145,6 +145,24 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       assert CubDB.get(db, {:project_files}) == nil
     end
 
+    # Protects: enrichment findings have their own ingest lifecycle and must
+    # survive a source rescan's clear, while every other key is removed.
+    test "keeps enrichment keys and removes the rest, at scale", %{dir: dir} do
+      {:ok, db} = Store.open(dir)
+
+      source_keys =
+        for i <- 1..1_000, key <- [:ast, :content_hash, :mtime] do
+          {{key, Path.join(dir, "f#{i}.ex")}, i}
+        end
+
+      enrichment = {{:enrichment, :credo, dir, "Mod.fun/1"}, [%{rule: "X"}]}
+      CubDB.put_multi(db, [enrichment | source_keys])
+
+      assert :ok = Writer.clear_project(dir)
+
+      assert [enrichment] == Enum.to_list(CubDB.select(db))
+    end
+
     test "clear cancels pending writes for that project", %{dir: dir} do
       {:ok, db} = Store.open(dir)
       file = Path.join(dir, "cancel_me.ex")

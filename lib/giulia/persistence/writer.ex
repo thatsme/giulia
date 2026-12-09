@@ -229,7 +229,10 @@ defmodule Giulia.Persistence.Writer do
           |> Enum.map(fn {key, _val} -> key end)
           |> Enum.reject(&enrichment_key?/1)
 
-        Enum.each(keys, fn key -> CubDB.delete(db, key) end)
+        # One transaction. Deleting key by key made one synced commit per
+        # key; with the DB on a bind-mounted project dir (.giulia/cache)
+        # ~1100 keys took ~87s and timed out the 30s clear_project call.
+        :ok = CubDB.delete_multi(db, keys)
         Logger.info("Cleared CubDB cache for #{project_path}")
 
       {:error, reason} ->
