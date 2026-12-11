@@ -114,10 +114,10 @@ defmodule Giulia.MixProject do
       {:libgraph, "~> 0.16"},
 
       # Semantic search (Hierarchical Concept Search)
-      {:nx, "~> 0.10"},
-      {:exla, "~> 0.10"},
-      {:bumblebee, "~> 0.6"},
-      {:axon, "~> 0.6"},
+      {:nx, "~> 1.1"},
+      {:exla, "~> 1.1"},
+      {:bumblebee, "~> 0.8"},
+      {:axon, "~> 0.9"},
 
       # Persistent key-value store (pure Elixir, crash-safe)
       {:cubdb, "~> 2.0"},

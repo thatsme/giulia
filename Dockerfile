@@ -10,6 +10,7 @@ FROM elixir:1.19-otp-28-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
+    clang \
     git \
     curl \
     ca-certificates \
@@ -22,6 +23,9 @@ RUN mix local.hex --force && \
     mix local.rebar --force
 
 # Isolated build paths — never touch the host's Windows _build
+# CXX=clang++: exla 1.1's XLA 0.11 headers (tsl/concurrency/future.h,
+# Flatten()) declare and define a member with different-but-equivalent
+# expressions; GCC rejects that, clang accepts it.
 ENV MIX_ENV=dev \
     MIX_BUILD_PATH=/tmp/giulia_build \
     MIX_DEPS_PATH=/tmp/giulia_deps \
@@ -30,7 +34,8 @@ ENV MIX_ENV=dev \
     GIULIA_IN_CONTAINER=true \
     GIULIA_HOME=/data \
     GIULIA_PORT=4000 \
-    XLA_TARGET=cpu
+    XLA_TARGET=cpu \
+    CXX=clang++
 
 # Copy project files
 COPY mix.exs mix.lock ./
