@@ -6,7 +6,7 @@
 #
 # Uses Debian-slim (not Alpine) because EXLA requires glibc.
 
-FROM elixir:1.19-otp-27-slim
+FROM elixir:1.19-otp-28-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
