@@ -62,19 +62,25 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: giulia-worker
-    hostname: giulia-worker
+    # Long node names (--name) need a host with a dot; the alias makes it
+    # resolvable from the monitor. --name keeps remote apps started with
+    # `--name app@<ip>` reachable (short and long names cannot connect).
+    hostname: giulia-worker.local
+    networks:
+      default:
+        aliases: [giulia-worker.local]
     restart: unless-stopped
 
     command: >-
       /bin/sh -c "cd /app && mix deps.get &&
-      elixir --name ${GIULIA_WORKER_NODE_NAME:-worker}@giulia-worker
+      elixir --name ${GIULIA_WORKER_NODE_NAME:-worker}@giulia-worker.local
       --cookie ${GIULIA_COOKIE:-giulia_dev}
       --erl '-kernel inet_dist_listen_min 19100 inet_dist_listen_max 19105'
       -S mix run --no-halt"
 
     environment:
       <<: *common-env
-      GIULIA_NODE_NAME: ${GIULIA_WORKER_NODE_NAME:-worker}@giulia-worker
+      GIULIA_NODE_NAME: ${GIULIA_WORKER_NODE_NAME:-worker}@giulia-worker.local
       GIULIA_ROLE: worker
       GIULIA_PORT: "4000"
       # ArcadeDB runs as an external standalone container, not managed by this compose file.
@@ -116,7 +122,11 @@ services:
   giulia-monitor:
     image: giulia/core:latest
     container_name: giulia-monitor
-    hostname: giulia-monitor
+    # See the worker's hostname note.
+    hostname: giulia-monitor.local
+    networks:
+      default:
+        aliases: [giulia-monitor.local]
     restart: unless-stopped
 
     depends_on:
@@ -125,18 +135,18 @@ services:
 
     command: >-
       /bin/sh -c "cd /app && mix deps.get &&
-      elixir --name ${GIULIA_MONITOR_NODE_NAME:-monitor}@giulia-monitor
+      elixir --name ${GIULIA_MONITOR_NODE_NAME:-monitor}@giulia-monitor.local
       --cookie ${GIULIA_COOKIE:-giulia_dev}
       --erl '-kernel inet_dist_listen_min 19110 inet_dist_listen_max 19115'
       -S mix run --no-halt"
 
     environment:
       <<: *common-env
-      GIULIA_NODE_NAME: ${GIULIA_MONITOR_NODE_NAME:-monitor}@giulia-monitor
+      GIULIA_NODE_NAME: ${GIULIA_MONITOR_NODE_NAME:-monitor}@giulia-monitor.local
       GIULIA_ROLE: monitor
       GIULIA_PORT: "4001"
       # AutoConnect: target node to watch via distributed Erlang
-      GIULIA_CONNECT_NODE: ${GIULIA_CONNECT_NODE:-worker@giulia-worker}
+      GIULIA_CONNECT_NODE: ${GIULIA_CONNECT_NODE:-worker@giulia-worker.local}
 
     volumes: *common-volumes
 
@@ -171,11 +181,13 @@ services:
 
   # NOTE: ArcadeDB runs as an external standalone container (not managed here).
   # ArcadeDB is run separately as L3 storage:
-  # docker run -d --name arcadedb -p 2480:2480 \
+  # docker run -d --name arcadedb --restart unless-stopped \
+  #   -p 2480:2480 -p 2424:2424 \
   #   -e JAVA_OPTS="-Darcadedb.server.rootPassword=playwithdata" \
-  #   arcadedata/arcadedb:26.4.2
-  # Pinned: 26.4.2 (26.5.1 has a regression in the OpenCypher write
-  # path that breaks Arcade VerifierTest; 26.6.x stable not yet released)
+  #   -v arcadedb_databases:/home/arcadedb/databases \
+  #   arcadedata/arcadedb:26.12.1
+  # Same version as docker-compose.test.yml. 26.12.1 answers 409 for
+  # "already exists" (create database / property); the client accepts it.
   # Worker reaches it via ARCADEDB_URL=http://host.docker.internal:2480
 
 volumes:

@@ -52,11 +52,11 @@ defmodule Giulia.Storage.Arcade.Client do
       {:ok, %{status: 200}} ->
         :ok
 
-      # Already exists — not an error. ArcadeDB returns 400 in current
-      # versions and 500 in older ones; match on the detail string rather
-      # than the status code so we survive future server-side changes.
+      # Already exists — not an error. ArcadeDB has answered 500, 400 and,
+      # since 26.x, 409; match on the detail string rather than trusting
+      # one status code so we survive future server-side changes.
       {:ok, %{status: status, body: %{"detail" => detail}}}
-      when status in [400, 500] and is_binary(detail) ->
+      when status in [400, 409, 500] and is_binary(detail) ->
         if String.contains?(detail, "already exists"),
           do: :ok,
           else: {:error, {status, detail}}
@@ -622,7 +622,8 @@ defmodule Giulia.Storage.Arcade.Client do
             {:ok, _} ->
               {:cont, :ok}
 
-            {:error, {500, %{"detail" => detail}}} when is_binary(detail) ->
+            {:error, {status, %{"detail" => detail}}}
+            when status in [409, 500] and is_binary(detail) ->
               if String.contains?(detail, "already exists"),
                 do: {:cont, :ok},
                 else: {:halt, {:error, detail}}

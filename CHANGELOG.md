@@ -4,6 +4,59 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
+## [0.3.13 – Build 187] — 2026-12-11 — Dead-code detection covers functions with arguments; search and ArcadeDB fixes
+
+### Changed — dead-code output
+
+`GET /api/knowledge/dead_code` (MCP `knowledge_dead_code`) reports far
+more functions than before. The call collector counted a function's own
+definition head and `@spec` as calls to it, so every function with
+arguments looked used and only zero-arity functions could be reported.
+Definition heads and typespec bodies (`@spec`, `@callback`,
+`@macrocallback`, `@type`, `@typep`, `@opaque`) are no longer counted;
+guards and default-argument values still are. Two call forms the head
+had been masking are now recognised: a `defdelegate` records a call to
+its target (under the `as:` name when given), and a local capture
+`&name/arity` records a local call. `start_link/1` joins the implicit
+functions exempted from dead code, since the default `child_spec/1`
+calls it. On this repository the report moved from 17 functions (all
+zero-arity) to 131. Earlier dead-code figures, and any report scores
+built on them, undercounted unused functions.
+
+### Changed — Docker hostnames and node names
+
+The compose services use dotted hostnames, `giulia-worker.local` and
+`giulia-monitor.local`, so the long-name Erlang nodes (`--name`) are
+valid and the monitor can connect to the worker. Node names are now
+`worker@giulia-worker.local` and `monitor@giulia-monitor.local`, and the
+default `GIULIA_CONNECT_NODE` is `worker@giulia-worker.local`. Anything
+that addresses the old `worker@giulia-worker` name must be updated.
+Remote applications started with `--name app@<ip>` are unaffected.
+
+### Changed — ArcadeDB
+
+ArcadeDB 26.12.1 is the tested version (was 26.4.2). It answers 409
+when a database or property already exists; the client treats that, as
+it did 400 and 500, as already present. Older servers keep working.
+
+### Fixed
+
+  - `search_code` (REST `GET /api/search`, MCP `search_code`) never ran
+    regular expressions in its default case-insensitive mode: an invalid
+    compile option made every pattern fall back to a literal substring
+    search. Patterns are now compiled as regexes.
+  - A caller-supplied regex that backtracks catastrophically could pin a
+    scheduler indefinitely. Matching is bounded by PCRE match limits; a
+    pattern that hits them returns `{:error, :pattern_too_expensive}`
+    (HTTP 400; an explanatory MCP error).
+  - A failure in the post-scan pipeline was logged and the project was
+    then reported `idle`, as if the build had succeeded. The project now
+    moves to `failed` with the reason.
+  - `GET /api/knowledge/verify_l2` failed the metrics check when the L1
+    metrics cache was cold (empty after a restart) while L2 held the last
+    persisted metrics. An empty L1 now reports `incomplete`, as the graph
+    and AST checks already did, and no longer fails the overall result.
+
 ## [0.3.12 – Build 182] — 2026-12-11 — Behaviours in module details; persistence fixes; OTP 28
 
 ### Added

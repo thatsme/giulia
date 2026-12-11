@@ -57,16 +57,19 @@ defmodule Giulia.Knowledge.MetricsTest do
       assert {"Fixtures.Second", :local, "helper", 1} in calls,
              "helper/1 local call should be under Fixtures.Second"
 
-      assert {"Fixtures.Second", :local, "transform", 1} in calls,
-             "transform/1 should be under Fixtures.Second, not First"
+      # Piped calls are recorded with their written arity (0 here); the
+      # pipe supplies the first argument. dead_code matches them by name
+      # at any arity.
+      assert {"Fixtures.Second", :local, "transform", 0} in calls,
+             "transform should be under Fixtures.Second, not First"
 
-      assert {"Fixtures.Second", :local, "finalize", 1} in calls,
-             "finalize/1 should be under Fixtures.Second, not First"
+      assert {"Fixtures.Second", :local, "finalize", 0} in calls,
+             "finalize should be under Fixtures.Second, not First"
 
       # And must NOT be attributed to Fixtures.First (which was the
       # pre-fix behavior — file-first module grabbed every local call).
       refute {"Fixtures.First", :local, "helper", 1} in calls
-      refute {"Fixtures.First", :local, "transform", 1} in calls
+      refute {"Fixtures.First", :local, "transform", 0} in calls
     end
 
     test "multi-segment aliases resolve through the first segment" do
@@ -407,6 +410,108 @@ defmodule Giulia.Knowledge.MetricsTest do
       }
 
       refute Metrics.called_by_unresolved_alias?(called, func)
+    end
+  end
+
+  describe "collect_all_calls/1 — definition heads and typespecs are not calls" do
+    # Protects: a function's own head and @spec are not calls to it. When
+    # they counted, every function with arguments looked called and
+    # dead_code could only report zero-arity functions.
+    @heads_dir Path.join(System.tmp_dir!(), "giulia_metrics_heads_test")
+
+    setup do
+      File.mkdir_p!(@heads_dir)
+      on_exit(fn -> File.rm_rf!(@heads_dir) end)
+      :ok
+    end
+
+    defp calls_in(source) do
+      path = Path.join(@heads_dir, "heads_#{System.unique_integer([:positive])}.ex")
+      File.write!(path, source)
+      ast_data = %{modules: [%{name: "Heads", line: 1, moduledoc: nil, impl_for: nil}], imports: []}
+      Metrics.collect_all_calls(%{path => ast_data})
+    end
+
+    test "an uncalled function with arguments and a @spec records no call to itself" do
+      calls =
+        calls_in("""
+        defmodule Heads do
+          @spec unused(String.t(), term()) :: :ok
+          def unused(path, tree), do: GenServer.cast(__MODULE__, {path, tree})
+
+          @callback cb(integer()) :: :ok
+          @type t :: wrapper(integer())
+          defp other(a) when is_integer(a), do: a
+          defmacro mac(x), do: x
+        end
+        """)
+
+      for name <- ~w(unused cb wrapper other mac) do
+        refute Enum.any?(calls, &match?({"Heads", :local, ^name, _}, &1)),
+               "#{name} is defined or typed here, never called"
+      end
+
+      assert {"GenServer", "cast", 2} in calls
+    end
+
+    test "guards and default-argument values still record their calls" do
+      calls =
+        calls_in("""
+        defmodule Heads do
+          def run(x, opts \\\\ default_opts()) when valid?(x), do: {x, opts}
+          defp default_opts, do: []
+          defp valid?(x), do: is_integer(x)
+        end
+        """)
+
+      assert {"Heads", :local, "default_opts", 0} in calls
+      assert {"Heads", :local, "valid?", 1} in calls
+      refute Enum.any?(calls, &match?({"Heads", :local, "run", _}, &1))
+    end
+
+    # Protects: a delegated-to function is called through the delegate; its
+    # module must see the call, under the `as:` name when one is given.
+    test "defdelegate records a call to its target, honouring as:" do
+      calls =
+        calls_in("""
+        defmodule Heads do
+          alias Some.Reader
+          defdelegate stats(path), to: Reader
+          defdelegate size(path, opts), to: Other.Mod, as: :byte_size
+        end
+        """)
+
+      assert {"Reader", "stats", 1} in calls
+      assert {"Other.Mod", "byte_size", 2} in calls
+      refute Enum.any?(calls, &match?({"Heads", :local, "stats", _}, &1))
+    end
+
+    # Protects: functions only reached through a local capture are used.
+    test "local captures &name/arity record a local call with that arity" do
+      calls =
+        calls_in("""
+        defmodule Heads do
+          def run(ast), do: Macro.prewalk(ast, &visit/1) |> Enum.map(&helper/2)
+          defp visit(n), do: n
+          defp helper(a, b), do: {a, b}
+        end
+        """)
+
+      assert {"Heads", :local, "visit", 1} in calls
+      assert {"Heads", :local, "helper", 2} in calls
+    end
+
+    test "a real call in another function's body is still recorded" do
+      calls =
+        calls_in("""
+        defmodule Heads do
+          def entry(a), do: helper(a, 1)
+          defp helper(a, b), do: a + b
+        end
+        """)
+
+      assert {"Heads", :local, "helper", 2} in calls
+      refute Enum.any?(calls, &match?({"Heads", :local, "entry", _}, &1))
     end
   end
 end

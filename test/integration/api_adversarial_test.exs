@@ -44,21 +44,44 @@ defmodule Giulia.Integration.ApiAdversarialTest do
 
   @opts Endpoint.init([])
 
-  # Project path that exists inside Docker
-  @project_path "/projects/Giulia"
+  # A dedicated fixture project, not the live `/projects/Giulia` checkout:
+  # several tests here (`POST /api/index/scan`, `/api/ping`, `/api/command`)
+  # start rescans, and a full-repo rescan outlasted the next test's request,
+  # which then got a 409. A three-file project rescans in milliseconds.
+  # No mix.exs, so the post-scan pipeline skips `mix compile`; GIULIA.md is
+  # the project marker.
+  @project_path Path.join(System.tmp_dir!(), "giulia_api_adversarial_fixture")
 
-  # Fire a real scan once before the integration tests run. The endpoints
-  # under test require indexed data — prior to the scan-readiness gate
-  # (commit introducing resolve_and_check_ready), unindexed queries
-  # silently returned 200 with empty bodies which the old tests asserted
-  # on. With the new 409-for-not-ready contract, tests must actually
-  # populate the ETS + graph state they assert against.
-  # Per-test (not setup_all) because something in the full-suite context
-  # resets Indexer/Context.Store state between tests — async test modules
-  # running in parallel, WarmRestore re-firing on reconnect, or a peer
-  # test calling clear_asts on a shared path. Lazily scanning before each
-  # test that needs indexed data is cheap once warm (Merkle short-circuit)
-  # and defensive against whatever is wiping state.
+  @fixture_files %{
+    "GIULIA.md" => "# Fixture project\n",
+    "lib/sandbox.ex" => """
+    defmodule Fixture.Sandbox do
+      @moduledoc "Fixture leaf module."
+      def validate(path), do: {:ok, path}
+    end
+    """,
+    "lib/endpoint.ex" => """
+    defmodule Fixture.Endpoint do
+      @moduledoc "Fixture module depending on Fixture.Sandbox."
+      def call(path), do: Fixture.Sandbox.validate(path)
+    end
+    """
+  }
+
+  setup_all do
+    File.rm_rf!(@project_path)
+
+    for {rel, content} <- @fixture_files do
+      path = Path.join(@project_path, rel)
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, content)
+    end
+
+    on_exit(fn -> File.rm_rf!(@project_path) end)
+  end
+
+  # Per-test, because tests in this module trigger rescans: each test waits
+  # until the previous one's scan and graph build have finished.
   setup do
     unless ready?(@project_path) do
       Giulia.Context.Indexer.scan(@project_path)
@@ -68,9 +91,11 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     :ok
   end
 
+  # :idle, not merely file_count > 0: a rescan keeps the previous file_count
+  # while it runs, and scan-gated endpoints answer 409 until it is done.
   defp ready?(path) do
     case Giulia.Context.Indexer.status(path) do
-      %{file_count: n} when n > 0 -> graph_ready?(path)
+      %{status: :idle, file_count: n} when n > 0 -> graph_ready?(path)
       _ -> false
     end
   end
@@ -81,29 +106,15 @@ defmodule Giulia.Integration.ApiAdversarialTest do
   end
 
   defp do_wait(path, deadline) do
-    ready? =
-      try do
-        case Giulia.Context.Indexer.status(path) do
-          %{status: :scanning} -> false
-          %{file_count: n} when n > 0 -> graph_ready?(path)
-          _ -> false
-        end
-      catch
-        # The Indexer GenServer can be busy during scan_complete (compile +
-        # graph rebuild + metric warm runs inline). Status calls that time
-        # out mean "still working" — treat as not-ready and keep polling.
-        :exit, _ -> false
-      end
-
     cond do
-      ready? ->
+      ready?(path) ->
         :ok
 
       System.monotonic_time(:millisecond) >= deadline ->
-        flunk("setup scan/graph-build timed out for #{path}")
+        flunk("setup scan/graph-build timed out for #{path}: #{inspect(Giulia.Context.Indexer.status(path))}")
 
       true ->
-        Process.sleep(500)
+        Process.sleep(100)
         do_wait(path, deadline)
     end
   end
@@ -196,11 +207,11 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     end
 
     test "GET /api/index/functions with module filter" do
-      conn = get("/api/index/functions", %{path: @project_path, module: "Giulia.Core.PathSandbox"})
+      conn = get("/api/index/functions", %{path: @project_path, module: "Fixture.Sandbox"})
       assert conn.status == 200
       body = json_body(conn)
       assert is_list(body["functions"])
-      assert body["module"] == "Giulia.Core.PathSandbox"
+      assert body["module"] == "Fixture.Sandbox"
     end
 
     test "GET /api/index/functions with nonexistent module" do
@@ -211,10 +222,10 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     end
 
     test "GET /api/index/module_details with valid module" do
-      conn = get("/api/index/module_details", %{path: @project_path, module: "Giulia.Core.PathSandbox"})
+      conn = get("/api/index/module_details", %{path: @project_path, module: "Fixture.Sandbox"})
       assert conn.status == 200
       body = json_body(conn)
-      assert body["module"] == "Giulia.Core.PathSandbox"
+      assert body["module"] == "Fixture.Sandbox"
     end
 
     test "GET /api/index/module_details without module param returns 400" do
@@ -268,7 +279,7 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     end
 
     test "GET /api/knowledge/dependents returns downstream modules" do
-      conn = get("/api/knowledge/dependents", %{path: @project_path, module: "Giulia.Core.PathSandbox"})
+      conn = get("/api/knowledge/dependents", %{path: @project_path, module: "Fixture.Sandbox"})
       # 200 if graph is populated, 404 if module not in graph (test env may have empty graph)
       assert conn.status in [200, 404]
     end
@@ -279,13 +290,13 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     end
 
     test "GET /api/knowledge/dependencies returns upstream modules" do
-      conn = get("/api/knowledge/dependencies", %{path: @project_path, module: "Giulia.Core.PathSandbox"})
+      conn = get("/api/knowledge/dependencies", %{path: @project_path, module: "Fixture.Sandbox"})
       # 200 if graph is populated, 404 if module not in graph (test env may have empty graph)
       assert conn.status in [200, 404]
     end
 
     test "GET /api/knowledge/centrality returns degree info" do
-      conn = get("/api/knowledge/centrality", %{path: @project_path, module: "Giulia.Core.PathSandbox"})
+      conn = get("/api/knowledge/centrality", %{path: @project_path, module: "Fixture.Sandbox"})
       # 200 if graph is populated, 404 if module not in graph (test env may have empty graph)
       assert conn.status in [200, 404]
     end
@@ -299,8 +310,8 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     test "GET /api/knowledge/path between two modules" do
       conn = get("/api/knowledge/path", %{
         path: @project_path,
-        from: "Giulia.Daemon.Endpoint",
-        to: "Giulia.Core.PathSandbox"
+        from: "Fixture.Endpoint",
+        to: "Fixture.Sandbox"
       })
       # 200 if graph is populated, 404 if vertices not in graph (test env may have empty graph)
       assert conn.status in [200, 404]
@@ -309,7 +320,7 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     test "GET /api/knowledge/impact returns impact map" do
       conn = get("/api/knowledge/impact", %{
         path: @project_path,
-        module: "Giulia.Core.PathSandbox",
+        module: "Fixture.Sandbox",
         depth: "2"
       })
       # 200 if graph is populated, 404 if module not in graph (test env may have empty graph)

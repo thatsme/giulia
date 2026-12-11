@@ -930,6 +930,7 @@ defmodule Giulia.Knowledge.Metrics do
 
       :skip ->
         current_module = List.first(stack) || fallback_module
+        node = strip_non_calls(node)
 
         case classify_call(node, alias_map, current_module) do
           {:ok, entry} -> {node, {MapSet.put(set, entry), stack}}
@@ -937,6 +938,67 @@ defmodule Giulia.Knowledge.Metrics do
         end
     end
   end
+
+  @definition_kinds [:def, :defp, :defmacro, :defmacrop, :defguard, :defguardp, :defdelegate]
+  @typespec_attributes [:spec, :callback, :macrocallback, :type, :typep, :opaque]
+
+  # A definition head `name(args)` and a typespec `name(types)` have the
+  # shape of a local call. Walked as-is, every function with arguments
+  # "called" itself through its own head and @spec, so dead-code detection
+  # could only ever report zero-arity functions. Drop the head (keeping
+  # guards and default-argument values, which do contain calls) and the
+  # typespec body; the traversal then descends into what remains.
+  # `defdelegate name(args), to: Mod, as: other` defines name/n here and
+  # calls Mod.other/n: walk it as that remote call.
+  defp strip_non_calls({:defdelegate, meta, [head, opts]}) when is_list(opts) do
+    with {name, _, args} when is_atom(name) and is_list(args) <- delegate_head(head),
+         {:__aliases__, _, _} = target <- keyword_value(opts, :to) do
+      target_name = literal(keyword_value(opts, :as)) || name
+      {:defdelegate, meta, [{{:., meta, [target, target_name]}, meta, args}]}
+    else
+      _ -> {:defdelegate, meta, []}
+    end
+  end
+
+  # A local capture `&name/arity` names name/arity without an argument list,
+  # so it never looked like a call: walk it as one.
+  defp strip_non_calls({:&, meta, [{:/, _, [{name, _, ctx}, arity]}]})
+       when is_atom(name) and is_atom(ctx) do
+    case literal(arity) do
+      n when is_integer(n) and n >= 0 -> {name, meta, List.duplicate(:_, n)}
+      _ -> {:&, meta, []}
+    end
+  end
+
+  defp strip_non_calls({kind, meta, [head | rest]}) when kind in @definition_kinds do
+    {kind, meta, head_calls(head) ++ rest}
+  end
+
+  defp strip_non_calls({:@, meta, [{attr, _, _}]}) when attr in @typespec_attributes do
+    {:@, meta, []}
+  end
+
+  defp strip_non_calls(node), do: node
+
+  defp head_calls({:when, _, [head | guards]}), do: head_calls(head) ++ guards
+
+  defp head_calls({_name, _, args}) when is_list(args) do
+    for {:\\, _, [_pattern, default]} <- args, do: default
+  end
+
+  defp head_calls(_head), do: []
+
+  defp delegate_head({:when, _, [head | _]}), do: head
+  defp delegate_head(head), do: head
+
+  # Sourceror wraps literals (keyword keys, integers, atoms) in __block__.
+  defp keyword_value(opts, key) do
+    Enum.find_value(opts, fn {k, v} -> if literal(k) == key, do: v end)
+  end
+
+  defp literal({:__block__, _, [value]}), do: value
+  defp literal(value) when is_atom(value) or is_integer(value), do: value
+  defp literal(_), do: nil
 
   defp call_traverse_post(node, {set, stack}) do
     case safe_module_local_name(node) do

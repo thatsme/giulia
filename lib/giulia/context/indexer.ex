@@ -422,8 +422,9 @@ defmodule Giulia.Context.Indexer do
   # the Indexer GenServer. ensure_compiled may run `mix compile`
   # (seconds-to-tens-of-seconds), Knowledge.Store.rebuild walks every
   # file's AST building the property graph, embed_project spawns
-  # async embedding generation. Errors here are logged but never
-  # crash the Indexer.
+  # async embedding generation. A failure crashes only this task: the
+  # Indexer's :DOWN handler then reports the project :failed with the
+  # reason, instead of marking it :idle as if the build had succeeded.
   @spec run_post_scan_pipeline(String.t()) :: :ok
   defp run_post_scan_pipeline(project_path) do
     Giulia.Context.Store.debug_inspect(project_path)
@@ -437,14 +438,6 @@ defmodule Giulia.Context.Indexer do
     Giulia.Knowledge.Store.rebuild(project_path)
     Giulia.Intelligence.SemanticIndex.embed_project(project_path)
     :ok
-  rescue
-    error ->
-      Logger.error(
-        "[Indexer] Post-scan pipeline failed for #{project_path}: " <>
-          "#{Exception.message(error)}"
-      )
-
-      :ok
   end
 
   @impl true

@@ -195,10 +195,8 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
         end)
 
       Writer.persist_graph(dir, graph)
-      Process.sleep(200)
 
-      binary = CubDB.get(db, {:graph, :serialized})
-      assert is_binary(binary)
+      binary = await_value(db, {:graph, :serialized}, &is_binary/1)
 
       assert %{digest: _, payload: restored} = :erlang.binary_to_term(binary)
       assert Graph.num_vertices(restored) == 100
@@ -209,9 +207,8 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       {:ok, db} = Store.open(dir)
 
       Writer.persist_graph(dir, Graph.new())
-      Process.sleep(200)
 
-      binary = CubDB.get(db, {:graph, :serialized})
+      binary = await_value(db, {:graph, :serialized}, &is_binary/1)
       assert %{digest: _, payload: restored} = :erlang.binary_to_term(binary)
       assert Graph.num_vertices(restored) == 0
     end
@@ -227,23 +224,22 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
         end
 
       Writer.persist_embeddings(dir, :module, entries)
-      Process.sleep(200)
 
-      restored = CubDB.get(db, {:embedding, :module})
+      restored = await_value(db, {:embedding, :module}, &is_list/1)
       assert length(restored) == 500
     end
 
     test "overwriting embeddings replaces entirely", %{dir: dir} do
       {:ok, db} = Store.open(dir)
 
+      # Each write runs in its own task; wait for the first to land so the
+      # two cannot race and the second is the one left standing.
       Writer.persist_embeddings(dir, :function, [%{id: "old"}])
-      Process.sleep(150)
+      await_value(db, {:embedding, :function}, &match?([%{id: "old"}], &1))
 
       Writer.persist_embeddings(dir, :function, [%{id: "new1"}, %{id: "new2"}])
-      Process.sleep(150)
 
-      restored = CubDB.get(db, {:embedding, :function})
-      assert length(restored) == 2
+      restored = await_value(db, {:embedding, :function}, &(length(&1) == 2))
       assert hd(restored).id == "new1"
     end
   end
@@ -279,9 +275,7 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       {:ok, db} = Store.open(dir)
 
       Writer.persist_metrics(dir, %{heatmap: nil, dead_code: nil, coupling: %{}})
-      Process.sleep(150)
-
-      assert %{digest: _, payload: restored} = CubDB.get(db, {:metrics, :cached})
+      assert %{digest: _, payload: restored} = await_value(db, {:metrics, :cached}, &is_map/1)
       assert restored.heatmap == nil
       assert restored.coupling == %{}
     end
@@ -290,9 +284,8 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       {:ok, db} = Store.open(dir)
 
       Writer.persist_metrics(dir, %{})
-      Process.sleep(150)
 
-      assert %{digest: _, payload: %{}} = CubDB.get(db, {:metrics, :cached})
+      assert %{digest: _, payload: %{}} = await_value(db, {:metrics, :cached}, &is_map/1)
     end
   end
 
@@ -348,6 +341,20 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
 
       assert Writer.clear_project(dead_dir) == :ok
       assert Process.whereis(Writer) == writer
+    end
+  end
+  # persist_graph/metrics/embeddings write from a fire-and-forget task, so
+  # there is no reply to wait on: poll CubDB until the key matches, bounded.
+  defp await_value(db, key, match?, attempts \\ 250) do
+    value = CubDB.get(db, key)
+
+    cond do
+      match?.(value) -> value
+      attempts > 0 ->
+        Process.sleep(20)
+        await_value(db, key, match?, attempts - 1)
+
+      true -> flunk("CubDB key #{inspect(key)} never matched; last value: #{inspect(value)}")
     end
   end
 end

@@ -6,6 +6,11 @@ defmodule Giulia.MCP.Dispatch.Discovery do
   back to clients — the same data MCP itself consumes for `tools/list`.
   """
 
+  # Reached only by name: MCP.Server maps a tool name to a function here
+  # via String.to_existing_atom + apply/3, which static analysis cannot follow.
+  Module.register_attribute(__MODULE__, :dead_code_ignore, persist: true)
+  @dead_code_ignore true
+
   import Giulia.MCP.Dispatch.Helpers
 
   alias Giulia.MCP.Dispatch.Intelligence

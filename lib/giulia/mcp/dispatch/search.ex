@@ -3,6 +3,11 @@ defmodule Giulia.MCP.Dispatch.Search do
   MCP dispatch handlers for the `search_*` tool family.
   """
 
+  # Reached only by name: MCP.Server maps a tool name to a function here
+  # via String.to_existing_atom + apply/3, which static analysis cannot follow.
+  Module.register_attribute(__MODULE__, :dead_code_ignore, persist: true)
+  @dead_code_ignore true
+
   import Giulia.MCP.Dispatch.Helpers
 
   alias Giulia.Core.{PathMapper, PathSandbox}
@@ -24,6 +29,7 @@ defmodule Giulia.MCP.Dispatch.Search do
       case SearchCode.execute(params, sandbox: sandbox) do
         {:ok, output} -> {:ok, output}
         {:error, :invalid_params} -> {:error, "Invalid search parameters"}
+        {:error, :pattern_too_expensive} -> {:error, "Pattern backtracks too much; simplify the regex"}
       end
     end
   end

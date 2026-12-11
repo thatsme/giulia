@@ -2,7 +2,7 @@ defmodule Giulia.Runtime.AutoConnect do
   @moduledoc """
   Auto-connect to a target BEAM node on startup.
 
-  Reads `GIULIA_CONNECT_NODE` env var (e.g., `worker@giulia-worker`).
+  Reads `GIULIA_CONNECT_NODE` env var (e.g., `worker@giulia-worker.local`).
   If unset, returns `:ignore` from `init/1` — standalone and worker
   modes are completely unaffected.
 

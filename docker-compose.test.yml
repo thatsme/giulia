@@ -28,7 +28,7 @@ services:
   # ArcadeDB — dedicated test instance, fresh database, no host port conflicts
   # ============================================================================
   arcadedb-test:
-    image: arcadedata/arcadedb:26.4.2
+    image: arcadedata/arcadedb:26.12.1
     container_name: giulia-arcadedb-test
     hostname: arcadedb
     volumes:

@@ -349,11 +349,27 @@ defmodule Giulia.Persistence.VerifierTest do
       assert report.l2_only == []
     end
 
-    test "empty L1 + empty L2 is :pass (both sides absent)", %{project: project} do
+    test "empty L1 + empty L2 is :incomplete (nothing to compare)", %{project: project} do
       {:ok, report} = Verifier.verify_metrics(project)
-      assert report.overall == :pass
-      assert report.l1_keys == 0
-      assert report.l2_keys == 0
+      assert report.overall == :incomplete
+      assert report.reason == :l1_empty
+      assert report.l1_size == 0
+      assert report.l2_size == 0
+    end
+
+    # Protects: a cold L1 metrics cache (restart, nothing computed yet) with a
+    # populated L2 is not drift — it must not fail verify_l2.
+    test "cold L1 with populated L2 is :incomplete and does not fail verify_l2",
+         %{project: project} do
+      {:ok, db} = Store.get_db(project)
+      CubDB.put(db, {:metrics, :cached}, %{heatmap: %{"Alpha" => 0.5}, dead_code: []})
+
+      {:ok, report} = Verifier.verify_metrics(project)
+      assert report.overall == :incomplete
+      assert report.reason == :l1_empty
+      assert report.l2_size == 2
+
+      assert {:ok, %{overall: "pass"}} = Verifier.verify_l2(project, check: "metrics")
     end
   end
 

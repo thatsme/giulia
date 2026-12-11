@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 182 · v0.3.12 · 2026-12-11
+> **Document version**: Build 187 · v0.3.13 · 2026-12-11
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1077,7 +1077,12 @@ slice-skeptical sanity check (per the empirical-refactor loop in
   module, used when the static analyzer demonstrably cannot resolve a
   project-specific runtime dispatch pattern. Used sparingly — the
   default is to extend `dispatch_patterns.json` with a universal pattern
-  rather than per-module suppression.
+  rather than per-module suppression. The analyzer reads the attribute
+  from source, so nothing reads it at compile time; register it as
+  persisted to avoid the compiler's unused-attribute warning:
+
+      Module.register_attribute(__MODULE__, :dead_code_ignore, persist: true)
+      @dead_code_ignore true
 - **`?suppress=rule:Mod1,Mod2;rule2:Mod3`** on `/api/knowledge/conventions` —
   per-rule per-module suppression for conventions that legitimately
   don't apply (e.g. `process_dictionary:Auth.Context` for code that

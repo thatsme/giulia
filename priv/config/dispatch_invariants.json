@@ -13,6 +13,7 @@
     ["start", 2],
     ["stop", 1],
     ["child_spec", 1],
+    ["start_link", 1],
     ["call", 2],
     ["main", 1],
     ["changeset", 1],

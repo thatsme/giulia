@@ -83,7 +83,7 @@ The following environment variables are defined in the `x-common-env` anchor in 
 | `GIULIA_PORT` | `4000` (worker), `4001` (monitor) | HTTP API port |
 | `GIULIA_ROLE` | `worker` or `monitor` | Container role. Determines which OTP children start. |
 | `ARCADEDB_URL` | `http://host.docker.internal:2480` | ArcadeDB REST API endpoint (worker only) |
-| `GIULIA_CONNECT_NODE` | `worker@giulia-worker` | Target node for auto-connect (monitor only) |
+| `GIULIA_CONNECT_NODE` | `worker@giulia-worker.local` | Target node for auto-connect (monitor only) |
 | `GIULIA_WORKER_NODE_NAME` | `worker` | Worker Erlang node short name |
 | `GIULIA_MONITOR_NODE_NAME` | `monitor` | Monitor Erlang node short name |
 | `ANTHROPIC_API_KEY` | (empty) | Anthropic Claude API key |
@@ -109,8 +109,8 @@ The monitor maps EPMD to host port 4370 to avoid collision with the worker's 436
 
 ### Node Names
 
-- Worker: `worker@giulia-worker` (override with `GIULIA_WORKER_NODE_NAME`)
-- Monitor: `monitor@giulia-monitor` (override with `GIULIA_MONITOR_NODE_NAME`)
+- Worker: `worker@giulia-worker.local` (override with `GIULIA_WORKER_NODE_NAME`)
+- Monitor: `monitor@giulia-monitor.local` (override with `GIULIA_MONITOR_NODE_NAME`)
 
 ## Connecting External BEAM Apps
 

@@ -78,6 +78,24 @@ defmodule Giulia.Tools.SearchCodeTest do
              search(sb, %{"file_pattern" => "*.{ex,exs}"})
   end
 
+  # Protects against ReDoS: a backtracking-explosive pattern must stop at the
+  # PCRE match limit instead of pinning a scheduler.
+  test "catastrophic regex returns pattern_too_expensive", %{sandbox: sb} do
+    path = Path.join([sb.root, "lib", "redos.ex"])
+    File.write!(path, String.duplicate("a", 40) <> "!\n")
+    Store.put_project_files(sb.root, [path])
+
+    {micros, result} = :timer.tc(fn -> search(sb, %{"pattern" => "^(a+)+$"}) end)
+
+    assert result == {:error, :pattern_too_expensive}
+    assert micros < 5_000_000
+  end
+
+  test "ordinary regex still matches", %{sandbox: sb} do
+    assert {:ok, out} = search(sb, %{"pattern" => "^defmodule\\s+Tar.et"})
+    assert out =~ "lib/target.ex:1:"
+  end
+
   test "nil pattern is rejected", %{sandbox: sb} do
     assert {:error, :invalid_params} = search(sb, %{"pattern" => nil})
   end

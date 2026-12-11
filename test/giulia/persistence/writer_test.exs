@@ -26,10 +26,7 @@ defmodule Giulia.Persistence.WriterTest do
       ast_data = %{modules: [%{name: "Test", line: 1}], functions: []}
 
       Writer.persist_ast(@test_dir, test_file, ast_data)
-
-      # Wait for debounce (100ms) + Task flush + CubDB write
-      # Under full test suite load, CubDB can be slow
-      Process.sleep(1000)
+      :ok = Writer.flush_now(@test_dir)
 
       # Verify data landed in CubDB
       assert CubDB.get(db, {:ast, test_file}) == ast_data
@@ -45,9 +42,7 @@ defmodule Giulia.Persistence.WriterTest do
       graph = Graph.new(type: :directed) |> Graph.add_vertex("A")
 
       Writer.persist_graph(@test_dir, graph)
-      Process.sleep(500)
-
-      binary = CubDB.get(db, {:graph, :serialized})
+      binary = await_value(db, {:graph, :serialized}, &is_binary/1)
       assert is_binary(binary)
       assert %{digest: digest, payload: restored} = :erlang.binary_to_term(binary)
       assert is_binary(digest) and byte_size(digest) == 12
@@ -57,16 +52,28 @@ defmodule Giulia.Persistence.WriterTest do
 
   describe "persist_metrics/2" do
     test "persists metric map wrapped in code-digest envelope" do
-      {:ok, _db} = Store.open(@test_dir)
+      {:ok, db} = Store.open(@test_dir)
       metrics = %{heatmap: %{}, dead_code: []}
 
       Writer.persist_metrics(@test_dir, metrics)
-      Process.sleep(1000)
 
-      # Re-fetch db pid to avoid stale reference after Task write
-      {:ok, db} = Store.get_db(@test_dir)
-      assert %{digest: digest, payload: ^metrics} = CubDB.get(db, {:metrics, :cached})
+      assert %{digest: digest, payload: ^metrics} =
+               await_value(db, {:metrics, :cached}, &is_map/1)
       assert is_binary(digest) and byte_size(digest) == 12
+    end
+  end
+  # persist_graph/metrics/embeddings write from a fire-and-forget task, so
+  # there is no reply to wait on: poll CubDB until the key matches, bounded.
+  defp await_value(db, key, match?, attempts \\ 250) do
+    value = CubDB.get(db, key)
+
+    cond do
+      match?.(value) -> value
+      attempts > 0 ->
+        Process.sleep(20)
+        await_value(db, key, match?, attempts - 1)
+
+      true -> flunk("CubDB key #{inspect(key)} never matched; last value: #{inspect(value)}")
     end
   end
 end

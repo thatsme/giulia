@@ -327,12 +327,24 @@ defmodule Giulia.Persistence.Verifier do
   as `metrics_ready` casts complete), so the check is term-equality
   per key with a tolerance for L1-newer-than-L2 keys reported under
   `:l1_only` rather than as a hard failure.
+
+  An empty L1 is a cold cache (after a restart, before any metric has
+  been computed), not drift: it reports `:incomplete` with reason
+  `:l1_empty`, as the graph and AST checks do.
   """
   @spec verify_metrics(String.t()) :: {:ok, map()} | {:error, term()}
   def verify_metrics(project_path) do
     l1 = read_l1_metrics(project_path) || %{}
     l2 = read_l2_metrics(project_path) || %{}
 
+    if map_size(l1) == 0 do
+      {:ok, payload_absent(project_path, :l1_empty, l1, l2)}
+    else
+      compare_metrics(project_path, l1, l2)
+    end
+  end
+
+  defp compare_metrics(project_path, l1, l2) do
     l1_keys = l1 |> Map.keys() |> MapSet.new()
     l2_keys = l2 |> Map.keys() |> MapSet.new()
 

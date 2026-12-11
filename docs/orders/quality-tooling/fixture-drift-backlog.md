@@ -35,7 +35,7 @@ All 8 are loop-generated from a single `test "golden: #{name}"` at
 
 ## Regeneration procedure
 
-1. On the pinned toolchain (Elixir 1.19.5 / OTP 27.3.4.11), regenerate the
+1. On the pinned toolchain (Elixir 1.19.7 / OTP 28.5), regenerate the
    frozen terms — the test module supports this directly:
 
        GOLDEN_UPDATE=1 mix test --include golden_fixture_drift test/giulia/ast/golden_fixtures_test.exs

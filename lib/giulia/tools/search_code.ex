@@ -72,7 +72,7 @@ defmodule Giulia.Tools.SearchCode do
   end
 
   @impl true
-  @spec execute(map() | %__MODULE__{}, keyword()) :: {:ok, String.t()} | {:error, :invalid_params}
+  @spec execute(map() | %__MODULE__{}, keyword()) :: {:ok, String.t()} | {:error, :invalid_params | :pattern_too_expensive}
   def execute(params, opts \\ [])
 
   def execute(%__MODULE__{} = search, opts) do
@@ -92,18 +92,16 @@ defmodule Giulia.Tools.SearchCode do
         timeout: 30_000
       )
       |> Stream.flat_map(fn
-        {:ok, matches} -> matches
+        {:ok, {:ok, matches}} -> matches
+        {:ok, {:error, :match_limit}} -> [:match_limit]
         {:exit, _reason} -> []
       end)
       |> Enum.take(search.max_results)
 
-    if results == [] do
-      {:ok, "No matches found for '#{search.pattern}'"}
-    else
-      formatted = Enum.map_join(results, "\n", fn {file, line_num, line} ->
-        "#{file}:#{line_num}: #{String.trim(line)}"
-      end)
-      {:ok, formatted}
+    cond do
+      :match_limit in results -> {:error, :pattern_too_expensive}
+      results == [] -> {:ok, "No matches found for '#{search.pattern}'"}
+      true -> {:ok, format_results(results)}
     end
   end
 
@@ -118,6 +116,12 @@ defmodule Giulia.Tools.SearchCode do
     execute(stringify_keys(params), opts)
   end
 
+  defp format_results(results) do
+    Enum.map_join(results, "\n", fn {file, line_num, line} ->
+      "#{file}:#{line_num}: #{String.trim(line)}"
+    end)
+  end
+
   # --- File search ---
 
   defp search_file(file_path, matcher, root) do
@@ -128,13 +132,22 @@ defmodule Giulia.Tools.SearchCode do
         content
         |> String.split("\n")
         |> Enum.with_index(1)
-        |> Enum.filter(fn {line, _} -> match_line(line, matcher) end)
-        |> Enum.map(fn {line, num} -> {relative_path, num, line} end)
+        |> Enum.reduce_while({:ok, []}, fn {line, num}, {:ok, acc} ->
+          case match_line(line, matcher) do
+            true -> {:cont, {:ok, [{relative_path, num, line} | acc]}}
+            false -> {:cont, {:ok, acc}}
+            :match_limit -> {:halt, {:error, :match_limit}}
+          end
+        end)
+        |> reverse_matches()
 
       {:error, _} ->
-        []
+        {:ok, []}
     end
   end
+
+  defp reverse_matches({:ok, acc}), do: {:ok, Enum.reverse(acc)}
+  defp reverse_matches(error), do: error
 
   # --- File list filtering ---
 
@@ -164,8 +177,9 @@ defmodule Giulia.Tools.SearchCode do
 
   defp compile_matcher(pattern, case_sensitive) do
     if regex_pattern?(pattern) do
-      opts = if case_sensitive, do: [], else: [:caseless]
-      case Regex.compile(pattern, Enum.join(opts)) do
+      opts = if case_sensitive, do: "", else: "i"
+
+      case Regex.compile(pattern, opts) do
         {:ok, regex} -> {:regex, regex}
         {:error, _} -> literal_matcher(pattern, case_sensitive)
       end
@@ -181,7 +195,21 @@ defmodule Giulia.Tools.SearchCode do
     String.contains?(pattern, ["\\", "^", "$", "*", "+", "?", "{", "[", "(", "|", "."])
   end
 
-  defp match_line(line, {:regex, regex}), do: Regex.match?(regex, line)
+  # Caller-supplied patterns can backtrack catastrophically (ReDoS); PCRE's
+  # match limits bound the work per line instead of letting it run unbounded.
+  @match_limit 100_000
+  @match_limit_recursion 10_000
+
+  defp match_line(line, {:regex, regex}) do
+    opts = [:report_errors, capture: :none, match_limit: @match_limit, match_limit_recursion: @match_limit_recursion]
+
+    case :re.run(line, regex.re_pattern, opts) do
+      :match -> true
+      :nomatch -> false
+      {:error, limit} when limit in [:match_limit, :match_limit_recursion] -> :match_limit
+    end
+  end
+
   defp match_line(line, {:literal_cs, pattern}), do: :binary.match(line, pattern) != :nomatch
   defp match_line(line, {:literal, downcased}), do: :binary.match(String.downcase(line), downcased) != :nomatch
 
