@@ -4,6 +4,18 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
+## [Unreleased – Build 179]
+
+### Fixed
+
+  - `GET /api/knowledge/call_sites` returned 0 for a project function called
+    without its module (a local call, private functions included, or a call
+    to an imported function), with no indication that anything was missed.
+    Unqualified calls now match `Mod.fun` when they are inside `Mod` or
+    `Mod` is imported in their scope, piped calls included; each site
+    carries `form` (`remote`, `local` or `imported`). An empty result
+    carries a note naming the call forms that are not seen.
+
 ## [0.3.11 – Build 178] — 2026-12-07 — Undefined calls and call sites
 
 ### Added

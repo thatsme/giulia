@@ -118,6 +118,45 @@ defmodule Giulia.Knowledge.CallSitesTest do
              find(source, "Supervisor.*").sites
   end
 
+  describe "unqualified calls (calibration: with_child_stopped/4, server_api_down_test.exs:107)" do
+    @unqualified """
+    defmodule Contract.DownTest do
+      use ExUnit.Case
+      import Proj.Helpers, only: [stop_all: 1]
+
+      test "first argument on its own line" do
+        with_child_stopped(
+          Proj.Root,
+          Proj.Sup,
+          [],
+          fn -> :ok end
+        )
+
+        stop_all(Proj.Root)
+      end
+
+      defp with_child_stopped(sup, _module, _names, fun), do: {sup, fun.()}
+    end
+    """
+
+    test "an unqualified call to a private function of the module is a site" do
+      assert [%{line: 6, end_line: 11, call: "Contract.DownTest.with_child_stopped/4"} = site] =
+               find(@unqualified, "Contract.DownTest.with_child_stopped/4").sites
+
+      assert site.argument == %{resolved: true, value: "Proj.Root", via: ["alias"]}
+    end
+
+    test "an unqualified call to an imported function is a site" do
+      assert [%{line: 13, call: "Proj.Helpers.stop_all/1"}] =
+               find(@unqualified, "Proj.Helpers.stop_all/1").sites
+    end
+
+    test "an empty answer says what is not seen, never a bare zero" do
+      assert %{total: 0, notes: [note]} = find(@unqualified, "Proj.Nowhere.nothing/1")
+      assert note =~ "No call sites matched"
+    end
+  end
+
   describe "adversarial input" do
     test "invalid and empty patterns are errors" do
       assert {:error, "missing mfa"} = CallSites.parse_patterns(nil)
@@ -133,9 +172,10 @@ defmodule Giulia.Knowledge.CallSitesTest do
       assert Enum.any?(result.notes, &(&1 =~ "could not be analysed"))
     end
 
-    test "no files and no sites give an empty, complete result" do
+    test "no files and no sites give an empty result that says so" do
       {:ok, patterns} = CallSites.parse_patterns(":ranch.*")
-      assert %{total: 0, unresolved: 0, notes: []} = CallSites.find([], patterns, 0)
+      assert %{total: 0, unresolved: 0, notes: [note]} = CallSites.find([], patterns, 0)
+      assert note =~ "No call sites matched"
     end
   end
 end
