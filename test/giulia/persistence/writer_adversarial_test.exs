@@ -35,7 +35,7 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
 
       # File doesn't exist — content_hash will be nil
       Writer.persist_ast(dir, "/nonexistent/phantom.ex", %{modules: [], functions: []})
-      Process.sleep(200)
+      :ok = Writer.flush_now(dir)
 
       assert CubDB.get(db, {:ast, "/nonexistent/phantom.ex"}) == %{modules: [], functions: []}
       assert CubDB.get(db, {:content_hash, "/nonexistent/phantom.ex"}) == nil
@@ -77,8 +77,7 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
         Writer.persist_ast(dir, file, %{modules: [%{name: "F#{i}", line: 1}], functions: []})
       end
 
-      # Wait for debounce + flush (longer under full suite contention)
-      Process.sleep(2000)
+      :ok = Writer.flush_now(dir)
 
       # All 100 entries should be in CubDB
       for i <- 1..100 do
@@ -99,7 +98,7 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
         Writer.persist_ast(dir, file, %{modules: [%{name: "V", line: i}], functions: []})
       end
 
-      Process.sleep(200)
+      :ok = Writer.flush_now(dir)
 
       # Only the last write should survive (debounce map overwrites same key)
       ast = CubDB.get(db, {:ast, file})
@@ -131,8 +130,8 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       # Verify populated
       assert CubDB.get(db, {:ast, file}) != nil
 
-      Writer.clear_project(dir)
-      Process.sleep(200)
+      # Synchronous: returns once the keys are gone.
+      :ok = Writer.clear_project(dir)
 
       # Everything should be gone
       assert CubDB.get(db, {:ast, file}) == nil
@@ -173,7 +172,9 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       # Immediately clear before debounce fires
       Writer.clear_project(dir)
 
-      Process.sleep(200)
+      # flush_now writes whatever is still pending for dir; the clear must
+      # have left nothing.
+      :ok = Writer.flush_now(dir)
 
       # The AST should NOT be in CubDB (clear won the race)
       assert CubDB.get(db, {:ast, file}) == nil
@@ -254,7 +255,7 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       file1 = Path.join(dir, "m1.ex")
       File.write!(file1, "defmodule M1, do: nil")
       Writer.persist_ast(dir, file1, %{modules: [%{name: "M1"}], functions: []})
-      Process.sleep(200)
+      :ok = Writer.flush_now(dir)
 
       tree1 = CubDB.get(db, {:merkle, :tree})
       assert tree1 != nil
@@ -265,7 +266,7 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       file2 = Path.join(dir, "m2.ex")
       File.write!(file2, "defmodule M2, do: nil")
       Writer.persist_ast(dir, file2, %{modules: [%{name: "M2"}], functions: []})
-      Process.sleep(200)
+      :ok = Writer.flush_now(dir)
 
       tree2 = CubDB.get(db, {:merkle, :tree})
       assert tree2.leaf_count >= 2
@@ -292,6 +293,61 @@ defmodule Giulia.Persistence.WriterAdversarialTest do
       Process.sleep(150)
 
       assert %{digest: _, payload: %{}} = CubDB.get(db, {:metrics, :cached})
+    end
+  end
+
+  # A project's CubDB can stop while the Writer is calling it (Store.close,
+  # a reopen). Store then still hands out the stopped pid; registering a
+  # dead pid reproduces that state deterministically.
+  describe "a project's CubDB stopping under the Writer" do
+    setup %{dir: dir} do
+      dead_dir = Path.join(@base_dir, "0_dead_#{:rand.uniform(1_000_000)}")
+      dead_pid = spawn(fn -> :ok end)
+      ref = Process.monitor(dead_pid)
+      assert_receive {:DOWN, ^ref, :process, ^dead_pid, _}
+
+      :sys.replace_state(Store, &put_in(&1, [:dbs, dead_dir], dead_pid))
+
+      on_exit(fn ->
+        :sys.replace_state(Store, &update_in(&1, [:dbs], fn d -> Map.delete(d, dead_dir) end))
+      end)
+
+      # `dir` sorts after `dead_dir`, so the dead project is flushed first.
+      assert dead_dir < dir
+      %{dead_dir: dead_dir}
+    end
+
+    # Invariant: one project's dead DB never costs another project its writes.
+    test "other projects' pending writes still land", %{dir: dir, dead_dir: dead_dir} do
+      {:ok, db} = Store.open(dir)
+      writer = Process.whereis(Writer)
+      live_file = Path.join(dir, "live.ex")
+
+      Writer.persist_ast(dead_dir, Path.join(dead_dir, "lost.ex"), %{modules: [], functions: []})
+      Writer.persist_ast(dir, live_file, %{modules: [%{name: "Live"}], functions: []})
+      send(writer, :flush)
+      # Synchronous call queued behind :flush — returns once it was handled.
+      :ok = Writer.flush_now(dir)
+
+      assert Process.whereis(Writer) == writer
+      assert CubDB.get(db, {:ast, live_file}) == %{modules: [%{name: "Live"}], functions: []}
+    end
+
+    # Invariant: flush_now on a dead DB returns instead of crashing the caller and the Writer.
+    test "flush_now for the dead project returns :ok", %{dead_dir: dead_dir} do
+      writer = Process.whereis(Writer)
+      Writer.persist_ast(dead_dir, Path.join(dead_dir, "lost.ex"), %{modules: [], functions: []})
+
+      assert Writer.flush_now(dead_dir) == :ok
+      assert Process.whereis(Writer) == writer
+    end
+
+    # Invariant: clear_project on a dead DB returns instead of crashing the caller and the Writer.
+    test "clear_project for the dead project returns :ok", %{dead_dir: dead_dir} do
+      writer = Process.whereis(Writer)
+
+      assert Writer.clear_project(dead_dir) == :ok
+      assert Process.whereis(Writer) == writer
     end
   end
 end

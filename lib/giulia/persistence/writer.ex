@@ -216,29 +216,7 @@ defmodule Giulia.Persistence.Writer do
     # Remove pending writes for this project so a debounce that fires
     # right after the clear can't restore stale entries.
     pending = Map.delete(state.pending, project_path)
-
-    # Clear CubDB synchronously — preserve enrichment keys. Tool ingest
-    # cadence is decoupled from source rescan cadence; wiping enrichment
-    # findings on every scan would break the "ingest persists across
-    # rescans" mental model.
-    case Giulia.Persistence.Store.get_db(project_path) do
-      {:ok, db} ->
-        keys =
-          db
-          |> CubDB.select()
-          |> Enum.map(fn {key, _val} -> key end)
-          |> Enum.reject(&enrichment_key?/1)
-
-        # One transaction. Deleting key by key made one synced commit per
-        # key; with the DB on a bind-mounted project dir (.giulia/cache)
-        # ~1100 keys took ~87s and timed out the 30s clear_project call.
-        :ok = CubDB.delete_multi(db, keys)
-        Logger.info("Cleared CubDB cache for #{project_path}")
-
-      {:error, reason} ->
-        Logger.warning("Failed to clear CubDB for #{project_path}: #{inspect(reason)}")
-    end
-
+    clear_db(project_path)
     {:reply, :ok, %{state | pending: pending}}
   end
 
@@ -277,49 +255,93 @@ defmodule Giulia.Persistence.Writer do
     %{state | timer_ref: nil}
   end
 
+  # Clear CubDB synchronously — preserve enrichment keys. Tool ingest
+  # cadence is decoupled from source rescan cadence; wiping enrichment
+  # findings on every scan would break the "ingest persists across
+  # rescans" mental model.
+  defp clear_db(project_path) do
+    case Giulia.Persistence.Store.get_db(project_path) do
+      {:ok, db} ->
+        keys =
+          db
+          |> CubDB.select()
+          |> Enum.map(fn {key, _val} -> key end)
+          |> Enum.reject(&enrichment_key?/1)
+
+        # One transaction. Deleting key by key made one synced commit per
+        # key; with the DB on a bind-mounted project dir (.giulia/cache)
+        # ~1100 keys took ~87s and timed out the 30s clear_project call.
+        :ok = CubDB.delete_multi(db, keys)
+        Logger.info("Cleared CubDB cache for #{project_path}")
+
+      {:error, reason} ->
+        Logger.warning("Failed to clear CubDB for #{project_path}: #{inspect(reason)}")
+    end
+  catch
+    # Same containment as flush_project/2: a CubDB stopping under us must
+    # not take the Writer (and other projects' pending writes) with it.
+    :exit, reason ->
+      Logger.warning(
+        "Clear of CubDB for #{project_path} aborted: " <>
+          inspect(reason, limit: 10, printable_limit: 200)
+      )
+  end
+
   defp flush_pending(pending) when map_size(pending) == 0, do: :ok
 
   defp flush_pending(pending) do
-    Enum.each(pending, fn {project_path, file_map} ->
-      case Giulia.Persistence.Store.get_db(project_path) do
-        {:ok, db} ->
-          # Build batch: AST entries + content hashes
-          entries =
-            Enum.flat_map(file_map, fn {file_path, {ast_data, content_hash, mtime}} ->
-              [
-                {{:ast, file_path}, ast_data},
-                {{:content_hash, file_path}, content_hash},
-                {{:mtime, file_path}, mtime}
-              ]
-            end)
-
-          # Add metadata
-          schema_version = Giulia.Persistence.Store.schema_version()
-          build = Giulia.Persistence.Store.current_build()
-
-          entries =
-            entries ++
-              [
-                {{:meta, :schema_version}, schema_version},
-                {{:meta, :build}, build},
-                {{:meta, :last_scan}, DateTime.utc_now()}
-              ]
-
-          CubDB.put_multi(db, entries)
-
-          # Update Merkle tree with new leaves
-          update_merkle_tree(db, project_path, file_map)
-
-          file_count = map_size(file_map)
-          Logger.info("Flushed #{file_count} AST entries to CubDB for #{project_path}")
-
-        {:error, reason} ->
-          Logger.warning("Failed to flush to CubDB for #{project_path}: #{inspect(reason)}")
-      end
-    end)
+    Enum.each(pending, fn {project_path, file_map} -> flush_project(project_path, file_map) end)
   end
 
-  defp update_merkle_tree(db, project_path, file_map) do
+  # Flushes run inside the Writer process. A CubDB that stops while we
+  # call it (Store.close/1, a reopen) exits the caller; uncaught, that
+  # killed the Writer and dropped every other project's pending writes.
+  # Contain the exit to the project it belongs to.
+  defp flush_project(project_path, file_map) do
+    case Giulia.Persistence.Store.get_db(project_path) do
+      {:ok, db} ->
+        # Build batch: AST entries + content hashes
+        entries =
+          Enum.flat_map(file_map, fn {file_path, {ast_data, content_hash, mtime}} ->
+            [
+              {{:ast, file_path}, ast_data},
+              {{:content_hash, file_path}, content_hash},
+              {{:mtime, file_path}, mtime}
+            ]
+          end)
+
+        # Add metadata
+        schema_version = Giulia.Persistence.Store.schema_version()
+        build = Giulia.Persistence.Store.current_build()
+
+        entries =
+          entries ++
+            [
+              {{:meta, :schema_version}, schema_version},
+              {{:meta, :build}, build},
+              {{:meta, :last_scan}, DateTime.utc_now()}
+            ]
+
+        CubDB.put_multi(db, entries)
+
+        # Update Merkle tree with new leaves
+        update_merkle_tree(db, file_map)
+
+        file_count = map_size(file_map)
+        Logger.info("Flushed #{file_count} AST entries to CubDB for #{project_path}")
+
+      {:error, reason} ->
+        Logger.warning("Failed to flush to CubDB for #{project_path}: #{inspect(reason)}")
+    end
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "Flush to CubDB for #{project_path} aborted (#{map_size(file_map)} files): " <>
+          inspect(reason, limit: 10, printable_limit: 200)
+      )
+  end
+
+  defp update_merkle_tree(db, file_map) do
     # Load existing tree or build fresh
     existing_tree = CubDB.get(db, {:merkle, :tree})
 
@@ -341,8 +363,10 @@ defmodule Giulia.Persistence.Writer do
         Giulia.Persistence.Merkle.build(all_asts)
       end
 
+    # Written once, synchronously. It used to be written a second time by
+    # an async persist_merkle task, which could land after the next flush
+    # and overwrite a newer tree with this one.
     CubDB.put(db, {:merkle, :tree}, tree)
-    Giulia.Persistence.Writer.persist_merkle(project_path, tree)
   rescue
     e ->
       Logger.warning("Merkle tree update failed: #{Exception.message(e)}")
