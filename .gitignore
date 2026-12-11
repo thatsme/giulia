@@ -77,3 +77,6 @@ priv/plts/*.plt.hash
 
 # Local scratch area — never tracked
 /vigil/
+
+# Machine-to-machine session handover notes — copied by hand, never tracked
+/HANDOVER.md
