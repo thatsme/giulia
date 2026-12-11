@@ -4,7 +4,7 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
-## [Unreleased – Build 182]
+## [0.3.12 – Build 182] — 2026-12-11 — Behaviours in module details; persistence fixes; OTP 28
 
 ### Added
 
@@ -25,7 +25,34 @@ it was `type: :use`, indistinguishable from `use X`. Graph `:implements`
 edges and analysis output are unchanged. Cached ASTs from v8 carry the old
 type and are invalidated on next load: each project cold-rescans once.
 
+### Changed — runtime and dependencies
+
+  - Docker base image `elixir:1.19-otp-28-slim` (OTP 28.5, Elixir 1.19.7,
+    Debian 13); was OTP 27. `.tool-versions` matches. The first start
+    after upgrading recompiles all dependencies.
+  - Security updates: bandit 1.15, plug 1.20, mint 1.11, db_connection
+    2.10, ecto 3.15, decimal 3.2. `mix deps` reports no vulnerable
+    packages.
+  - Embeddings stack: nx/exla 1.1 (XLA 0.11, built with clang), axon 0.9,
+    bumblebee 0.8. Semantic search results are unchanged.
+  - Other updates: sourceror 1.13, libgraph 0.17, req 0.7.5, exqlite 0.44,
+    owl 0.13.1, burrito 1.6. Analysis output is unchanged.
+
 ### Fixed
+
+  - `GET /api/knowledge/verify_l2` returned HTTP 500 on any project with
+    an OTP supervision tree: supervision edge labels became map keys that
+    could not be encoded as JSON. Labels are now collapsed to their tag.
+  - A forced scan of a project with a populated cache failed: clearing
+    its cache deleted keys one at a time, one disk sync each (83 s for
+    ~1,100 keys on a Docker Desktop bind mount), past the 30 s call
+    timeout. The keys are now deleted in one transaction (10 ms).
+  - A scan task that died left the project in `scanning` until the
+    daemon restarted, and every scan-gated endpoint answered 409. The
+    project now moves to `failed` and can be rescanned.
+  - A project cache stopping during a write-behind flush crashed the
+    writer process, dropping every other project's pending writes. The
+    failure is now contained to that project and logged.
 
   - The CubDB lifecycle process (`Persistence.Store`) crashed when a
     project's cache directory could not be created (for example, a regular
