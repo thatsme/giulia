@@ -53,8 +53,8 @@ defmodule Giulia.Persistence.Store do
     GenServer.start_link(__MODULE__, [], name: __MODULE__)
   end
 
-  @doc "Open CubDB for a project (idempotent). Returns {:ok, pid}."
-  @spec open(String.t()) :: {:ok, pid()}
+  @doc "Open CubDB for a project (idempotent). Returns {:ok, pid} or {:error, reason}."
+  @spec open(String.t()) :: {:ok, pid()} | {:error, term()}
   def open(project_path) do
     GenServer.call(__MODULE__, {:open, project_path})
   end
@@ -207,13 +207,14 @@ defmodule Giulia.Persistence.Store do
 
   defp do_open(project_path) do
     dir = cubdb_dir(project_path)
-    File.mkdir_p!(dir)
 
-    case CubDB.start_link(data_dir: dir, auto_compact: true) do
-      {:ok, db} ->
-        Logger.info("CubDB opened for #{project_path} at #{dir}")
-        {:ok, db}
-
+    # A failed mkdir must not raise: the CubDBs are linked to this process,
+    # so a crash here would take every open project's DB down with it.
+    with :ok <- File.mkdir_p(dir),
+         {:ok, db} <- CubDB.start_link(data_dir: dir, auto_compact: true) do
+      Logger.info("CubDB opened for #{project_path} at #{dir}")
+      {:ok, db}
+    else
       {:error, reason} ->
         Logger.error("CubDB failed to open at #{dir}: #{inspect(reason)}")
         {:error, reason}

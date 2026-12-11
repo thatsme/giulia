@@ -4,9 +4,16 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
-## [Unreleased – Build 179]
+## [Unreleased – Build 180]
 
 ### Fixed
+
+  - The CubDB lifecycle process (`Persistence.Store`) crashed when a
+    project's cache directory could not be created (for example, a regular
+    file in its place). Every open project cache is linked to that process,
+    so all of them went down with it. Opening now returns
+    `{:error, reason}`; the process and the other caches stay up, and the
+    caller falls back to a cold scan.
 
   - `GET /api/knowledge/call_sites` returned 0 for a project function called
     without its module (a local call, private functions included, or a call

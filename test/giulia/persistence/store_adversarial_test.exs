@@ -103,6 +103,39 @@ defmodule Giulia.Persistence.StoreAdversarialTest do
     end
   end
 
+  describe "data dir blocked by a regular file" do
+    # Protects: a failed mkdir returns {:error, _} instead of crashing Store,
+    # which would kill every CubDB linked to it.
+    test "open returns {:error, :enotdir}; Store and other DBs survive", %{dir: dir} do
+      other = Path.join(@base_dir, "other_#{:rand.uniform(1_000_000)}")
+      File.mkdir_p!(other)
+      {:ok, other_db} = Store.open(other)
+      CubDB.put(other_db, :k, "v")
+
+      # Same path Store.cubdb_dir/1 computes in test mode.
+      hash = Integer.to_string(:erlang.phash2(dir))
+      blocked = Path.join([System.tmp_dir!(), "giulia_test_cubdb", hash])
+      File.mkdir_p!(Path.dirname(blocked))
+      File.rm_rf!(blocked)
+      File.write!(blocked, "not a directory")
+
+      on_exit(fn ->
+        File.rm(blocked)
+        Store.close(other)
+        File.rm_rf!(other)
+      end)
+
+      store_pid = Process.whereis(Store)
+
+      assert {:error, :enotdir} = Store.open(dir)
+      assert {:error, :enotdir} = Store.get_db(dir)
+
+      assert Process.whereis(Store) == store_pid
+      assert Process.alive?(other_db)
+      assert CubDB.get(other_db, :k) == "v"
+    end
+  end
+
   describe "compaction" do
     test "compact on empty DB succeeds", %{dir: dir} do
       {:ok, _} = Store.open(dir)
