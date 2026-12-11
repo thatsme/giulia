@@ -74,7 +74,7 @@ Use these to inspect modules, functions, types, and dependencies before making c
 
 | Intent | Endpoint | Returns |
 |--------|----------|---------|
-| Everything about a module | `GET /api/index/module_details?path=P&module=X` | File path, moduledoc, public/private functions, types, specs, callbacks, struct fields — the single most useful call before modifying anything |
+| Everything about a module | `GET /api/index/module_details?path=P&module=X` | File path, moduledoc, public/private functions, types, specs, callbacks, struct fields, `@behaviour`s implemented and (on a behaviour) its implementers — the single most useful call before modifying anything |
 | List all modules | `GET /api/index/modules?path=P` | All indexed module names with file paths |
 | Functions in a module | `GET /api/index/functions?path=P&module=X` | Name, arity, line number, type (def/defp), per-function cognitive complexity |
 | Project shape | `GET /api/index/summary?path=P` | Module count, function count, types, specs, callbacks |

@@ -60,7 +60,7 @@
   ],
   imports: [
     %{line: 14, module: "GenServer", type: :use},
-    %{line: 16, module: "Giulia.Fixtures.SomeBehaviour", type: :use}
+    %{line: 16, module: "Giulia.Fixtures.SomeBehaviour", type: :behaviour}
   ],
   line_count: :normalized,
   modules: [

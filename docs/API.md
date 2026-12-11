@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 179 · v0.3.11 · 2026-12-07
+> **Document version**: Build 182 · v0.3.11 · 2026-12-07
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -55,7 +55,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker",
-  "version": "v0.3.11.179",
+  "version": "v0.3.11.182",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -391,7 +391,9 @@ curl "http://localhost:4000/api/index/functions?path=C:/Development/GitHub/Giuli
 
 ### GET /api/index/module_details
 
-Full module metadata including file path, moduledoc, functions, types, specs, callbacks, and struct fields.
+Full module metadata including file path, moduledoc, functions, types, specs, callbacks, struct fields, behaviours and implementers.
+
+`details` is plain text. The moduledoc, struct, types, callbacks, behaviours and implementers lines are omitted when empty. `Behaviours:` lists the module's `@behaviour` declarations, external ones included; a short name is resolved through the file's `alias` entries. `Implementers:`, on a behaviour module, lists the project modules that declare `@behaviour` for it, sorted. Only `@behaviour` counts as implementing — `use` does not. Imports are recorded per file, so a file's `@behaviour` lines belong to its first module.
 
 **Parameters (query string):**
 
@@ -410,18 +412,32 @@ curl "http://localhost:4000/api/index/module_details?path=C:/Development/GitHub/
 
 ```json
 {
-  "module": "Giulia.Tools.Registry",
-  "details": {
-    "file": "lib/giulia/tools/registry.ex",
-    "moduledoc": "Auto-discovers tools on boot",
-    "functions": [...],
-    "types": [...],
-    "specs": [...],
-    "callbacks": [],
-    "struct": null
-  }
+  "module": "App.Channel",
+  "details": "=== App.Channel ===\nFile: /projects/app/lib/app/channel.ex\n..."
 }
 ```
+
+`details`, rendered, for a behaviour module:
+
+```text
+=== App.Channel ===
+File: /projects/app/lib/app/channel.ex
+
+Moduledoc:
+  Secure channel operations shared by client and server.
+
+Callbacks: channel_id/1, lock/3, unlock/3
+
+Implementers: App.Client.Channel, App.Server.Channel
+
+Public functions (0):
+
+Private functions (0):
+
+Specs defined: 0
+```
+
+and for one of its implementers, the same layout with `Behaviours: App.Channel, GenServer` in place of `Callbacks:` and `Implementers:`.
 
 ---
 
@@ -1485,7 +1501,7 @@ curl "http://localhost:4000/api/knowledge/call_sites?path=/Users/you/Development
   "files_scanned": 488,
   "files_skipped": [],
   "notes": ["5 sites have an argument that could not be resolved: the list of values is not complete."],
-  "schema_version": 8
+  "schema_version": 9
 }
 ```
 
@@ -1576,7 +1592,7 @@ curl "http://localhost:4000/api/knowledge/undefined_calls?path=/Users/you/Develo
   "routes": {"compiled": ["/projects/app/lib/app/widget.ex"], "source": ["/projects/app/test/app/widget_test.exs"]},
   "compile_coverage": {"env": "test", "complete": true, "missing_paths": [], "reason": null},
   "notes": ["A call with several causes counts in each of its unverified groups; group counts can add up to more than calls_unverified."],
-  "schema_version": 8
+  "schema_version": 9
 }
 ```
 

@@ -63,13 +63,17 @@ defmodule Giulia.Daemon.Routers.Index do
   # -------------------------------------------------------------------
   @skill %{
     intent:
-      "Get full module details (file, moduledoc, functions, types, specs, callbacks, struct)",
+      "Get full module details (file, moduledoc, functions, types, specs, callbacks, struct, behaviours implemented, implementers of a behaviour)",
     endpoint: "GET /api/index/module_details",
     params: %{
       path: %{required: true, in: "query", doc: "Absolute project path"},
       module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Tools.Registry)"}
     },
     returns: "JSON with module metadata including all API surface",
+    notes:
+      "`details` is text. `Behaviours:` lists the module's `@behaviour` declarations; " <>
+        "`Implementers:` (on a behaviour module) lists project modules declaring `@behaviour` for it. " <>
+        "Only `@behaviour` counts — `use` does not. A file's `@behaviour` lines belong to its first module.",
     category: "index"
   }
   get "/module_details" do

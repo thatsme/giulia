@@ -4,7 +4,26 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
-## [Unreleased – Build 180]
+## [Unreleased – Build 182]
+
+### Added
+
+  - `GET /api/index/module_details` (MCP `index_module_details`) names a
+    module's behaviours and a behaviour's implementers. `Behaviours:` lists
+    the module's `@behaviour` declarations, external ones included (short
+    names resolved through the file's `alias` entries); `Implementers:`, on
+    a behaviour module, lists the project modules that declare
+    `@behaviour` for it. Only `@behaviour` counts — `use` does not. Imports
+    are recorded per file, so a file's `@behaviour` lines belong to its
+    first module.
+
+### Changed — schema_version
+
+`Giulia.Persistence.Store.@schema_version` bumped from **8 to 9**.
+`@behaviour X` is now recorded in a file's imports as `type: :behaviour`;
+it was `type: :use`, indistinguishable from `use X`. Graph `:implements`
+edges and analysis output are unchanged. Cached ASTs from v8 carry the old
+type and are invalidated on next load: each project cold-rescans once.
 
 ### Fixed
 

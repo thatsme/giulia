@@ -41,7 +41,7 @@ defmodule Giulia.AST.ExtractionAtomsCallbacksTest do
   describe "@behaviour with an atom" do
     test "@behaviour :supervisor is recorded" do
       ast = parse("defmodule S do\n  @behaviour :supervisor\nend\n")
-      assert [%{type: :use, module: "supervisor"}] = Extraction.extract_imports(ast)
+      assert [%{type: :behaviour, module: "supervisor"}] = Extraction.extract_imports(ast)
     end
   end
 

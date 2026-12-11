@@ -247,9 +247,9 @@ defmodule Giulia.Knowledge.Behaviours do
 
   @doc false
   # Returns the list of known-behaviour module names declared by a
-  # module's imports. Handles both `use X` and `@behaviour X`; the
-  # current extractor conflates them under `type: :use` so we look at
-  # that type and filter against the known-behaviours table. Either
+  # module's imports. Handles both `use X` (`type: :use`) and
+  # `@behaviour X` (`type: :behaviour`), filtered against the
+  # known-behaviours table. Either
   # form is treated as "this module commits to implementing X's
   # callbacks" — which is true at the Elixir level too (use typically
   # injects @behaviour).

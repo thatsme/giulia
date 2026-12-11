@@ -161,12 +161,12 @@ defmodule Giulia.Intelligence.Preflight do
       |> Enum.filter(fn cb -> Map.get(cb, :optional, false) == true end)
       |> Enum.map(fn cb -> "#{cb.function}/#{cb.arity}" end)
 
-    # Behaviours this module IMPLEMENTS (use directives)
+    # Behaviours this module IMPLEMENTS (@behaviour and use directives)
     implements =
       case Store.Query.find_module(project_path, module_name) do
         {:ok, %{ast_data: ast_data}} ->
           (ast_data[:imports] || [])
-          |> Enum.filter(fn imp -> imp.type == :use end)
+          |> Enum.filter(fn imp -> imp.type in [:use, :behaviour] end)
           |> Enum.map(fn imp -> imp.module end)
 
         _ ->

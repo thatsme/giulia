@@ -66,5 +66,74 @@ defmodule Giulia.Context.Store.FormatterTest do
       result = Formatter.module_details(path, "Nope")
       assert result =~ "not found"
     end
+
+    test "a module with no @behaviour and no implementers has neither section", %{path: path} do
+      details = Formatter.module_details(path, "MyApp.Worker")
+      refute details =~ "Behaviours:"
+      refute details =~ "Implementers:"
+    end
+  end
+
+  # Protects gap 12: module_details names what a module implements and,
+  # for a behaviour, who implements it — from @behaviour only, never `use`.
+  describe "module_details/2 behaviours and implementers" do
+    setup %{path: path} do
+      put = fn file, modules, imports ->
+        Store.put_ast(path, file, %{
+          modules: Enum.map(modules, &%{name: &1, line: 1, moduledoc: nil}),
+          functions: [],
+          imports: imports,
+          types: [],
+          specs: [],
+          callbacks: [],
+          optional_callbacks: [],
+          structs: [],
+          docs: []
+        })
+      end
+
+      put.("lib/keychain.ex", ["App.Keychain"], [])
+
+      put.("lib/keychain/ets.ex", ["App.Keychain.ETS"], [
+        %{type: :behaviour, module: "App.Keychain", line: 2},
+        %{type: :behaviour, module: "GenServer", line: 3}
+      ])
+
+      # Short name resolved through the file's alias.
+      put.("lib/keychain/mem.ex", ["App.Keychain.Mem", "App.Keychain.Mem.Helper"], [
+        %{type: :alias, module: "App.Keychain", line: 2},
+        %{type: :behaviour, module: "Keychain", line: 3}
+      ])
+
+      # `use` is not an implementation declaration.
+      put.("lib/user.ex", ["App.User"], [%{type: :use, module: "App.Keychain", line: 2}])
+
+      :ok
+    end
+
+    test "an implementer lists its behaviours, external ones included", %{path: path} do
+      details = Formatter.module_details(path, "App.Keychain.ETS")
+      assert details =~ "Behaviours: App.Keychain, GenServer"
+      refute details =~ "Implementers:"
+    end
+
+    test "a short @behaviour name is resolved through the file's alias", %{path: path} do
+      assert Formatter.module_details(path, "App.Keychain.Mem") =~ "Behaviours: App.Keychain\n"
+    end
+
+    test "a behaviour lists its implementers, sorted, without `use` modules", %{path: path} do
+      details = Formatter.module_details(path, "App.Keychain")
+      assert details =~ "Implementers: App.Keychain.ETS, App.Keychain.Mem\n"
+      refute details =~ "App.User"
+      refute details =~ "Behaviours:"
+    end
+
+    test "a file's @behaviour belongs to its first module, not later ones", %{path: path} do
+      refute Formatter.module_details(path, "App.Keychain.Mem.Helper") =~ "Behaviours:"
+    end
+
+    test "a behaviour no indexed module implements has no implementers section", %{path: path} do
+      refute Formatter.module_details(path, "App.User") =~ "Implementers:"
+    end
   end
 end

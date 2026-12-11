@@ -296,7 +296,7 @@ defmodule Giulia.Knowledge.Builder do
         # @behaviour / use directives indicate implementation
         behaviour_imports =
           Enum.filter(imports, fn imp ->
-            imp.type in [:use, :require] and MapSet.member?(all_modules, imp.module)
+            imp.type in [:use, :require, :behaviour] and MapSet.member?(all_modules, imp.module)
           end)
 
         Enum.reduce(behaviour_imports, graph, fn imp, g ->

@@ -1,6 +1,6 @@
 # Giulia
 
-> **Build 179** · v0.3.11 · 2026-12-07 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
+> **Build 182** · v0.3.11 · 2026-12-07 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
 ![Giulia Logic Monitor](docs/screenshot/giulia_monitor.jpg)
 
@@ -189,7 +189,7 @@ Highlights from the Build 146 snapshot:
 
 ### Status
 
-- **Version**: v0.3.11 (Build 179)
+- **Version**: v0.3.11 (Build 182)
 - **Stability**: pre-1.0 — API contracts may break between minor releases until v1.0.
 - **Tests**: 1000+ unit/integration tests across `ast/`, `knowledge/`, `persistence/`, `context/`, `tools/`, `enrichment/` subsets, plus 13 StreamData property tests and 7 golden-fixture tests for extraction output.
 

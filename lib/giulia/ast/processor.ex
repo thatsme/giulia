@@ -35,7 +35,7 @@ defmodule Giulia.AST.Processor do
 
   @type module_info :: %{name: String.t(), line: non_neg_integer(), moduledoc: String.t() | false | nil, impl_for: String.t() | nil}
   @type function_info :: %{required(:name) => atom(), required(:module) => String.t(), required(:arity) => non_neg_integer(), required(:min_arity) => non_neg_integer(), required(:type) => :def | :defp | :defmacro | :defmacrop | :defdelegate | :defguard | :defguardp, required(:line) => non_neg_integer(), optional(:complexity) => non_neg_integer(), optional(:generated) => :defrecord | :defrecordp | :defexception}
-  @type import_info :: %{required(:type) => :import | :alias | :use | :require, required(:module) => String.t(), required(:line) => non_neg_integer(), optional(:only) => [String.t()] | String.t(), optional(:except) => [String.t()] | String.t(), optional(:as) => String.t(), optional(:opts) => String.t()}
+  @type import_info :: %{required(:type) => :import | :alias | :use | :require | :behaviour, required(:module) => String.t(), required(:line) => non_neg_integer(), optional(:only) => [String.t()] | String.t(), optional(:except) => [String.t()] | String.t(), optional(:as) => String.t(), optional(:opts) => String.t()}
   @type definition_gap :: %{module: String.t(), kind: :computed_def | :computed_record | :computed_exception_fields, line: non_neg_integer()}
   @type type_info :: %{name: atom(), arity: non_neg_integer(), visibility: :type | :typep | :opaque, line: non_neg_integer(), definition: String.t()}
   @type spec_info :: %{function: atom(), arity: non_neg_integer(), spec: String.t(), line: non_neg_integer()}

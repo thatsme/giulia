@@ -103,10 +103,20 @@ defmodule Giulia.Context.Store.Formatter do
           ""
         end
 
+        # Imports are per file; like the graph's :implements edges, a file's
+        # @behaviour declarations belong to its first module.
+        behaviours =
+          if match?([%{name: ^module_name} | _], modules),
+            do: declared_behaviours(ast_data[:imports] || []),
+            else: []
+
+        behaviours_section = list_section("Behaviours", behaviours)
+        implementers_section = list_section("Implementers", implementers(project_path, module_name))
+
         """
         === #{module_name} ===
         File: #{file}
-        #{moduledoc_section}#{struct_section}#{types_section}#{callbacks_section}
+        #{moduledoc_section}#{struct_section}#{types_section}#{callbacks_section}#{behaviours_section}#{implementers_section}
         Public functions (#{length(public_funcs)}):
           #{Enum.map_join(public_funcs, "\n  ", &"#{&1.name}/#{&1.arity}")}
 
@@ -119,6 +129,33 @@ defmodule Giulia.Context.Store.Formatter do
       :not_found ->
         "Module '#{module_name}' not found in index."
     end
+  end
+
+  defp list_section(_title, []), do: ""
+  defp list_section(title, names), do: "\n#{title}: #{Enum.join(names, ", ")}\n"
+
+  # `@behaviour` targets of one file, short aliases resolved through the
+  # file's own `alias` entries (`alias A.B` + `@behaviour B` -> "A.B").
+  defp declared_behaviours(imports) do
+    aliases =
+      for %{type: :alias, module: full} <- imports,
+          into: %{},
+          do: {full |> String.split(".") |> List.last(), full}
+
+    for(%{type: :behaviour, module: name} <- imports, do: Map.get(aliases, name, name))
+    |> Enum.uniq()
+  end
+
+  # First modules of every indexed file that declares `@behaviour module_name`.
+  # Direct ETS read — avoids routing through Store (cycle breaker)
+  defp implementers(project_path, module_name) do
+    for {_key, data} <- :ets.match_object(@table, {{:ast, project_path, :_}, :_}),
+        [%{name: impl} | _] <- [data[:modules] || []],
+        module_name in declared_behaviours(data[:imports] || []),
+        uniq: true do
+      impl
+    end
+    |> Enum.sort()
   end
 
   # Direct ETS read — avoids routing through Store (cycle breaker)

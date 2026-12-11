@@ -662,11 +662,12 @@ defmodule Giulia.AST.Extraction do
     {:ok_multi, entries}
   end
 
-  # @behaviour Giulia.Tools.Registry — a hard dependency
+  # @behaviour Giulia.Tools.Registry — a hard dependency. Kept distinct
+  # from `use`: it declares callbacks, it injects nothing.
   defp extract_import_info({:@, meta, [{:behaviour, _, [{:__aliases__, _, parts}]}]})
        when is_list(parts) do
     {:ok, %{
-      type: :use,
+      type: :behaviour,
       module: parts |> Enum.map(&safe_part_to_string/1) |> Enum.join("."),
       line: Keyword.get(meta, :line, 0)
     }}
@@ -682,7 +683,7 @@ defmodule Giulia.AST.Extraction do
   defp extract_import_info({:@, meta, [{:behaviour, _, [module_atom]}]})
        when is_atom(module_atom) do
     {:ok, %{
-      type: :use,
+      type: :behaviour,
       module: Atom.to_string(module_atom),
       line: Keyword.get(meta, :line, 0)
     }}

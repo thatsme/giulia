@@ -44,7 +44,8 @@ defmodule Giulia.Persistence.Store do
   # edge synthesis; `function_info` gains :module (commit 7792107).
   # Cached AST data shape is compatible with v7 via fallbacks in
   # Builder/Query, but cached graphs are not — force the bump.
-  @schema_version 8
+  # v9: `@behaviour X` imports carry `type: :behaviour` (were `:use`).
+  @schema_version 9
 
   # Client API
 

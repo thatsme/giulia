@@ -353,6 +353,18 @@ defmodule Giulia.Knowledge.BuilderTest do
       assert Enum.any?(edges, fn e -> e.label == :implements end)
     end
 
+    # Protects: an @behaviour import (type :behaviour since schema v9)
+    # still yields the :implements edge integrity checks walk.
+    test "creates implements edge from @behaviour" do
+      data =
+        put_in(ast_data_with_implements(), ["lib/my_provider.ex", :imports], [
+          %{module: "Provider", type: :behaviour, line: 2}
+        ])
+
+      edges = Graph.edges(Builder.build_graph(data), "MyProvider", "Provider")
+      assert Enum.any?(edges, fn e -> e.label == :implements end)
+    end
+
     test "diamond dependency creates correct edges" do
       graph = Builder.build_graph(ast_data_diamond())
 
