@@ -71,6 +71,7 @@ defmodule Giulia.Persistence.WarmRestoreTest do
       restored = WarmRestore.run_for([project])
 
       assert restored == [project]
+
       assert project in KnowledgeStore.list_projects(),
              "restored project must appear in Knowledge.Store.list_projects/0 — " <>
                "that's what /api/projects reads and what was empty after restart"
@@ -93,6 +94,7 @@ defmodule Giulia.Persistence.WarmRestoreTest do
       WarmRestore.run_for([project])
 
       post = Indexer.status(project)
+
       assert post.status == :idle,
              "warm-restore must leave the project ready, not stuck in :scanning/:building"
 
@@ -124,6 +126,165 @@ defmodule Giulia.Persistence.WarmRestoreTest do
         :ets.delete(@knowledge_table, {:metrics, unseeded})
         Store.close(unseeded)
       end)
+    end
+  end
+
+  # A real project root (mix.exs marker) with one source file, whose L2 holds
+  # the graph from `seed_l2!/1` and, unless `ast: false`, a cached AST for
+  # that file matching `cached_source`.
+  defp real_project!(cached_source, opts) do
+    project =
+      Path.join(System.tmp_dir!(), "giulia_warm_restore_#{System.unique_integer([:positive])}")
+
+    file = Path.join([project, "lib", "subject.ex"])
+    File.mkdir_p!(Path.dirname(file))
+
+    File.write!(
+      Path.join(project, "mix.exs"),
+      "defmodule WarmRestoreSubject.MixProject do\nend\n"
+    )
+
+    File.write!(file, cached_source)
+
+    seed_l2!(project)
+    {:ok, db} = Store.get_db(project)
+
+    CubDB.put_multi(db, [
+      {{:meta, :schema_version}, Keyword.get(opts, :schema_version, Store.schema_version())},
+      {{:meta, :build}, Store.current_build()},
+      {{:project_files}, [file]}
+    ])
+
+    if Keyword.get(opts, :ast, true) do
+      CubDB.put_multi(db, [
+        {{:ast, file}, Keyword.fetch!(opts, :ast_data)},
+        {{:content_hash, file}, :crypto.hash(:sha256, cached_source)}
+      ])
+    end
+
+    on_exit(fn ->
+      ContextStore.clear_asts(project)
+      :ets.delete(@knowledge_table, {:graph, project})
+      :ets.delete(@knowledge_table, {:metrics, project})
+      Store.close(project)
+      File.rm_rf(project)
+    end)
+
+    {project, file}
+  end
+
+  defp cached_modules(project, file) do
+    case Map.get(ContextStore.all_asts(project), file) do
+      nil -> []
+      ast_data -> Enum.map(ast_data[:modules] || [], & &1.name)
+    end
+  end
+
+  # Polls until the scan the restore started has put `module` in L1 and the
+  # Indexer is idle again.
+  defp wait_for_scanned_module(project, file, module, attempts \\ 100) do
+    cond do
+      module in cached_modules(project, file) and Indexer.status(project).status == :idle ->
+        :ok
+
+      attempts == 0 ->
+        flunk(
+          "expected #{module} in L1 after the restore's scan; got #{inspect(cached_modules(project, file))}, " <>
+            "Indexer status #{inspect(Indexer.status(project).status)}"
+        )
+
+      true ->
+        Process.sleep(100)
+        wait_for_scanned_module(project, file, module, attempts - 1)
+    end
+  end
+
+  describe "run_for/1 — AST restore" do
+    # Invariant: a project reported ready after restore answers the
+    # AST-backed endpoints (modules, module_details, behaviour count).
+    test "puts the cached ASTs of unchanged files back into L1 without scanning" do
+      source = "defmodule Subject do\n  @callback run() :: :ok\nend\n"
+
+      ast_data = %{
+        modules: [%{name: "Subject", line: 1}],
+        functions: [],
+        callbacks: [%{function: :run, arity: 0, module: "Subject"}]
+      }
+
+      {project, file} = real_project!(source, ast_data: ast_data)
+      assert cached_modules(project, file) == []
+
+      assert WarmRestore.run_for([project]) == [project]
+
+      assert cached_modules(project, file) == ["Subject"]
+
+      assert Enum.map(Giulia.Context.Store.Query.list_callbacks(project, nil), & &1.module) == [
+               "Subject"
+             ]
+
+      assert Indexer.status(project).status == :idle
+    end
+
+    # Invariant: a file edited while the daemon was down is re-parsed, not
+    # served from the cache (or left out) after restore.
+    test "scans when a file changed since it was cached" do
+      {project, file} =
+        real_project!("defmodule Subject do\nend\n",
+          ast_data: %{modules: [%{name: "Subject", line: 1}], functions: []}
+        )
+
+      File.write!(file, "defmodule Edited do\nend\n")
+
+      assert WarmRestore.run_for([project]) == [project]
+
+      wait_for_scanned_module(project, file, "Edited")
+    end
+
+    # Invariant: an AST cache the current build cannot use falls back to a
+    # scan instead of leaving the AST-backed endpoints empty.
+    test "scans when the AST cache has an incompatible schema version" do
+      source = "defmodule Subject do\nend\n"
+
+      {project, file} =
+        real_project!(source,
+          schema_version: 9999,
+          ast_data: %{modules: [%{name: "Stale", line: 1}], functions: []}
+        )
+
+      assert WarmRestore.run_for([project]) == [project]
+
+      wait_for_scanned_module(project, file, "Subject")
+      refute "Stale" in cached_modules(project, file)
+    end
+
+    # Invariant: a restored graph with no AST entries at all still ends with
+    # the AST-backed data in L1.
+    test "scans when L2 holds a graph but no AST entries" do
+      {project, file} = real_project!("defmodule Subject do\nend\n", ast: false)
+
+      assert WarmRestore.run_for([project]) == [project]
+
+      wait_for_scanned_module(project, file, "Subject")
+    end
+
+    # Invariant: a restored path that is not a project root (no marker file)
+    # stays restored and ready; the refused scan does not change its state.
+    test "a graph restored for a path that is not a project root stays ready", %{project: project} do
+      seed_l2!(project)
+
+      assert WarmRestore.run_for([project]) == [project]
+
+      assert ContextStore.all_asts(project) == %{}
+      assert %{status: :idle, file_count: count} = Indexer.status(project)
+      assert count > 0
+    end
+
+    test "an empty project list restores nothing" do
+      assert WarmRestore.run_for([]) == []
+    end
+
+    test "nil is rejected rather than treated as no projects" do
+      assert_raise FunctionClauseError, fn -> WarmRestore.run_for(nil) end
     end
   end
 

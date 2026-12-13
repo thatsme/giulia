@@ -18,9 +18,17 @@ defmodule Giulia.Persistence.WarmRestore do
        directory exists on disk. Skip if absent (avoids the side
        effect of `Persistence.Store.get_db/1` creating an empty dir).
     3. Call `Loader.restore_graph/1` and `Loader.restore_metrics/1`
-       for each surviving project. AST-level restore is intentionally
-       skipped — it's expensive and not needed for the dropdown /
-       graph endpoints to work.
+       for each surviving project, then `Loader.load_project/1` to put
+       the cached ASTs of unchanged files back into L1. The project is
+       reported ready once the graph is restored, and the AST-backed
+       endpoints (`/api/index/modules`, `module_details`, callbacks,
+       the behaviour count in `stats`) read that L1 AST data, so it
+       must be there too.
+    4. If the AST cache has stale or new files, or cannot be used
+       (no entries, incompatible schema or build), start a normal
+       non-forced scan. It re-parses what changed and rebuilds the
+       graph, which would otherwise describe the files as they were
+       before the restart.
 
   The work runs in `handle_info(:run, _)` (scheduled from `init/1`
   via `send/2`) so the supervisor start isn't blocked on I/O.
@@ -68,6 +76,7 @@ defmodule Giulia.Persistence.WarmRestore do
           _ = Loader.restore_metrics(project)
           mark_indexer_ready(project)
           Logger.info("[WarmRestore] Restored graph for #{project}")
+          restore_asts(project)
           [project | acc]
 
         :not_cached ->
@@ -77,11 +86,31 @@ defmodule Giulia.Persistence.WarmRestore do
     |> Enum.reverse()
   end
 
+  # Unchanged files come back from the AST cache. Anything else — stale or
+  # new files, or a cache that cannot be used — goes through a normal scan,
+  # cast after `mark_indexer_ready/1` so the Indexer processes it second.
+  defp restore_asts(project) do
+    case Loader.load_project(project) do
+      {:ok, []} ->
+        :ok
+
+      {:ok, changed} ->
+        Logger.info(
+          "[WarmRestore] #{length(changed)} changed file(s) since the cache for #{project} — scanning"
+        )
+
+        Indexer.scan(project)
+
+      {:cold_start, :no_cache} ->
+        Logger.info("[WarmRestore] No usable AST cache for #{project} — scanning")
+        Indexer.scan(project)
+    end
+  end
+
   # Hydrate the Indexer's per-project state so scan-gated endpoints
   # treat the warm-restored project as `:ready` instead of returning
-  # 409 not_indexed. The original AST file_count isn't recoverable from
-  # L2 (AST cache restore is intentionally skipped — see moduledoc), so
-  # we use the restored graph's vertex count as a proxy. Any positive
+  # 409 not_indexed. The file count is set before the AST restore runs,
+  # so the restored graph's vertex count is used as a proxy. Any positive
   # value satisfies `Helpers.scan_state/1`.
   defp mark_indexer_ready(project) do
     case Process.whereis(Indexer) do
@@ -124,8 +153,7 @@ defmodule Giulia.Persistence.WarmRestore do
         "#{length(restored)}/#{length(projects)} projects restored from L2 cache"
     )
 
-    {:noreply,
-     %{state | status: :done, restored: restored, attempted: length(projects)}}
+    {:noreply, %{state | status: :done, restored: restored, attempted: length(projects)}}
   end
 
   @impl true
