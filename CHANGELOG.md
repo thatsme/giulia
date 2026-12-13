@@ -4,6 +4,24 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
+## [Unreleased]
+
+### Changed — MCP protocol versions
+
+The MCP server library `anubis_mcp` moved from 1.0 to 2.2. The `/mcp`
+endpoint supports MCP spec versions 2025-03-26, 2025-06-18, 2025-11-25
+and 2026-07-28 (2026-07-28 requests carry the `_meta` protocol fields
+that version requires). **Spec version 2024-11-05 is no longer
+supported:** an `initialize` request for 2024-11-05 is answered with
+HTTP 400 and JSON-RPC error -32022, "Unsupported protocol version".
+Clients on 2025-03-26, 2025-06-18 or 2025-11-25 see the same tools,
+resource templates and tool results as before.
+
+Each tool's `inputSchema` now carries a `"$schema"` key naming the JSON
+Schema 2020-12 dialect. The properties and required fields are unchanged.
+
+The REST API is not affected.
+
 ## [0.3.13 – Build 187] — 2026-12-11 — Dead-code detection covers functions with arguments; search and ArcadeDB fixes
 
 ### Changed — dead-code output
