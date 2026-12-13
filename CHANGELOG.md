@@ -22,6 +22,21 @@ Schema 2020-12 dialect. The properties and required fields are unchanged.
 
 The REST API is not affected.
 
+### Fixed — AST-backed endpoints empty after a restart
+
+On boot, a project restored from the persistent cache had its graph and
+metrics back but not its parsed source files. Until the next scan,
+`GET /api/index/modules` returned 0 modules, `module_details` answered
+"not found in index", and `stats` reported 0 behaviours, while the
+project's status showed it as ready. The restore now also loads the
+cached parse results for every file whose content is unchanged. When
+any file has changed or been added since the cache was written, or the
+cache cannot be used, a normal scan starts instead; until it finishes,
+those endpoints answer "scan in progress" (HTTP 409), as during any
+other scan. The restore runs in the background and takes a few seconds
+on a project of about 400 files, because it compares each file with the
+cache.
+
 ## [0.3.13 – Build 187] — 2026-12-11 — Dead-code detection covers functions with arguments; search and ArcadeDB fixes
 
 ### Changed — dead-code output
