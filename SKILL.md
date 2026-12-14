@@ -22,9 +22,9 @@ Giulia supports two access methods:
 | Method | Endpoint | Auth | Best For |
 |--------|----------|------|----------|
 | **REST API** | `http://localhost:4000/api/*` | None | curl, scripts, direct HTTP clients |
-| **MCP** | `http://localhost:4000/mcp` | Bearer token (`GIULIA_MCP_KEY`) | Claude Code, AI assistants with MCP support |
+| **MCP** | `http://localhost:4000/mcp` | Bearer token (`GIULIA_MCP_KEY`) | AI assistants with MCP support |
 
-**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token. In Claude Code, run `/mcp` to connect. All 79 skill endpoints (the 82 `@skill` routes minus 3 HTML/SSE ones) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
+**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token, and connect from the MCP client. All 79 skill endpoints (the 82 `@skill` routes minus 3 HTML/SSE ones) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
 
 **MCP tool naming:** `GET /api/knowledge/stats` → tool name `knowledge_stats`. Strip method, strip `/api/`, replace `/` with `_`.
 
@@ -41,7 +41,7 @@ Every endpoint carries a `@skill` annotation. Instead of memorizing routes, disc
 | List categories | `GET /api/discovery/categories` | All 9 categories with endpoint counts |
 | Search by keyword | `GET /api/discovery/search?q=blast+radius` | Skills matching keyword in intent |
 
-Each skill returns: `intent`, `endpoint`, `params`, `returns`, `category`.
+Each skill returns: `intent`, `endpoint`, `params`, `returns`, `category`, and `notes` where the route has them.
 
 ## Session Start (MANDATORY)
 
@@ -61,11 +61,11 @@ Lifecycle, status, and project management endpoints. These are core daemon route
 
 | Intent | Endpoint | Returns |
 |--------|----------|---------|
-| Health check | `GET /health` | `{"status":"ok","node":"...","version":"v0.2.0.153"}` — confirms daemon is running |
+| Health check | `GET /health` | `{"status":"ok","node":"...","version":"v0.3.14.206","paths":{...}}` — confirms daemon is running and reports the running build and path mappings |
 | Daemon status | `GET /api/status` | Node name, started_at, uptime, active project count |
 | Ping project | `POST /api/ping` | Check if a project is initialized without triggering inference. Body: `{"path":"P"}`. Returns `ok`, `needs_init`, or `error` |
 | List active projects | `GET /api/projects` | All projects currently loaded in the daemon |
-| Initialize project | `POST /api/init` | Load a project into the daemon. Body: `{"path":"P"}` — creates ProjectContext, scans GIULIA.md. Returns 422 if `:path` is missing or does not resolve to a real directory. |
+| Initialize project | `POST /api/init` | Load a project into the daemon. Body: `{"path":"P"}` — creates a ProjectContext, which reads GIULIA.md and starts a scan (the project answers 409 until it is done). Returns 422 if `:path` is missing or does not resolve to a real directory. |
 | Debug path mappings | `GET /api/debug/paths` | Shows host↔container path translations and `in_container` flag |
 
 ### 1. Understanding Code
@@ -83,7 +83,7 @@ Use these to inspect modules, functions, types, and dependencies before making c
 | Semantic search | `GET /api/search/semantic?path=P&concept=Q&top_k=N` | Top N modules + functions ranked by cosine similarity to concept Q (Bumblebee embeddings) |
 | Semantic index status | `GET /api/search/semantic/status?path=P` | Module/function vector counts, availability |
 | What X depends on | `GET /api/knowledge/dependencies?path=P&module=X` | Upstream dependencies |
-| Index status | `GET /api/index/status?path=P` | State (`idle` / `scanning` / `empty`), file count, last scan time, cache_status, merkle_root, compile_coverage (paths `MIX_ENV=dev` compiles that the daemon's `MIX_ENV=test` compile leaves out). `empty` means the scan completed but found zero source files — wrong path or over-aggressive ignore rules. |
+| Index status | `GET /api/index/status?path=P` | `status` (`scanning` / `building` / `idle` / `empty` / `failed`), file count, last scan time, cache_status, merkle_root, compile_coverage (paths `MIX_ENV=dev` compiles that the daemon's `MIX_ENV=test` compile leaves out), `compile` (outcome of the last xref compile) and `freshness` (files changed, added or deleted since the scan). `idle` means ready with the graph published; `empty` means the scan found zero source files — wrong path or over-aggressive ignore rules. |
 
 ### 2. Analyzing Impact
 
@@ -98,7 +98,7 @@ Use these BEFORE modifying any shared module. They reveal the blast radius.
 | Logic flow (function-level) | `GET /api/knowledge/logic_flow?path=P&from=MFA&to=MFA` | Dijkstra path between two function MFA vertices (e.g. `Mod.func/2`) — traces data flow through function-call edges |
 | Graph overview | `GET /api/knowledge/stats?path=P` | Vertices, edges, components, top hubs |
 | Behaviour integrity | `GET /api/knowledge/integrity?path=P` | Checks all behaviour-implementer contracts — enriched fractures with `missing` (real), `injected` (MacroMap), `optional_omitted` (legal), `heuristic_injected` (ghost-detected). Only `missing` triggers fracture status |
-| Dead code | `GET /api/knowledge/dead_code?path=P[&relevance=high\|medium\|all]` | Functions defined but never called — excludes OTP callbacks, behaviour implementations, framework entry points. Each entry carries `:category` (`genuine`, `test_only`, `library_public_api`, `template_pending`, `uncategorized`) and the response gains a top-level `:summary` with `:by_category`, `:irreducible`, `:actionable` counts. Optional `?relevance=` filter (v0.3.8+): `high` keeps only `:genuine` (likely-real dead code); `medium` keeps `:genuine + :uncategorized` (matches `:actionable`); `all` (or absent / unrecognised) is unfiltered. When external-tool enrichments are ingested, entries also carry `:enrichments` per tool with the same caps as `pre_impact_check` |
+| Dead code | `GET /api/knowledge/dead_code?path=P[&relevance=high\|medium\|all]` | Functions defined but never called — excludes OTP callbacks, behaviour implementations, framework entry points. Each entry carries `:category` (`genuine`, `test_only`, `library_public_api`, `uncategorized`) and the response gains a top-level `:summary` with `:by_category`, `:irreducible`, `:actionable` counts. Optional `?relevance=` filter (v0.3.8+): `high` keeps only `:genuine` (likely-real dead code); `medium` keeps `:genuine + :uncategorized` (matches `:actionable`); `all` (or absent / unrecognised) is unfiltered. When external-tool enrichments are ingested, entries also carry `:enrichments` per tool with the same caps as `pre_impact_check` |
 | Circular dependencies | `GET /api/knowledge/cycles?path=P` | Strongly connected components in the module dependency graph — modules that depend on each other in a cycle |
 | God modules | `GET /api/knowledge/god_modules?path=P` | Top 20 modules ranked by weighted score: function count + complexity + centrality — refactoring targets |
 | Orphan specs | `GET /api/knowledge/orphan_specs?path=P` | @spec declarations where no matching function definition exists (name/arity mismatch) |
@@ -126,11 +126,11 @@ Giulia's intelligence layer runs **before** the LLM. It combines semantic search
 | **Preflight Contract Checklist** | `POST /api/briefing/preflight` | Structured JSON: 6 contract sections per module (behaviour, type, data, macro, topology, semantic integrity) + `suggested_tools` (top 5 API skills by semantic similarity to prompt) — **the single best call for planning** |
 | Surgical Briefing | `GET /api/intelligence/briefing?path=P&prompt=Q` | Auto-generated context: relevant modules with hub scores, dependents, key functions — or `"skipped"` if below relevance threshold |
 | **External tool findings** | `GET /api/intelligence/enrichments?path=P&mfa=Mod.fn/N` (or `&module=Mod`) | Uncapped drill-down for findings ingested from Credo, Dialyzer, etc. Returns `{findings: %{tool => [findings]}, target}`. Distinguishes `%{}` (project never enriched) from `%{credo: []}` (ingested, no findings on this target). Use this when `pre_impact_check` shows a capped enrichment summary and you need the full set for one MFA |
-| Report generation rules | `GET /api/intelligence/report_rules` | Returns the canonical REPORT_RULES.md content — the mandatory procedure for generating analysis reports (section order, scoring formulas, idiom rules) |
+| Report generation rules | `GET /api/discovery/report_rules?path=P` | Returns the canonical REPORT_RULES.md content and location — the mandatory procedure for generating analysis reports (section order, scoring formulas, idiom rules). (`GET /api/intelligence/report_rules` currently answers 404) |
 
 **Preflight Contract Checklist** (`POST /api/briefing/preflight`) is the primary planning endpoint. Body:
 ```json
-{"prompt": "Refactor the approval flow", "path": "C:/Development/GitHub/Giulia", "top_k": 5, "depth": 2}
+{"prompt": "Refactor the approval flow", "path": "/projects/Giulia", "top_k": 5, "depth": 2}
 ```
 
 Given a natural language prompt, it:
@@ -167,7 +167,7 @@ Live BEAM runtime awareness — what your code is *doing* right now, not just wh
 | **Metric trend** | `GET /api/runtime/trend?metric=M` | Time-series for one metric (`memory`, `processes`, `run_queue`, `ets_memory`) — for charting and leak detection |
 | **Active alerts** | `GET /api/runtime/alerts` | Warnings with duration: high memory, process count, run queue pressure, message queue buildup, memory growth (>20% over window) |
 | **Connect remote node** | `POST /api/runtime/connect` | Connect to a remote BEAM node. Body: `{"node":"myapp@host","cookie":"secret"}` |
-| **Monitor lifecycle** | `GET /api/runtime/monitor/status` | Monitor phase (idle/observing/burst), profiles count, burst detection state |
+| **Monitor lifecycle** | `GET /api/runtime/monitor/status` | Monitor phase (`boot` / `connect` / `watch` / `profiling`; `not_running` on the worker), `source_path`, `profiles_count`, `burst_active` |
 
 All runtime endpoints accept an optional `?node=N` parameter (default: local Giulia node). The `?path=P` parameter on `hot_spots` enables Property Graph fusion.
 
@@ -191,7 +191,7 @@ Observations combine Monitor-pushed runtime snapshots with Worker static analysi
 
 | Intent | Endpoint | Returns |
 |--------|----------|---------|
-| List observations | `GET /api/runtime/observations` | All observation sessions: session_id, node, status (active/finalized), duration, snapshot count |
+| List observations | `GET /api/runtime/observations` | Finalized observation sessions: session_id, node, started/stopped times, status (`available`), duration, snapshot count |
 | Full observation | `GET /api/runtime/observation/:session_id` | Complete fused profile: runtime hot modules correlated with Property Graph data (complexity, centrality, zone), bottleneck analysis, call patterns |
 
 **When to use:** When you need to understand not just which processes are busy, but which *modules* are hot and what their graph properties are. A fused observation maps `PID -> Module -> Property Graph vertex` — runtime meets static analysis.
@@ -222,7 +222,7 @@ Real-time telemetry dashboard and event stream for OODA pipeline, LLM calls, too
 **Request format:**
 ```json
 {
-  "path": "C:/Development/GitHub/Giulia",
+  "path": "/projects/Giulia",
   "plan": {
     "modules_touched": ["Giulia.Context.Store", "Giulia.Knowledge.Store"],
     "actions": [
@@ -245,7 +245,9 @@ Real-time telemetry dashboard and event stream for OODA pipeline, LLM calls, too
 - `warning` — acknowledge each warning and explain why you're proceeding
 - `rejected` — **do not write code**, revise the plan first
 
-### 9. Modifying Code
+### 9. Modifying Code (deprecated)
+
+> The local-chat inference subsystem behind sections 9–11 (`/api/command`, approvals, transactions) is deprecated since v0.3.8 and will be removed in v0.4.0. Prefer editing files directly and re-indexing with `POST /api/index/scan`.
 
 Send natural language commands through Giulia's OODA orchestrator. Two endpoints available (not `@skill`-annotated — daemon core routes):
 
@@ -256,7 +258,7 @@ Send natural language commands through Giulia's OODA orchestrator. Two endpoints
 
 **Request format:**
 ```json
-{"message": "your instruction here", "path": "C:/Development/GitHub/ProjectName"}
+{"message": "your instruction here", "path": "/projects/ProjectName"}
 ```
 
 **Good commands** (specific, actionable, name the tool when possible):
@@ -285,7 +287,7 @@ Send natural language commands through Giulia's OODA orchestrator. Two endpoints
 - `tool_requires_approval` — dangerous operation needs approval (see Approval Flow below)
 - `complete` — final response with result
 
-### 10. Approval Flow
+### 10. Approval Flow (deprecated)
 
 When the orchestrator encounters a high-risk operation (writing to a hub module with centrality > 3), it emits `tool_requires_approval` with an `approval_id`. To proceed:
 1. Present the operation details to the user (tool name, parameters, preview diff)
@@ -298,7 +300,7 @@ When the orchestrator encounters a high-risk operation (writing to a hub module 
 | Get approval details | `GET /api/approval/:approval_id` | Info about a specific pending approval request |
 | Respond to approval | `POST /api/approval/:approval_id` | Approve or reject. Body: `{"approved": true\|false}` |
 
-### 11. Transaction Mode
+### 11. Transaction Mode (deprecated)
 
 Staging buffer for atomic multi-file changes with compile-check gates.
 
@@ -335,7 +337,7 @@ When entering plan mode for any Elixir code modification, you **MUST** query Giu
 ```bash
 curl -X POST http://localhost:4000/api/briefing/preflight \
   -H "Content-Type: application/json" \
-  -d '{"prompt":"your task description","path":"C:/Development/GitHub/ProjectName"}'
+  -d '{"prompt":"your task description","path":"/projects/ProjectName"}'
 ```
 
 This single call returns all 6 contract sections per relevant module — behaviour obligations, type contracts, struct dependencies, macro implications, topology (centrality + impact + change risk), and semantic integrity. **One call replaces four.**
@@ -372,32 +374,33 @@ When formulating a multi-file refactor or any modification touching 2+ modules:
 2. **Assess impact** — `GET /api/knowledge/impact?path=P&module=X&depth=2` to see who depends on it and what it depends on
 3. **Check hub score** — `GET /api/knowledge/centrality?path=P&module=X` — if degree > 3, changes are high-risk
 4. **Check complexity** — `GET /api/index/complexity?path=P&module=X` — identify the most complex functions before modifying
-5. **Make changes** — edit files directly or use `POST /api/command/stream` for complex refactoring
+5. **Make changes** — edit files directly
 6. **Re-index** — `POST /api/index/scan` so the index reflects your changes
 7. **Verify integrity** — `GET /api/knowledge/integrity?path=P` to catch behaviour-implementer fractures early
 
 ### AST Cache + Warm Starts (Build 102-104)
 
-Giulia persists all AST data, the Property Graph, metric caches, and embeddings to disk via CubDB at `{project}/.giulia/cache/cubdb/`. On restart, the daemon restores from cache instead of re-scanning — **zero cold starts** for unchanged files. The cache lives on the bind-mounted volume, so it survives Docker image rebuilds.
+Giulia persists all AST data, the Property Graph, metric caches, and embeddings to disk via CubDB at `{project}/.giulia/cache/cubdb_<role>/` (`cubdb_worker`, `cubdb_monitor`; `cubdb` for a standalone daemon). On restart, the daemon restores from cache instead of re-scanning — **zero cold starts** for unchanged files. The cache lives on the bind-mounted volume, so it survives Docker image rebuilds.
 
 **Check cache status before triggering a scan:**
 ```bash
-curl -s "http://localhost:4000/api/index/status"
+curl -s "http://localhost:4000/api/index/status?path=P"
 ```
 
 Response includes `cache_status` (`"warm"`, `"cold"`, or `"no_project"`) and `merkle_root` (truncated SHA-256). If `cache_status` is `"warm"`, a scan will only re-index files that changed on disk.
 
 **Invalidation rules:**
-- File content changed on disk -> only that file is re-scanned (incremental, via SHA-256 content hash)
-- File deleted -> removed from cache automatically
-- Build number mismatch (daemon upgraded) -> full cold start (AST data shape may have changed)
-- Cache absent or corrupted -> full cold start
+- File changed on disk (modification time, then content hash) -> only that file is re-parsed (incremental)
+- File deleted -> removed from the index
+- Cache schema changed, or cache written by a newer build (downgrade) -> full cold scan
+- Daemon code or config that produces the graph changed (code digest) -> cached graph and metrics dropped; the first request that needs the project rebuilds them (409 meanwhile)
+- Cache absent or corrupted -> full cold scan
 
-**Key point:** You do NOT need to avoid `POST /api/index/scan` for performance. The Loader detects stale files via SHA-256 content hashes and only re-indexes what changed. A warm scan of an unchanged project completes in milliseconds.
+**Key point:** a non-forced `POST /api/index/scan` re-parses only the files that changed, but every scan then recompiles the project for xref and rebuilds its graph (20–60 s on a few hundred files), and scan-gated endpoints answer 409 until it is done. Scan when the index is behind, not by reflex.
 
 ### Critical Rule: Re-index After Direct Edits
 
-If you edit Elixir files directly (using file write/edit tools instead of Giulia's command/stream), the ETS index and Property Graph become stale. **Always call `POST /api/index/scan` after direct file modifications.** Without this, subsequent calls to `/api/index/*` and `/api/knowledge/*` will return outdated information. The cache layer ensures only modified files are actually re-scanned.
+If you edit Elixir files directly, the ETS index and Property Graph become stale. Responses for the project then carry the header `x-giulia-index-stale: <n>` (REST) or `_meta["giulia/index_freshness"]` (MCP), and `GET /api/index/status` reports `freshness`. **Call `POST /api/index/scan` after direct file modifications** before relying on `/api/index/*` and `/api/knowledge/*` again. Only the modified files are re-parsed.
 
 ### Choosing Giulia vs Shell Tools
 
@@ -422,22 +425,22 @@ If you edit Elixir files directly (using file write/edit tools instead of Giulia
 When a report or assessment is requested (project audit, health check, analysis, code review, etc.), you **MUST** produce a comprehensive Markdown report file with this naming convention:
 
 ```
-<projectfolder>_REPORT_<AAAAMMHH>.md
+<projectfolder>_REPORT_<YYYYMMDDHH>.md
 ```
 
 - `<projectfolder>` — the project directory name (e.g., `Giulia`, `MyApp`)
-- `<AAAAMMHH>` — timestamp: year (4 digits) + month (2 digits) + hour (2 digits)
+- `<YYYYMMDDHH>` — timestamp: year (4 digits) + month (2 digits) + day (2 digits) + hour (2 digits)
 
-**Example:** `Giulia_REPORT_20260211.md`
+**Example:** `Giulia_REPORT_2026021114.md`
 
-The report must be saved in the project root. Do not skip file creation — a verbal summary alone is insufficient when a report or assessment is requested. Follow `GET /api/intelligence/report_rules` for the canonical report structure.
+The report must be saved in the project root. Do not skip file creation — a verbal summary alone is insufficient when a report or assessment is requested. Follow `GET /api/discovery/report_rules` for the canonical report structure.
 
 ### Path Convention
 
 **All index and knowledge endpoints require a `?path=P` query parameter** identifying which project to query. This is because Giulia supports multi-project isolation — each scanned project has its own ETS namespace and Property Graph. Without `?path=`, these endpoints return a 400 error.
 
-Use the host path (e.g., `path=C:/Development/GitHub/Giulia`). The daemon translates to container paths automatically via PathMapper.
+Use the host path (e.g., `path=/path/to/Giulia`), which the daemon translates via PathMapper, or the container path (`path=/projects/Giulia`).
 
-Example: `GET /api/knowledge/stats?path=C:/Development/GitHub/Giulia`
+Example: `GET /api/knowledge/stats?path=/projects/Giulia`
 
 The `POST /api/index/scan` and `POST /api/command/stream` endpoints take `path` in the JSON body instead (unchanged).
