@@ -106,6 +106,22 @@ A check name that has no `severity_map` entry is now logged as a
 warning, once per tool and name, instead of falling back to
 `default_severity` without a trace.
 
+### Changed — report rules: structural dependency cycles are P2
+
+`docs/REPORT_RULES.md` ranked every dependency cycle P0. Cycles are now
+classified first. A cycle whose modules are all defined in one file
+(typically a struct and the exception beside it), or a two-module cycle
+between a behaviour and the module that dispatches to its
+implementations, is structural: it is listed with its classification
+and ranked P2. Every other dependency cycle stays P0.
+
+### Fixed — index status documentation
+
+The `GET /api/index/status` reference showed the scan state under a
+`state` key; the response carries it under `status`. The reference and
+the endpoint's discovery notes now list all five values (`scanning`,
+`building`, `idle`, `empty`, `failed`) and what each means.
+
 ## [0.3.14 – Build 191] — 2026-12-14 — MCP library 2.2; xref compile outcome in the index status; warm restore, Merkle root and compile-folder fixes
 
 ### Changed — MCP protocol versions

@@ -548,14 +548,26 @@ A pass/fail checklist table:
 
 | Check | Status |
 |---|---|
-| Circular dependencies | 0 — Clean DAG / N cycles found |
+| Circular dependencies | 0 — Clean DAG / N cycles found (M of them structural) |
 | Behaviour integrity | Consistent / N fractures |
 | Orphan specs | 0 / N orphans found |
 | Dead code | N functions (M genuinely unused) — over K connected components |
 | Graph edge parity (L2 vs L3) | L2=N, L3=M, delta=D / L3 UNAVAILABLE |
 
 **Rules:**
-- Cycles > 0 is a P0 issue — list the cycle chains
+- Classify each cycle from `GET /api/knowledge/cycles` before ranking it:
+  - **Co-located** — every module in the cycle is defined in the same file (`file` in
+    `GET /api/index/modules`). Typically a struct and the exception defined beside it.
+  - **Behaviour pair** — exactly two modules, one of which defines a behaviour
+    (`Callbacks:` in `GET /api/index/module_details`) while the other dispatches to its
+    implementations.
+  - **Cross-module** — every other cycle.
+- Cross-module cycles are a P0 issue — list the cycle chains
+- Co-located and behaviour-pair cycles are structural, not P0: list them with their
+  classification, and rank them P2 with the recommendation to document them as accepted
+  rather than break them. A co-located cycle can only be broken by moving code into a
+  separate file, which changes no runtime dependency; a behaviour pair is the usual shape
+  of a behaviour and the module that dispatches to its implementations.
 - Fractures > 0 is a P1 issue — list which behaviours/implementers are broken
 - Orphan specs indicate refactoring debris — list them for cleanup
 - Behaviour integrity can be extracted from `audit` response instead of a separate call
@@ -651,7 +663,7 @@ and every finding below is correspondingly incomplete for that subtree.
 
 **Errors** — list every one individually, never cap:
 - `cross_process_call_cycle` at `high` confidence. **This is P0 in Section 16**, alongside
-  dependency cycles and behaviour fractures. It is a guaranteed deadlock: each process
+  cross-module dependency cycles and behaviour fractures. It is a guaranteed deadlock: each process
   blocks on the next until every hop times out, and it only manifests under a specific
   interleaving, so a clean test suite is not evidence of absence.
 - `blocking_init` at error tier — network, DB or cross-process calls inside `init/1`,
@@ -683,9 +695,9 @@ confidence, `cross_process_call_cycle` at `medium` confidence.
 Synthesize findings into concrete, prioritized recommendations.
 
 **Priority levels:**
-- **P0**: Blocking issues — cycles (dependency *and* `cross_process_call_cycle` at `high` confidence), behaviour fractures, crashes, L2/L3 edge-parity divergence, and error-tier convention violations that are correctness/security bugs (`runtime_atom_creation`, `silent_rescue`)
+- **P0**: Blocking issues — cycles (cross-module dependency cycles, see Section 13, *and* `cross_process_call_cycle` at `high` confidence), behaviour fractures, crashes, L2/L3 edge-parity divergence, and error-tier convention violations that are correctness/security bugs (`runtime_atom_creation`, `silent_rescue`)
 - **P1**: High-risk gaps — unprotected hubs, god modules with high fan-in, `try_rescue_flow_control` violations, nominal-coverage modules masquerading as tested
-- **P2**: Improvement opportunities — god module splits, coupling reduction, dead code
+- **P2**: Improvement opportunities — god module splits, coupling reduction, dead code, structural (co-located or behaviour-pair) dependency cycles
 - **P3**: Polish — spec coverage for non-hub modules, doc coverage, warning/info convention drift
 
 **Priority ordering within P1 — fan-in dominates:**
