@@ -379,8 +379,8 @@ Function-level edges: <count> MFA→MFA call edges
 
   Skip if logic_flow returns no path (modules connected only via behaviour/protocol dispatch).
 - **Migration plan (Build 140+)**: For god modules flagged for splitting in Section 5,
-  optionally call `POST /api/knowledge/pre_impact_check` with `action: "rename"` to show
-  what callers would break. Include the phased migration steps if the endpoint returns them.
+  optionally call `POST /api/knowledge/pre_impact_check` with `action: "rename_module"` to show
+  what callers would break. Include the phased migration steps (`phases`) if the endpoint returns them.
   This is supplementary — do NOT block the report if pre_impact_check is unavailable.
 
 ### Section 7: Unprotected Hubs
@@ -407,12 +407,12 @@ Function-level edges: <count> MFA→MFA call edges
 
 **Rules:**
 - Use `dead_code` endpoint. Each entry now carries `:category` (`genuine`,
-  `test_only`, `library_public_api`, `template_pending`, `uncategorized`) and
+  `test_only`, `library_public_api`, `uncategorized`) and
   the response carries a top-level `:summary` with `by_category`,
   `irreducible`, and `actionable` counts.
 - **Lead the section with the summary line**:
   > "N total flagged dead — `actionable` (genuine + uncategorized), `irreducible`
-  > (library_public_api + test_only + template_pending). Of M total functions
+  > (library_public_api + test_only). Of M total functions
   > (X%)."
 - **Components reconciliation (MANDATORY — no bare zero)**: a dead-code count of 0 (or near-zero)
   may NOT print without the connected-components count from `stats` on the same line, plus a
@@ -424,8 +424,8 @@ Function-level edges: <count> MFA→MFA call edges
   exclusion, not from absence of unused code. The report must be structurally unable to claim
   "zero dead code" as a clean result while leaving the component fragmentation unmentioned.
 - **Sort entries by category**: actionable first (`genuine`,
-  `uncategorized`), then irreducible (`library_public_api`, `test_only`,
-  `template_pending`). The reader cares most about actionable items.
+  `uncategorized`), then irreducible (`library_public_api`, `test_only`).
+  The reader cares most about actionable items.
 - **Don't manually re-litigate categories.** The classifier already encodes
   "Functions called only via `apply/3` or dynamic dispatch" through the Pass
   10/11 `reference_targets` exemption (entries reaching the dead_code list
@@ -435,11 +435,9 @@ Function-level edges: <count> MFA→MFA call edges
 - Per-codebase residuals to acknowledge in commentary (not as table rows):
   - `__skills__/0` in SkillRouter — overridden by `@before_compile`. Should
     be exempted via the `@dead_code_ignore` module attribute, not flagged.
-  - `template_pending` entries — blocked on slice-a (heex template scanner);
-    they remain as honest signal until that ships.
 - **External-tool cross-reference**: when entries carry `:enrichments`, name
   the strongest signal in commentary. A function listed here AND with
-  Dialyzer `:no_return` or `unused_function` in its enrichments is the
+  Dialyzer `:no_return` or `unused_fun` in its enrichments is the
   highest-confidence "delete this" recommendation in the report.
 
 ### Section 10: External Tool Findings (Build 156+)
