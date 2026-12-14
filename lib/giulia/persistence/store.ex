@@ -45,7 +45,10 @@ defmodule Giulia.Persistence.Store do
   # Cached AST data shape is compatible with v7 via fallbacks in
   # Builder/Query, but cached graphs are not — force the bump.
   # v9: `@behaviour X` imports carry `type: :behaviour` (were `:use`).
-  @schema_version 9
+  # v10: Merkle leaves hash with `term_to_binary(_, [:deterministic])`.
+  #      Persisted trees keep leaves hashed the old, atom-order-dependent
+  #      way until each file changes; the bump rebuilds them all.
+  @schema_version 10
 
   # Client API
 

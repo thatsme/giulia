@@ -37,6 +37,18 @@ other scan. The restore runs in the background and takes a few seconds
 on a project of about 400 files, because it compares each file with the
 cache.
 
+### Fixed — `merkle_root` differs for identical source
+
+`merkle_root` (in `GET /api/index/status` and `POST /api/index/verify`)
+could differ between two daemons indexing the same files, such as the
+worker and the monitor, and could change across a restart of one daemon
+with no file changed. Each file's hash depended on the order in which
+the running VM had first seen the names used inside the parsed data, not
+only on the data. The hash now depends only on the parsed data, so the
+same files give the same root on every daemon running the same OTP major
+release. Cached-data compatibility: the cache schema version is bumped,
+so the first start after the upgrade rescans each project once.
+
 ## [0.3.13 – Build 187] — 2026-12-11 — Dead-code detection covers functions with arguments; search and ArcadeDB fixes
 
 ### Changed — dead-code output

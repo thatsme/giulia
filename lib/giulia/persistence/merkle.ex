@@ -10,7 +10,7 @@ defmodule Giulia.Persistence.Merkle do
   Ordering: sorted by file_path for deterministic root hashes.
 
   Tree structure:
-  - Leaves: `%{path: file_path, hash: sha256(term_to_binary(ast_data))}`
+  - Leaves: `%{path: file_path, hash: sha256(term_to_binary(ast_data, [:deterministic]))}`
   - Internal nodes: `%{hash: sha256(left.hash <> right.hash), left: node, right: node}`
   - Root: single node whose hash summarizes the entire project state
 
@@ -145,8 +145,12 @@ defmodule Giulia.Persistence.Merkle do
     |> build_level()
   end
 
-  # Hash AST data using term_to_binary for deterministic serialization
+  # Plain term_to_binary writes the keys of an atom-keyed map in atom-table
+  # order, which depends on the order the VM created those atoms: the same
+  # AST hashed differently on worker and monitor, and across restarts of
+  # one node. :deterministic writes keys in term order. Its output is only
+  # guaranteed stable within one OTP major release.
   defp hash_ast(ast_data) do
-    :crypto.hash(:sha256, :erlang.term_to_binary(ast_data))
+    :crypto.hash(:sha256, :erlang.term_to_binary(ast_data, [:deterministic]))
   end
 end

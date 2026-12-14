@@ -38,6 +38,38 @@ defmodule Giulia.Persistence.MerkleTest do
       tree_b = Merkle.build([{"lib/a.ex", %{x: 2}}])
       assert Merkle.root_hash(tree_a) != Merkle.root_hash(tree_b)
     end
+
+    # Protects: the root depends only on the AST value, not on the order in
+    # which a VM created the atoms used as map keys. Worker and monitor (and
+    # one node across restarts) create atoms in different orders.
+    test "same AST gives the same root in a VM that created its atom keys in another order" do
+      suffix = System.unique_integer([:positive])
+      names = ["zz_merkle_#{suffix}", "aa_merkle_#{suffix}"]
+
+      # This VM creates the atoms in `names` order...
+      keys = Enum.map(names, &String.to_atom/1)
+      pairs = [{"lib/a.ex", Map.new(keys, &{&1, 1})}]
+
+      {:ok, peer, _node} =
+        :peer.start_link(%{
+          connection: :standard_io,
+          args: Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
+        })
+
+      try do
+        # ...and the peer in reverse order. The names travel as strings
+        # (never as atoms) so the peer creates each atom itself, here.
+        for name <- Enum.reverse(names) do
+          :peer.call(peer, Code, :eval_string, ["_ = String.to_atom(#{inspect(name)})"])
+        end
+
+        remote_tree = :peer.call(peer, Merkle, :build, [pairs])
+
+        assert Merkle.root_hash(Merkle.build(pairs)) == Merkle.root_hash(remote_tree)
+      after
+        :peer.stop(peer)
+      end
+    end
   end
 
   describe "update_leaf/3" do
