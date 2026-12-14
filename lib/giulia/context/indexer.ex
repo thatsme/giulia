@@ -241,38 +241,28 @@ defmodule Giulia.Context.Indexer do
   def handle_cast({:scan, project_path, opts}, state) do
     force? = Keyword.get(opts, :force, false)
 
-    if valid_project_root?(project_path) do
-      Logger.info(
-        "Starting project scan: #{project_path}#{if force?, do: " (force=true)", else: ""}"
-      )
+    cond do
+      # One scan per project at a time. Requests arrive one by one through
+      # this mailbox, so check-and-start is atomic; the status is the lock,
+      # released when the scan or post-scan task ends (:DOWN included).
+      scan_in_progress?(state, project_path) ->
+        Logger.info(
+          "Scan of #{project_path} already in progress — request ignored" <>
+            if(force?, do: " (force=true)", else: "")
+        )
 
-      new_state =
-        put_project_status(state, project_path, %{
-          status: :scanning,
-          last_scan: nil,
-          file_count: 0
-        })
+        {:noreply, state}
 
-      # All scan work runs in a supervised task: the warm-start staleness
-      # check reads every project file and the restores are heavy, and the
-      # GenServer must stay free to answer status calls meanwhile. A forced
-      # scan bypasses the warm cache so extractor changes take effect.
-      # Monitored (async_nolink) so a task that dies never leaves the
-      # project stuck in :scanning — see handle_info({:DOWN, ...}).
-      task =
-        Task.Supervisor.async_nolink(Giulia.TaskSupervisor, fn ->
-          if force?, do: do_scan(project_path), else: warm_or_cold_scan(project_path)
-          GenServer.cast(__MODULE__, {:scan_complete, project_path})
-        end)
+      valid_project_root?(project_path) ->
+        start_scan(state, project_path, force?)
 
-      {:noreply, track_task(new_state, task, project_path)}
-    else
-      Logger.error(
-        "SCAN REFUSED: No project root marker found at #{project_path}. " <>
-          "Expected one of: #{Enum.join(Giulia.Config.DispatchInvariants.project_markers(), ", ")}"
-      )
+      true ->
+        Logger.error(
+          "SCAN REFUSED: No project root marker found at #{project_path}. " <>
+            "Expected one of: #{Enum.join(Giulia.Config.DispatchInvariants.project_markers(), ", ")}"
+        )
 
-      {:noreply, state}
+        {:noreply, state}
     end
   end
 
@@ -283,8 +273,14 @@ defmodule Giulia.Context.Indexer do
 
   @impl true
   def handle_cast({:register_warm_restored, project_path, file_count}, state) do
-    project_state = %{status: :idle, last_scan: nil, file_count: file_count}
-    {:noreply, put_project_status(state, project_path, project_state)}
+    if scan_in_progress?(state, project_path) do
+      # The running scan owns the status; reporting :idle now would claim
+      # a finished project while it is still being built.
+      {:noreply, state}
+    else
+      project_state = %{status: :idle, last_scan: nil, file_count: file_count}
+      {:noreply, put_project_status(state, project_path, project_state)}
+    end
   end
 
   @impl true
@@ -434,6 +430,37 @@ defmodule Giulia.Context.Indexer do
 
         {:noreply, put_project_status(%{state | tasks: tasks}, project_path, project_state)}
     end
+  end
+
+  defp scan_in_progress?(state, project_path) do
+    get_project_status(state, project_path).status in [:scanning, :building]
+  end
+
+  defp start_scan(state, project_path, force?) do
+    Logger.info(
+      "Starting project scan: #{project_path}#{if force?, do: " (force=true)", else: ""}"
+    )
+
+    new_state =
+      put_project_status(state, project_path, %{
+        status: :scanning,
+        last_scan: nil,
+        file_count: 0
+      })
+
+    # All scan work runs in a supervised task: the warm-start staleness
+    # check reads every project file and the restores are heavy, and the
+    # GenServer must stay free to answer status calls meanwhile. A forced
+    # scan bypasses the warm cache so extractor changes take effect.
+    # Monitored (async_nolink) so a task that dies never leaves the
+    # project stuck in :scanning — see handle_info({:DOWN, ...}).
+    task =
+      Task.Supervisor.async_nolink(Giulia.TaskSupervisor, fn ->
+        if force?, do: do_scan(project_path), else: warm_or_cold_scan(project_path)
+        GenServer.cast(__MODULE__, {:scan_complete, project_path})
+      end)
+
+    {:noreply, track_task(new_state, task, project_path)}
   end
 
   # The newest task for a project owns its status; older ones for the same

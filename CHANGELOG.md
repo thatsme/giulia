@@ -15,6 +15,24 @@ anonymous function call, the log step raised and the whole scan ended
 with the project `failed` and nothing indexed. The file is now
 described and the scan continues.
 
+### Fixed — overlapping scans of one project
+
+A scan request for a project whose scan was still running started a
+second scan alongside the first; a forced request did the same. Both
+ran the whole post-scan work (compile, graph build, embeddings), and the
+first one's results could land after the second's. On the monitor
+container this happened at every start: its boot scan and the restore
+from the persistent cache each requested a scan of the same project.
+The restore also reported the project `idle` while the boot scan was
+still running, so the status, and the monitor's own boot sequence,
+treated an unfinished project as ready.
+
+A project now has at most one scan at a time. A scan request, forced or
+not, for a project that is `scanning` or `building` is ignored and
+logged; `POST /api/index/scan` answers `"status": "scanning"` as before.
+A restore from the cache no longer changes the status of a project
+whose scan is running.
+
 ## [0.3.14 – Build 191] — 2026-12-14 — MCP library 2.2; xref compile outcome in the index status; warm restore, Merkle root and compile-folder fixes
 
 ### Changed — MCP protocol versions

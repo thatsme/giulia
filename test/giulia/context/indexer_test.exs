@@ -84,18 +84,36 @@ defmodule Giulia.Context.IndexerTest do
       wait_for_status(ctx.project, :failed)
     end
 
-    # Protects: the death of a superseded scan task must not overwrite the
-    # status owned by the newer scan of the same project.
-    test "death of a superseded scan task does not fail the newer scan", ctx do
+    # Protects: one scan per project at a time. A second request, forced
+    # or not, while a scan runs must not start another task: two scans of
+    # one project ran two compiles, graph builds and embedding runs.
+    test "a scan request while a scan runs starts no second scan", ctx do
       :sys.suspend(ctx.writer)
-      [older] = start_blocked_scan(ctx.project)
-      [newer] = start_blocked_scan(ctx.project)
+      [running] = start_blocked_scan(ctx.project)
 
-      Process.exit(older, :kill)
-      Process.sleep(100)
-      assert %{status: :scanning} = Indexer.status(ctx.project)
+      for force? <- [false, true] do
+        before = Task.Supervisor.children(Giulia.TaskSupervisor)
+        :ok = Indexer.scan(ctx.project, force: force?)
+        # A call after the cast: the cast has been handled when it returns.
+        assert %{status: :scanning} = Indexer.status(ctx.project)
+        assert Task.Supervisor.children(Giulia.TaskSupervisor) -- before == []
+      end
 
-      Process.exit(newer, :kill)
+      Process.exit(running, :kill)
+      wait_for_status(ctx.project, :failed)
+    end
+
+    # Protects: a warm-restore registration must not report a project
+    # :idle while its scan is still running.
+    test "a warm-restore registration does not end a running scan", ctx do
+      :sys.suspend(ctx.writer)
+      [running] = start_blocked_scan(ctx.project)
+
+      Indexer.register_warm_restored(ctx.project, 5)
+
+      assert %{status: :scanning, file_count: 0} = Indexer.status(ctx.project)
+
+      Process.exit(running, :kill)
       wait_for_status(ctx.project, :failed)
     end
   end
@@ -144,6 +162,8 @@ defmodule Giulia.Context.IndexerTest do
         "defmodule CompileOutcome.A do\n  def a, do: :ok\nend\n"
       )
 
+      # The graph build after the compile still holds the scan lock.
+      wait_for_status(project, :idle, 3_000)
       :ok = Indexer.scan(project, force: true)
       assert %{exit_code: 0, output: nil} = wait_for_compile(project, "ok")
     end
