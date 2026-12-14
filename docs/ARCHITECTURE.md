@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 191 · v0.3.14 · 2026-12-14
+> **Document version**: Build 206 · v0.3.14 and later unreleased builds · 2026-12-14
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -82,7 +82,7 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 ```
 
 **Worker** (`giulia-worker`): The primary daemon. Runs all static analysis (AST
-scanning, property graph construction, semantic embeddings) and serves all 88
+scanning, property graph construction, semantic embeddings) and serves all 92
 API endpoints. Memory limit: 4GB. (A legacy local-chat inference subsystem also
 loads under TIER 3 — deprecated as of v0.3.8, see Section 18 / Document History.)
 
@@ -111,10 +111,12 @@ Giulia.Supervisor (:one_for_one)
 |-- TIER 1: Base (always started)
 |   |-- Registry (Elixir.Registry, :unique, name: Giulia.Registry)
 |   |-- Task.Supervisor (name: Giulia.TaskSupervisor)
+|   |-- EtsKeeper (heir of the Context.Store / Knowledge.Store ETS tables)
 |   |-- Context.Store (ETS tables for AST data)
 |   |-- Persistence.Store (CubDB lifecycle, one instance per project)
 |   |-- Persistence.Writer (async write-behind, 100ms debounce)
 |   |-- Tools.Registry (auto-discovers tool modules on boot)
+|   |-- Context.Freshness (cached index-vs-disk comparison, owns its ETS table)
 |   |-- Context.Indexer (background AST scanner, Task.async_stream)
 |   |-- Knowledge.Store (libgraph in-memory directed graph)
 |   |-- Persistence.WarmRestore (boot-time L2→L1 restore, non-blocking)
@@ -195,15 +197,16 @@ The hot path. All API reads hit L1 first.
 
 - **Context.Store**: ETS table keyed by `{:ast, project_path, file_path}`. Stores
   parsed AST data, module metadata, function signatures, specs, callbacks, and
-  struct definitions. Rebuilt on every scan.
+  struct definitions. A full scan rebuilds it; an incremental scan replaces the
+  entries of changed files only.
 
 - **Knowledge.Store**: An in-memory `Graph` (libgraph directed graph) holding module
   dependency relationships. Supports queries like dependents, dependencies,
   centrality, impact maps, and shortest path. Rebuilt after every scan from the AST
   data in Context.Store.
 
-- **Metric caches**: Computed lazily and cached in Knowledge.Store's GenServer state.
-  Five cached metrics: `heatmap`, `change_risk`, `god_modules`, `dead_code`,
+- **Metric caches**: Computed lazily and cached in Knowledge.Store's ETS table under
+  `{:metrics, project_path}`. Five cached metrics: `heatmap`, `change_risk`, `god_modules`, `dead_code`,
   `coupling`. Warmed eagerly after graph rebuild via a background Task. Sub-10ms on
   warm reads (was 570-1166ms before caching).
 
@@ -211,32 +214,45 @@ The hot path. All API reads hit L1 first.
 
 On-disk key-value store for surviving restarts without re-scanning.
 
-- **Location**: `{project}/.giulia/cache/cubdb/` (one CubDB instance per project).
-  In test mode (`MIX_ENV=test`), routed to `/tmp` to avoid corrupting the dev
-  daemon's data.
+- **Location**: `{project}/.giulia/cache/cubdb_<role>/` — one CubDB instance per
+  project and per node (`cubdb_worker`, `cubdb_monitor`; `cubdb` for a standalone
+  daemon), so the two containers never open the same files. In test mode
+  (`MIX_ENV=test`), routed to `/tmp` to avoid corrupting the dev daemon's data.
 
-- **Contents**: AST entries, serialized property graph, metric caches, embedding
-  vectors (module + function).
+- **Contents**: AST entries with, per file, the modification time and SHA-256
+  content hash recorded when it was indexed; serialized property graph; metric
+  caches; embedding vectors (module + function).
 
 - **Writer**: `Persistence.Writer` batches writes with a 100ms debounce. Multiple
   writes within the window are coalesced into a single CubDB transaction.
 
-- **Loader**: `Persistence.Loader` restores L1 from L2 on startup. Detects stale
-  files by comparing SHA-256 content hashes of source files against stored hashes.
-  Stale entries trigger incremental re-scanning rather than a full rebuild.
+- **Loader**: `Persistence.Loader` restores L1 from L2. A file is stale when its
+  modification time differs from the recorded one, or, when the recorded time is
+  unchanged or missing, when its content hash differs. Valid entries go back into
+  L1; stale, new and deleted files are returned for an incremental scan rather
+  than a full rebuild.
 
 - **WarmRestore**: `Persistence.WarmRestore` is the startup driver. On boot it
   walks `/projects/*` (and `GIULIA_PROJECTS_PATH` if set) for directories
-  containing the role-specific `.giulia/cache/cubdb[_<role>]/` layout and
-  calls `Loader.restore_graph/1` + `restore_metrics/1` for each. The work runs
-  in `handle_info(:run, _)` scheduled from `init/1` via `send/2` so supervisor
-  start isn't blocked on I/O. This is what keeps `/api/projects` populated
-  across `docker compose restart` without forcing a scan.
+  containing the role-specific cache layout. For each project whose graph
+  restores, it restores the metric caches and loads the cached ASTs of unchanged
+  files into L1, and only then reports the project ready to the Indexer, so no
+  AST-backed answer reads an empty index. If files changed, it then requests a
+  non-forced scan with the list of changed files (`Indexer.scan/2`,
+  `:stale_files`), so the cache is checked once. A project whose scan is already
+  running (the monitor's boot scan) is left to that scan. The work runs in
+  `handle_info(:run, _)` scheduled from `init/1` via `send/2` so supervisor start
+  isn't blocked on I/O. This is what keeps `/api/projects` populated across
+  `docker compose restart` without forcing a scan.
 
 - **Merkle tree**: `Persistence.Merkle` builds a SHA-256 Merkle tree over all cached
-  entries. Used for integrity verification (`POST /api/index/verify`) and detecting
-  corruption (if build version mismatches, the entire L2 cache is discarded and a
-  cold start occurs).
+  entries, used for integrity verification (`POST /api/index/verify`). Leaf hashes
+  use deterministic term encoding, so the worker and the monitor compute the same
+  root for the same content.
+
+- **Compatibility**: the AST cache is unusable, and a cold scan follows, when its
+  schema version differs from the current one or when it was written by a newer
+  build (a downgrade). An older build's cache is reused.
 
 - **Code-digest envelope**: graph and metrics are persisted wrapped in a
   `%{digest: <12-char hex>, payload: <data>}` envelope. The digest is
@@ -249,8 +265,11 @@ On-disk key-value store for surviving restarts without re-scanning.
   compares the stored digest against the current digest:
 
   - Match → load cache as-is
-  - Mismatch → log `"Code digest changed (X -> Y) — invalidating … cache"`,
-    drop the cache, force a rebuild on next scan
+  - Mismatch → log `"Code digest changed (X -> Y) — invalidating … cache"` and
+    drop the cached graph and metrics. The project stays out of memory until a
+    request needs it: the readiness gate (`Daemon.Helpers.ready_state/1`) then
+    starts a non-forced scan, which restores the cached ASTs and rebuilds the
+    graph. Only projects that are actually requested are rebuilt.
 
   This automates the "I edited the builder/scoring.json, restart, expect
   fresh metrics" workflow without per-edit ceremony. The AST cache is
@@ -267,8 +286,9 @@ On-disk key-value store for surviving restarts without re-scanning.
 
 External multi-model graph database for cross-build analysis. Not on the hot path.
 
-- **Deployment**: Standalone container (`arcadedata/arcadedb:latest`) on port 2480.
-  Not managed by the Giulia docker-compose file. Worker reaches it via
+- **Deployment**: Standalone container on port 2480. Not managed by the Giulia
+  docker-compose file, which documents the `docker run` command
+  (`arcadedata/arcadedb:26.12.1`). Worker reaches it via
   `ARCADEDB_URL` (default: `http://host.docker.internal:2480`).
 
 - **Query languages**: Cypher, SQL, and sqlscript. The Req-based HTTP client
@@ -284,7 +304,8 @@ External multi-model graph database for cross-build analysis. Not on the hot pat
   and snapshots the entire L1 graph into ArcadeDB after every successful build.
 
 - **Consolidator**: `Giulia.Storage.Arcade.Consolidator` runs on a 30-minute
-  schedule (or on-demand via `POST /api/index/compact?include=arcade`).
+  schedule (or on-demand via `POST /api/index/compact` with `"include": "arcade"`
+  in the JSON body).
   Until v0.3.7 this was a Build-137 skeleton — the timer fired but did
   nothing; v0.3.7 wired it to real pruning (`prune_old_builds/2`) and
   three cross-build analyses: `complexity_drift`, `coupling_drift`
@@ -322,14 +343,16 @@ JSON across multiple releases (scoring constants in v0.3.0, dispatch
 patterns in v0.3.x, dispatch invariants and relevance buckets in v0.3.8).
 The architectural commitment is "configuration is data, not code."
 
-Five JSON files in `priv/config/` control behaviour that should be tunable
+Seven JSON files in `priv/config/` control behaviour that should be tunable
 without recompilation:
 
 | File | Loader | Controls |
 |---|---|---|
 | `scoring.json` | `Knowledge.ScoringConfig` | Heatmap weights/normalization/zones, change_risk weights, god_modules weights, unprotected_hubs thresholds |
 | `dispatch_patterns.json` | `Knowledge.DispatchPatterns` | Runtime-dispatch patterns the AST walker can't see (Mix Release shell overlays, ExMachina factories, the Phoenix-style `__using__/apply` idiom) |
-| `scan_defaults.json` | `Context.ScanConfig` | Universal source-root list for Mix projects (`lib`, `test/support`, `test/test_helper.exs`); ArcadeDB history retention |
+| `scan_defaults.json` | `Context.ScanConfig` | Universal source-root list for Mix projects (`lib`, `test`, `test/support`, `test/test_helper.exs`), unioned with the project's own `elixirc_paths`; allowed roots for enrichment payloads; ArcadeDB history retention |
+| `enrichment_sources.json` | `Enrichment.Registry` | Registered enrichment sources: parser module and per-source severity map (Credo categories, the 47 Dialyzer warning names) |
+| `otp_checks.json` | `Config.OtpChecks` | MFA patterns and thresholds of the OTP process-architecture checks (`GET /api/knowledge/otp_risks`): blocking calls in `init/1`, missing catch-all `handle_info/2`, synchronous call chains, singleton bottlenecks, `:one_for_all` use |
 | `dispatch_invariants.json` | `Config.DispatchInvariants` | Project-root markers, OTP/framework implicit functions, known external behaviour callback signatures, Phoenix HTTP verbs (v0.3.8+) |
 | `relevance.json` | `Config.Relevance` | Bucket boundaries for `?relevance=high\|medium\|all` on `dead_code` / `conventions` / `duplicates` (v0.3.8+) |
 
@@ -381,6 +404,67 @@ Knowledge.Store (libgraph)      module dependency graph
 Metric caches                   heatmap, complexity, coupling,
                                 dead_code, god_modules, change_risk
 ```
+
+### Scan Lifecycle
+
+`Context.Indexer` owns each project's scan status: `scanning` (files being
+parsed), `building` (files indexed, post-scan work running), `idle` (ready),
+`empty` (no source files found) or `failed` (with the reason). Rules:
+
+- **One scan per project at a time.** A scan request, forced or not, for a
+  project that is `scanning` or `building` is ignored and logged. A ready mark
+  from the warm restore does not change the status of a project being scanned.
+- **Which files.** The scan roots of `scan_defaults.json` unioned with the
+  project's `elixirc_paths`, plus `mix.exs` (`Indexer.source_files/1`).
+- **Forced, non-forced, incremental.** A forced scan re-extracts every file. A
+  non-forced scan restores unchanged files from L2 and re-parses only the stale
+  ones; a caller that has already checked the cache passes the changed files
+  (`:stale_files`) and the cache is not checked again.
+- **Post-scan pipeline**, run in a supervised task after the files are indexed:
+  1. Flush pending AST writes to L2.
+  2. Compile the project for xref with `MIX_ENV=test` (so `test/support` has
+     BEAMs), in folders of its own per project and per node:
+     `/tmp/giulia_build/targets/<hash>-test-<role>` (`MIX_BUILD_PATH`) and
+     `/tmp/giulia_build/deps/<hash>-<role>` (`MIX_DEPS_PATH`); the role suffix
+     is absent on a standalone daemon. Skipped for a project without `mix.exs`
+     and for the source tree the daemon itself runs from. The outcome (`ok`,
+     `failed` with exit code and the last 500 characters of output, `skipped`,
+     `not_run`) is reported in the index status as `compile`, and the start time
+     of the last successful compile is kept (`Indexer.compiled_since/1`) for the
+     compiled route of undefined-call checking.
+  3. Build the knowledge graph from the ASTs and publish it (ETS, L2, ArcadeDB
+     notice). The build runs in the pipeline task; the publish is a synchronous
+     call to `Knowledge.Store`.
+  4. Start the embedding of the project (asynchronous).
+  5. Report the project `idle`. Metric caches are warmed in the background after
+     the publish and computed on demand until then.
+
+  A pipeline that crashes leaves the project `failed` with the reason, never
+  `idle` with a missing or empty graph.
+- **Readiness for requests.** Scan-gated endpoints answer 409 while a project is
+  `scanning` or `building`. A project not in memory but with an L2 cache on disk
+  (typically after a code-digest change) is scanned on its first request
+  (`Daemon.Helpers.ready_state/1`), which answers 409 "scan in progress".
+
+### Index Freshness
+
+The index changes only when a project is scanned. `Context.Freshness` compares
+it with the files on disk:
+
+- **changed** — an indexed file whose modification time differs from the one
+  recorded at indexing and whose content hash differs too (a file touched but
+  not changed is not counted);
+- **added** — a file the scan would index that is not in the index;
+- **deleted** — an indexed file that no longer exists.
+
+A check walks the scan roots and stats every file (about 250 ms for 400 files
+on a host-mounted folder), so the result is cached per project for 15 seconds
+and dropped when a scan of the project completes. It is reported as
+`freshness` in `GET /api/index/status`, as the `x-giulia-index-stale` header on
+REST responses for the project, and in `_meta` on MCP tool results. The index
+is not refreshed automatically: file events from the host do not reach the
+container on every platform, and an automatic scan would hold the project in
+`scanning`/`building` after every edit.
 
 ### Runtime Introspection Pipeline
 
@@ -516,14 +600,18 @@ coordinator, but the actual logic is split across purpose-built modules:
 
 | Module | Responsibility |
 |--------|---------------|
-| `Knowledge.Builder` | Graph construction from AST data (11-pass pure functions — see Builder Passes below) |
+| `Knowledge.Builder` | Graph construction from AST data (12-pass pure functions — see Builder Passes below) |
 | `Knowledge.Topology` | Pure graph traversal: stats, centrality, reachability, cycles, paths |
 | `Knowledge.Metrics` | Quantitative metrics: heatmap, change_risk, god_modules, dead_code, coupling |
 | `Knowledge.Behaviours` | Behaviour integrity checking (callback validation, macro-aware) |
 | `Knowledge.Conventions` | Convention violation detection via AST (Tier 1 metadata + Tier 2 patterns) |
 | `Knowledge.Insights` | High-level code insights: orphan specs, logic flow, style oracle |
 | `Knowledge.CallSites` | Call sites of any remote function (Elixir, OTP, dependencies, project) in any formatting, with one argument resolved through aliases, `__MODULE__`, module attributes and block-local variables |
-| `Knowledge.UndefinedCalls` | Undefined-call detection: compiled route (`UndefinedCalls.Compiled`, `:xref` over the project's BEAMs) and source route (`Walker` call collection, `Scope` definition table, `Using`/`Expansions` for `use` and `@before_compile`) |
+| `Knowledge.UndefinedCalls` | Undefined-call detection: compiled route (`UndefinedCalls.Compiled`, `:xref` over the project's BEAMs; a module is fresh when its `.beam` is newer than its source, or when the source was last modified before the start of the project's last successful compile) and source route (`Walker` call collection with enclosing-call ids, `Scope` definition table, `Using`/`Expansions` for `use` and `@before_compile`, `Dependencies` for dependency modules read from the project's dependency source, never run; a call inside a dependency macro's arguments is unverified, never a finding) |
+| `Knowledge.Otp` | OTP process-architecture checks (`GET /api/knowledge/otp_risks`) |
+| `Knowledge.Supervision` | Supervision topology extraction from source (backs Builder Pass 12; `GET /api/knowledge/supervision` builds its tree from these declarations) |
+| `Knowledge.DeadCodeClassifier` | Routes dead-code candidates into `:test_only`, `:library_public_api`, `:genuine`, `:uncategorized` (Section 18) |
+| `Knowledge.Facade` | Per-domain coercion, defaults and response shape shared by REST and MCP (Section 13) |
 | `Knowledge.Insights.Impact` | Pre-impact risk analysis for rename/remove/refactor operations |
 | `Knowledge.Analyzer` | Facade delegating to Topology, Metrics, Behaviours, Insights |
 | `Knowledge.MacroMap` | Static mapping of `use Module` to injected function signatures |
@@ -534,7 +622,7 @@ coordinator, but the actual logic is split across purpose-built modules:
 
 #### Builder Passes
 
-The graph is built in 11 sequential passes over the file-keyed AST data
+The graph is built in 12 sequential passes over the file-keyed AST data
 map. Each pass is a pure function that takes a graph and returns a graph;
 all intermediate state lives in the function arguments. Passes 7-11
 synthesize edges for runtime-dispatched call sites that the static AST
@@ -627,12 +715,16 @@ directly as structured tool calls, without constructing HTTP requests.
 | Module | Responsibility |
 |--------|---------------|
 | `MCP.Server` | Anubis MCP server — handles `tools/call`, `tools/list`, `resources/read` |
-| `MCP.ToolSchema` | Auto-generates 77 MCP tool definitions from `@skill` annotations on sub-routers (80 skills minus 3 non-MCP-compatible monitor endpoints: `GET /api/monitor` and `GET /api/monitor/graph` are HTML dashboards, `GET /api/monitor/stream` is an SSE event stream) |
+| `MCP.ToolSchema` | Auto-generates 79 MCP tool definitions from `@skill` annotations on sub-routers (82 skills minus 3 non-MCP-compatible monitor endpoints: `GET /api/monitor` and `GET /api/monitor/graph` are HTML dashboards, `GET /api/monitor/stream` is an SSE event stream) |
 | `MCP.ResourceProvider` | 5 resource templates (`giulia://projects/`, `giulia://modules/`, `giulia://graph/`, `giulia://skills/`, `giulia://status`) |
 | `Daemon.Plugs.McpAuth` | Bearer token authentication via `GIULIA_MCP_KEY` env var (constant-time comparison) |
 | `Daemon.Plugs.McpForward` | Runtime forwarder to Anubis StreamableHTTP transport (defers init to avoid persistent_term race) |
 
 The MCP server is conditional — it only starts if `GIULIA_MCP_KEY` is set.
+A tool result for an indexed project (`path` argument) whose files differ from
+the index carries the freshness report in `_meta` under
+`giulia/index_freshness` (Section 6, Index freshness); the result content is
+unchanged.
 Tool schemas are generated at boot from the same `@skill` annotations that power
 the Discovery API, ensuring REST and MCP always expose identical capabilities.
 
@@ -664,7 +756,7 @@ The Runtime subsystem has grown beyond the core Inspector + Collector pair:
 | `Runtime.IngestStore` | Buffers runtime snapshots from Monitor, fuses with static knowledge data |
 | `Runtime.Observer` | Observation controller for async collection sessions and HTTP push |
 | `Runtime.AutoConnect` | Auto-connect to target BEAM node on startup with exponential backoff |
-| `Runtime.Monitor` | Monitor lifecycle orchestrator (BOOT -> CONNECT -> WATCH -> PROFILING) |
+| `Runtime.Monitor` | Monitor lifecycle orchestrator (BOOT -> CONNECT -> WATCH -> PROFILING). BOOT scans the monitored project and ends when that project's own status is `idle` (graph published); a scan that ends `failed` or `empty` is logged as a warning and the monitor connects anyway |
 
 
 ## 12. Request Flow
@@ -684,8 +776,12 @@ Plug.Telemetry                  emits [:giulia, :http] telemetry event
 Plug.Logger
     |
     v
-Plug.Router (:match, :fetch_query_params, Plug.Parsers)
+Plug.Router (:match, :fetch_query_params, Plug.Parsers — skipped for /mcp)
     |
+    v
+index freshness hook            register_before_send: a response for an indexed
+    |                           project (`path` in query or JSON body) gets
+    |                           `x-giulia-index-stale: <n>` when n > 0
     v
 Endpoint.ex                     core routes + forward declarations
     |
@@ -707,7 +803,9 @@ Endpoint.ex                     core routes + forward declarations
 Sub-router (e.g., Routers.Knowledge)
     |
     v
-Daemon.Edge.resolve_ready/1     path resolution + scan-readiness (shared with MCP dispatch)
+Daemon.Edge.resolve_ready/1     path resolution + scan-readiness (shared with MCP dispatch);
+                                a cached project not in memory is scanned here
+                                (Helpers.ready_state/1) and answered 409 pending
 Knowledge.Facade / Search.Facade  string->typed coercion, defaults, response shape (shared with MCP)
     |  (the per-domain facade is the single place these live; the REST route
     |   and the MCP dispatch handler are thin renderers over the same call)
@@ -775,8 +873,8 @@ Sub-routers and their domains:
 
 | Prefix              | Router                 | Routes | Domain                              |
 |---------------------|------------------------|--------|-------------------------------------|
-| /api/index          | Routers.Index          | 10     | Module/function index, scan, verify, compact, complexity |
-| /api/knowledge      | Routers.Knowledge      | 27     | Graph queries, metrics, insights, topology, conventions |
+| /api/index          | Routers.Index          | 10     | Module/function index, status, scan, enrichment ingest, verify, compact, complexity |
+| /api/knowledge      | Routers.Knowledge      | 31     | Graph queries, metrics, insights, topology, conventions, OTP risks, supervision, call sites, undefined calls |
 | /api/intelligence   | Routers.Intelligence   | 6      | Briefing, preflight, architect, validate, report_rules |
 | /api/runtime        | Routers.Runtime        | 16     | BEAM introspection, trace, connect, profiles, ingest, observations |
 | /api/search         | Routers.Search         | 3      | Text search, semantic search, semantic status |
@@ -784,7 +882,7 @@ Sub-routers and their domains:
 | /api/approval       | Routers.Approval       | 2      | Interactive consent gate            |
 | /api/monitor        | Routers.Monitor        | 7      | Dashboard, Graph Explorer, SSE stream, history, observe start/stop/status |
 | /api/discovery      | Routers.Discovery      | 4      | Skill introspection, search, report rules |
-| *(core endpoint)*   | Endpoint               | 10     | health, command, ping, status, projects, init, debug, trace, approvals |
+| *(core endpoint)*   | Endpoint               | 11     | health, command, ping, status, projects, init, debug, trace, approvals, favicon |
 
 Note: `/api/briefing`, `/api/brief`, and `/api/plan` all forward to
 `Routers.Intelligence` as aliases.
@@ -799,7 +897,7 @@ introduced a shared edge + per-domain facades so the contract lives once:
 
 | Module | Responsibility |
 |--------|---------------|
-| `Daemon.Edge` | Domain-agnostic protocol edge: `resolve_ready/1` (host->container path resolution + scan-readiness, returns plain data + actionable hint) and `not_ready_message/1`. Shared by every domain and both protocols. |
+| `Daemon.Edge` | Domain-agnostic protocol edge: `resolve_ready/1` (host->container path resolution + scan-readiness via `Helpers.ready_state/1`, returns plain data + actionable hint) and `not_ready_message/1`. Shared by every domain and both protocols. |
 | `Knowledge.Facade` | Per-domain coerce + Store call for knowledge endpoints (impact, style_oracle, unprotected_hubs, duplicates, pre_impact_check): owns defaults (depth/top_k/thresholds), response normalization, the `schema_version` stamp, and the embedding-availability check. |
 | `Search.Facade` | Same for the search domain (semantic): canonical result shape + `top_k` default. |
 
@@ -968,7 +1066,7 @@ both as HTTP endpoints for live-daemon use and as mix-test jobs for CI:
   ArcadeDB CALLS. Stratified sample across `:via` buckets (`:direct`,
   `:alias_resolved`, `:erlang_atom`, `:local`, `:import`) plus a `?`/`!` orthogonal
   cross-cut, and total-count parity.
-- `test/giulia/persistence/verifier_test.exs` (11 tests) and
+- `test/giulia/persistence/verifier_test.exs` (16 tests) and
   `test/giulia/storage/arcade/verifier_test.exs` (4 tests) drive the same
   verifier functions from mix test, with both happy-path assertions and
   drift-detection cases (deliberately corrupted L2/L3 state that the
@@ -1018,7 +1116,7 @@ this section names what remains, deliberately, so consumers know where
 | Variable-bound module dispatch | `mod = pick_provider(); mod.run(args)` | The callee module is a runtime value, not a literal `__aliases__` AST node | Out of scope — the call graph cannot be sound here |
 | `Module.concat/1,2` runtime construction | `apply(Module.concat([prefix, suffix]), :run, [])` | The atom is composed at runtime from arbitrary inputs | Out of scope |
 | Telemetry handler attachment | `:telemetry.attach(:id, [:event], &Mod.fn/4, _)` | Captures are stored in `:telemetry`'s ETS table at runtime; the static walker sees the `&Mod.fn/4` capture (Pass 10 picks it up as `:capture_ref`) but not the activation site | Pass 10 covers the capture; activation invisible by design |
-| Mox / dynamic mocks | `Mox.defmock(MockedX, for: X); MockedX.fn()` | Mock modules are defined at compile time of the test file, only exist in `:test` env, and are routed via Mox at runtime | Tests are excluded from the scan; `:test_only` category surfaces residuals when a function is referenced from tests but called nowhere else |
+| Mox / dynamic mocks | `Mox.defmock(MockedX, for: X); MockedX.fn()` | Mock modules are created at runtime by the test code, only exist in `:test` env, and are routed via Mox at runtime; there is no `defmodule` to resolve them to | The `:test_only` category surfaces residuals when a function is referenced from tests but called nowhere else |
 | `apply/2,3` with a computed atom argument | `apply(@modules, mod, args)` | Pass 10 handles literal `apply(M, :f, [_, _])` but not when `M` is a variable | Out of scope — covered by `library_public_api` / `genuine` classification when residuals surface |
 | Macro-injected calls outside known behaviours | A library's `__using__/1` injects `def x, do: ...` plus calls into another library not in `MacroMap` | The injected definition isn't in the source AST; the call site is also injected | `priv/config/dispatch_invariants.json` (`known_behaviour_callbacks`) covers ~24 stdlib/ecosystem behaviours; library-specific macros need a project-side `@dead_code_ignore` or a `dispatch_patterns.json` entry |
 | Runtime-registered routes | `Phoenix.Router` macros are AST-visible (Pass 9 covers them); custom routers building routes from a config map at boot time are not | The route table is data computed at runtime | Out of scope; manual `dispatch_patterns.json` entry if the project uses one |
@@ -1038,9 +1136,8 @@ this section names what remains, deliberately, so consumers know where
 After detection, every dead-code candidate is routed through
 `Giulia.Knowledge.DeadCodeClassifier`. Categories in precedence order:
 
-1. **`:test_only`** — referenced from `*_test.exs` files. Tests are
-   excluded from the scan, so the function is reachable from tests
-   but unreached from production code.
+1. **`:test_only`** — referenced from `*_test.exs` files only: the
+   function is reachable from tests but unreached from production code.
 2. **`:library_public_api`** — `def` (public, not `defp`) on a project
    whose `mix.exs` has no `application/0 :mod` entry (i.e. a library,
    not an OTP app). Public functions in a library are exported for
@@ -1138,6 +1235,9 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 206 (unreleased after v0.3.14) | 2026-12-14 | Audit against the code. Corrected: endpoint count (92), MCP tool count (79 of 82 skills), knowledge router (31 routes) and core routes (11), builder pass count (12), configuration files (7, adding `enrichment_sources.json` and `otp_checks.json`; `test` is a scan root), L1 metric caches live in ETS, per-role L2 cache folders, Loader staleness (modification time, then content hash), L2 compatibility rule (schema change or downgrade only), Tier 1 children (`EtsKeeper`, `Context.Freshness`), knowledge module table (`Otp`, `Supervision`, `DeadCodeClassifier`, `Facade`), verifier test count, the test-scanning statements in Section 18. Added: Scan Lifecycle and Index Freshness (Section 6); WarmRestore loads ASTs before reporting a project ready, passes changed files to its scan and leaves a running scan alone; a project dropped by a code-digest change is rebuilt on its first request; monitor BOOT waits on its own project and proceeds on `failed`/`empty`; undefined calls: compiled-route freshness by compile start time, dependency modules read from source, dependency-macro arguments unverified; freshness header and MCP `_meta`. |
+| Build 191 / v0.3.14 | 2026-12-14 | MCP library 2.2; xref compile outcome in the index status; per-project, per-node deps and build folders for the xref compile; deterministic Merkle leaf hashes. |
+| Builds 179–187 / v0.3.12–v0.3.13 | 2026-12-11 | `call_sites` matches local and imported calls; `module_details` names behaviours and implementers; `Persistence.Store` returns `{:error, _}` when a cache directory cannot be created; dead code covers functions with arguments. |
 | Build 178 / v0.3.11 | 2026-12-07 | `Knowledge.CallSites` (`GET /api/knowledge/call_sites`): call sites of any remote function with argument resolution. |
 | Build 176 / v0.3.10 | 2026-12-07 | `Knowledge.UndefinedCalls` added to the knowledge module table (`GET /api/knowledge/undefined_calls`). Builder passes 4, 10 and 11 resolve names through `AST.LexicalScope` (`as:` aliases, per-module scope, imports with `only:`/`except:`). Target projects compile with `MIX_ENV=test`. |
 | Build 164 / v0.3.8 | 2026-06-09 | Plug-collaudo bug-fix round (3 fixes). Conventions attribution: extracted `Context.LineResolver` (line→function→module) shared by the conventions analyzer and the Credo correlator, fixing multi-module files that mis-attributed every finding to the file's first module. Enrichment `payload_path`: project-relative paths (`tmp/credo.json`) now resolve against the project dir, matching the documented contract. `dead_code` cache: invalidated on enrichment ingest via a telemetry handler (`[:giulia, :enrichment, :ingest]` → `Knowledge.Store`) — a direct call would close a 139-module dependency cycle. Report Stage 7 existence check switched from a shape test to the positive `tools_ingested != []` signal (aligned with Section 10). |
