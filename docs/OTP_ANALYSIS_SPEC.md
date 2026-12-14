@@ -1,7 +1,6 @@
 # OTP Deep Analysis — Feature Specification
 
-**Status**: Draft for review · 2026-07-25 · §2 data model revised 2026-07-25 (process-vertex identity, bounded binding resolution, union per registered name)
-**Target**: post-v0.4.0 (after inference-subsystem removal)
+**Status**: Implemented — all five phases of §7 shipped (2026-07-25 to 2026-07-26): Pass 12 and `GET /api/knowledge/supervision`, then the checks behind `GET /api/knowledge/otp_risks`. This document is kept as the design reference; §2 data model revised 2026-07-25 (process-vertex identity, bounded binding resolution, union per registered name)
 **Positioning**: Giulia's differentiation play. Credo checks syntax-level style, Dialyzer checks types — nobody statically analyzes *process architecture*. This feature makes Giulia the tool that understands the BEAM's concurrency model, not just its AST.
 
 ---
