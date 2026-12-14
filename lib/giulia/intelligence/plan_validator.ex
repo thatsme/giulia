@@ -24,8 +24,17 @@ defmodule Giulia.Intelligence.PlanValidator do
   @hub_degree_threshold 40
   @red_zone_warning_threshold 2
 
-  @spec validate(map(), String.t(), keyword()) :: {:ok, map()}
-  def validate(plan, project_path, _opts \\ []) do
+  @spec validate(term(), String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def validate(plan, project_path, opts \\ [])
+
+  # A plan is a map; free text (the form older documentation showed) used to
+  # crash the endpoint with a 500.
+  def validate(plan, _project_path, _opts) when not is_map(plan),
+    do:
+      {:error,
+       "plan must be a map with modules_touched (list of module names) and actions (list of maps)"}
+
+  def validate(plan, project_path, _opts) do
     modules_touched = plan["modules_touched"] || []
     actions = plan["actions"] || []
 

@@ -65,7 +65,7 @@ Lifecycle, status, and project management endpoints. These are core daemon route
 | Daemon status | `GET /api/status` | Node name, started_at, uptime, active project count |
 | Ping project | `POST /api/ping` | Check if a project is initialized without triggering inference. Body: `{"path":"P"}`. Returns `ok`, `needs_init`, or `error` |
 | List active projects | `GET /api/projects` | All projects currently loaded in the daemon |
-| Initialize project | `POST /api/init` | Load a project into the daemon. Body: `{"path":"P"}` — creates a ProjectContext, which reads GIULIA.md and starts a scan (the project answers 409 until it is done). Returns 422 if `:path` is missing or does not resolve to a real directory. |
+| Initialize project | `POST /api/init` | Load a project into the daemon. Body: `{"path":"P"}` — creates a ProjectContext, which reads GIULIA.md and scans the project if it is not indexed yet (409 until done). Returns 422 if `:path` is missing or does not resolve to a real directory. |
 | Debug path mappings | `GET /api/debug/paths` | Shows host↔container path translations and `in_container` flag |
 
 ### 1. Understanding Code
@@ -126,7 +126,7 @@ Giulia's intelligence layer runs **before** the LLM. It combines semantic search
 | **Preflight Contract Checklist** | `POST /api/briefing/preflight` | Structured JSON: 6 contract sections per module (behaviour, type, data, macro, topology, semantic integrity) + `suggested_tools` (top 5 API skills by semantic similarity to prompt) — **the single best call for planning** |
 | Surgical Briefing | `GET /api/intelligence/briefing?path=P&prompt=Q` | Auto-generated context: relevant modules with hub scores, dependents, key functions — or `"skipped"` if below relevance threshold |
 | **External tool findings** | `GET /api/intelligence/enrichments?path=P&mfa=Mod.fn/N` (or `&module=Mod`) | Uncapped drill-down for findings ingested from Credo, Dialyzer, etc. Returns `{findings: %{tool => [findings]}, target}`. Distinguishes `%{}` (project never enriched) from `%{credo: []}` (ingested, no findings on this target). Use this when `pre_impact_check` shows a capped enrichment summary and you need the full set for one MFA |
-| Report generation rules | `GET /api/discovery/report_rules?path=P` | Returns the canonical REPORT_RULES.md content and location — the mandatory procedure for generating analysis reports (section order, scoring formulas, idiom rules). (`GET /api/intelligence/report_rules` currently answers 404) |
+| Report generation rules | `GET /api/discovery/report_rules?path=P` | Returns the canonical REPORT_RULES.md content and location — the mandatory procedure for generating analysis reports (section order, scoring formulas, idiom rules). `GET /api/intelligence/report_rules` returns the daemon's own copy |
 
 **Preflight Contract Checklist** (`POST /api/briefing/preflight`) is the primary planning endpoint. Body:
 ```json

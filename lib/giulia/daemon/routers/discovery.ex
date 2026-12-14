@@ -103,41 +103,26 @@ defmodule Giulia.Daemon.Routers.Discovery do
   @skill %{
     intent: "Get REPORT_RULES.md path and content for analysis report generation",
     endpoint: "GET /api/discovery/report_rules",
-    params: %{},
-    returns: "JSON with host_path (for Claude Code to read) and content (full rules text)",
+    params: %{
+      path: %{
+        required: false,
+        in: "query",
+        doc: "Project path; its docs/REPORT_RULES.md is used when it has one"
+      }
+    },
+    returns:
+      "JSON with host_path (for the client to read), local_path and content (full rules text)",
     category: "discovery"
   }
   get "/report_rules" do
-    # Host path: use env var if set, otherwise use portable ~ notation
-    # The CLIENT (Claude Code) resolves ~ since it runs on the host
-    host_path =
-      case System.get_env("GIULIA_HOST_HOME") do
-        nil -> "~/.claude/REPORT_RULES.md"
-        "" -> "~/.claude/REPORT_RULES.md"
-        home -> Path.join([home, ".claude", "REPORT_RULES.md"])
-      end
+    alias Giulia.Intelligence.ReportRules
 
-    # Also check for a project-local copy (works inside container)
-    project_path = conn.query_params["path"]
-
-    local_path =
-      if project_path, do: Path.join([project_path, "docs", "REPORT_RULES.md"]), else: nil
-
-    # Read content: try project-local first, then Giulia's own copy
-    content =
-      [local_path, "/projects/Giulia/docs/REPORT_RULES.md"]
-      |> Enum.reject(&is_nil/1)
-      |> Enum.find_value(fn path ->
-        case File.read(path) do
-          {:ok, text} -> text
-          _ -> nil
-        end
-      end)
+    project_path = resolve_project_path(conn)
 
     send_json(conn, 200, %{
-      host_path: host_path,
-      local_path: local_path,
-      content: content,
+      host_path: ReportRules.host_path(),
+      local_path: ReportRules.local_path(project_path),
+      content: ReportRules.content(project_path),
       hint: "host_path uses ~ (client resolves). Content included as fallback."
     })
   end

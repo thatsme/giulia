@@ -233,7 +233,7 @@ curl http://localhost:4000/api/projects
 
 ### POST /api/init
 
-Initialize a project context. Scans for `GIULIA.md` and starts a `ProjectContext` GenServer.
+Initialize a project context. Reads `GIULIA.md` and starts a `ProjectContext` GenServer. A project that is not yet indexed is scanned; one already indexed and ready is not rescanned.
 
 **Parameters (JSON body):**
 
@@ -3090,7 +3090,7 @@ curl "http://localhost:4000/api/intelligence/enrichments?path=/projects/Giulia&m
 
 ### GET /api/intelligence/report_rules
 
-Get canonical report generation rules (section order, scoring formulas, formatting, and Elixir idiom rules).
+Get canonical report generation rules (section order, scoring formulas, formatting, and Elixir idiom rules): the daemon's own copy of `docs/REPORT_RULES.md`, embedded at build time. `GET /api/discovery/report_rules` returns the same rules, or a project's own copy.
 
 **Parameters:** None.
 

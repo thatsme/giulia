@@ -176,6 +176,9 @@ defmodule Giulia.MCP.RestMcpParityTest do
 
   describe "style_oracle — REST/MCP parity through facade" do
     test "valid q: REST and MCP agree (identical body when embedded; same error otherwise)" do
+      # Same race as search/semantic: compare once the embeddings are settled.
+      wait_for_embeddings(@project_path, 60_000)
+
       rest_conn =
         conn(:get, "/api/knowledge/style_oracle?path=#{@project_path}&q=graph+traversal")
         |> Endpoint.call(@opts)
@@ -301,6 +304,11 @@ defmodule Giulia.MCP.RestMcpParityTest do
 
   describe "search/semantic — REST/MCP parity through Search.Facade" do
     test "valid concept: REST and MCP agree on the canonical shape (was divergent)" do
+      # Embeddings are generated asynchronously after a scan: compare the two
+      # protocols only once they can see the same embeddings, or REST may
+      # answer 404 and MCP succeed a moment later.
+      wait_for_embeddings(@project_path, 60_000)
+
       rest_conn =
         conn(:get, "/api/search/semantic?path=#{@project_path}&concept=graph+traversal")
         |> Endpoint.call(@opts)
@@ -532,6 +540,34 @@ defmodule Giulia.MCP.RestMcpParityTest do
     _ -> false
   catch
     :exit, _ -> false
+  end
+
+  # Settled: embeddings unavailable (the test's error branch applies), or
+  # vectors present with no embedding in progress. Gives up at the deadline
+  # and lets the test's own branches report what it sees.
+  defp wait_for_embeddings(path, timeout_ms) do
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+    do_wait_for_embeddings(path, deadline)
+  end
+
+  defp do_wait_for_embeddings(path, deadline) do
+    status = Giulia.Intelligence.SemanticIndex.status(path)
+
+    settled =
+      not status.available or
+        (not status.embedding_in_progress and status.module_vectors + status.function_vectors > 0)
+
+    cond do
+      settled ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        :ok
+
+      true ->
+        Process.sleep(250)
+        do_wait_for_embeddings(path, deadline)
+    end
   end
 
   defp wait_for_scan_completion(path, timeout_ms) do

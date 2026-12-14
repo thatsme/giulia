@@ -2,7 +2,8 @@ defmodule Giulia.Intelligence.PlanValidatorTest do
   @moduledoc """
   Tests for Intelligence.PlanValidator — graph-aware plan validation.
 
-  Pure functional module. Always returns {:ok, result} even on errors (rescue).
+  Pure functional module. Returns {:ok, result} for any plan map, even on
+  errors (rescue), and {:error, message} for a plan that is not a map.
   Tests cover all 5 validation checks and verdict computation.
   """
   use ExUnit.Case, async: false
@@ -13,6 +14,36 @@ defmodule Giulia.Intelligence.PlanValidatorTest do
   # For unit tests we use an empty/minimal plan.
 
   @test_path "D:/Development/GitHub/Giulia"
+
+  # Protects: a plan that is not a map (free text, as older documentation
+  # showed) is rejected with a message instead of crashing the endpoint
+  # with a 500, over REST and over MCP alike.
+  describe "validate/2 with a plan that is not a map" do
+    test "text, nil and a list are rejected with a message" do
+      for plan <- ["Rename Giulia.Daemon.Helpers to Giulia.Daemon.Utils", nil, ["x"]] do
+        assert {:error, message} = PlanValidator.validate(plan, @test_path)
+        assert message =~ "plan must be a map"
+      end
+    end
+
+    test "REST answers 400, not 500" do
+      conn =
+        Plug.Test.conn(:post, "/api/plan/validate", Jason.encode!(%{path: @test_path, plan: "x"}))
+        |> Plug.Conn.put_req_header("content-type", "application/json")
+        |> Giulia.Daemon.Endpoint.call(Giulia.Daemon.Endpoint.init([]))
+
+      assert conn.status == 400
+      assert %{"error" => "plan must be a map" <> _} = Jason.decode!(conn.resp_body)
+    end
+
+    test "MCP returns an error message" do
+      assert {:error, "plan must be a map" <> _} =
+               Giulia.MCP.Dispatch.Intelligence.plan_validate(%{
+                 "path" => @test_path,
+                 "plan" => "x"
+               })
+    end
+  end
 
   describe "validate/2 basic contract" do
     test "always returns {:ok, map()}" do

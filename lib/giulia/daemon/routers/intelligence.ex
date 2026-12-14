@@ -120,7 +120,13 @@ defmodule Giulia.Daemon.Routers.Intelligence do
     endpoint: "POST /api/plan/validate",
     params: %{
       path: %{required: true, in: "body", doc: "Absolute project path"},
-      plan: %{required: true, in: "body", doc: "Proposed plan text to validate against the graph"}
+      plan: %{
+        required: true,
+        in: "body",
+        doc:
+          "Plan map: modules_touched (module names) and actions (maps; create/add_dependency " <>
+            "entries with module and depends_on add proposed edges)"
+      }
     },
     returns: "JSON validation result with risk assessment",
     category: "intelligence"
@@ -132,8 +138,10 @@ defmodule Giulia.Daemon.Routers.Intelligence do
     if path && plan do
       resolved_path = Giulia.Core.PathMapper.resolve_path(path)
 
-      {:ok, result} = Giulia.Intelligence.PlanValidator.validate(plan, resolved_path)
-      send_json(conn, 200, result)
+      case Giulia.Intelligence.PlanValidator.validate(plan, resolved_path) do
+        {:ok, result} -> send_json(conn, 200, result)
+        {:error, message} -> send_json(conn, 400, %{error: message})
+      end
     else
       send_json(conn, 400, %{error: "Missing required fields: path and plan"})
     end
@@ -152,21 +160,7 @@ defmodule Giulia.Daemon.Routers.Intelligence do
     category: "intelligence"
   }
   get "/report_rules" do
-    rules_path = Path.join(:code.priv_dir(:giulia), "REPORT_RULES.md")
-
-    case File.read(rules_path) do
-      {:ok, content} ->
-        send_json(conn, 200, %{rules: content, format: "markdown"})
-
-      {:error, _} ->
-        # Fallback: try project root
-        fallback = Path.expand(Path.join(Application.app_dir(:giulia), "../../REPORT_RULES.md"))
-
-        case File.read(fallback) do
-          {:ok, content} -> send_json(conn, 200, %{rules: content, format: "markdown"})
-          {:error, _} -> send_json(conn, 404, %{error: "REPORT_RULES.md not found"})
-        end
-    end
+    send_json(conn, 200, %{rules: Giulia.Intelligence.ReportRules.bundled(), format: "markdown"})
   end
 
   # -------------------------------------------------------------------

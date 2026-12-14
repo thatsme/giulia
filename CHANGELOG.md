@@ -6,6 +6,35 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — first architect brief, ping or init rescanned an indexed project
+
+The first request that starts a project's context (`GET /api/brief/architect`
+reading the constitution, `POST /api/ping`, `POST /api/init`) started a full
+scan of the project, even when it was already indexed and ready: the project
+was recompiled, its graph rebuilt, and scan-gated endpoints answered 409 for up
+to a minute. A context now scans only a project that is not indexed yet, or
+whose last scan ended `empty` or `failed`.
+
+### Fixed — report rules endpoints
+
+- `GET /api/intelligence/report_rules` always answered 404: it looked for the
+  file in `priv/` and in the build folder, where it never is. It now returns
+  the rules.
+- `GET /api/discovery/report_rules` and both MCP tools read the rules from a
+  hard-coded `/projects/Giulia` path, so they had no content unless Giulia's
+  own checkout was mounted there. The daemon now embeds its own
+  `docs/REPORT_RULES.md` at build time (the Docker image copies the file);
+  a project's own `docs/REPORT_RULES.md` still takes precedence.
+- `GET /api/discovery/report_rules` declares its optional `path` parameter,
+  so the MCP tool accepts it too.
+
+### Fixed — plan validation crashed on a text plan
+
+`POST /api/plan/validate` (and the MCP tool) crashed with HTTP 500 when `plan`
+was text rather than a map — the form the documentation used to show. It now
+answers 400 with a message saying `plan` must be a map of `modules_touched`
+and `actions`.
+
 ### Fixed — full scan fails on a file starting with a remote call
 
 A full scan logs the structure of the first file it finds, usually

@@ -447,12 +447,22 @@ defmodule Giulia.Core.ProjectContext do
 
   @impl true
   def handle_info(:start_indexing, state) do
-    Logger.info("Starting AST indexing for #{state.path}")
+    # A context is started on the first request that needs one (the
+    # architect brief's constitution, /api/ping, ...). A project already
+    # indexed and ready is not rescanned: that rescan recompiled the project
+    # and rebuilt its graph, and held it in 409 for the duration. A project
+    # not indexed, empty or failed is scanned as before.
+    case Indexer.status(state.path) do
+      %{status: :idle, file_count: n} when n > 0 ->
+        Logger.info("Project #{state.path} already indexed — no scan on context start")
 
-    # Index the project using the global indexer but scoped to our path
-    Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-      Indexer.index_path(state.path)
-    end)
+      _ ->
+        Logger.info("Starting AST indexing for #{state.path}")
+
+        Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
+          Indexer.index_path(state.path)
+        end)
+    end
 
     {:noreply, state}
   end

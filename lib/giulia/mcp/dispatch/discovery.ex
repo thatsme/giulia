@@ -58,5 +58,5 @@ defmodule Giulia.MCP.Dispatch.Discovery do
   end
 
   @spec report_rules(map()) :: {:ok, map()}
-  def report_rules(_args), do: Intelligence.report_rules(%{})
+  def report_rules(args), do: Intelligence.report_rules(args)
 end

@@ -91,23 +91,17 @@ defmodule Giulia.MCP.Dispatch.Intelligence do
   end
 
   @spec report_rules(map()) :: {:ok, map()}
-  def report_rules(_args) do
-    host_path =
-      case System.get_env("GIULIA_HOST_HOME") do
-        nil -> "~/.claude/REPORT_RULES.md"
-        "" -> "~/.claude/REPORT_RULES.md"
-        home -> Path.join([home, ".claude", "REPORT_RULES.md"])
+  def report_rules(args) do
+    project_path =
+      case args["path"] do
+        raw when is_binary(raw) and raw != "" -> PathMapper.resolve_path(raw)
+        _ -> nil
       end
 
-    content =
-      ["/projects/Giulia/docs/REPORT_RULES.md"]
-      |> Enum.find_value(fn path ->
-        case File.read(path) do
-          {:ok, text} -> text
-          _ -> nil
-        end
-      end)
-
-    {:ok, %{host_path: host_path, content: content}}
+    {:ok,
+     %{
+       host_path: Giulia.Intelligence.ReportRules.host_path(),
+       content: Giulia.Intelligence.ReportRules.content(project_path)
+     }}
   end
 end

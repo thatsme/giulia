@@ -48,6 +48,8 @@ COPY lib lib
 COPY priv priv
 COPY test test
 COPY scripts scripts
+# Embedded at compile time by Giulia.Intelligence.ReportRules
+COPY docs/REPORT_RULES.md docs/REPORT_RULES.md
 RUN mix compile
 
 # Model downloads on first startup (needs CUDA runtime from nvidia-docker)
