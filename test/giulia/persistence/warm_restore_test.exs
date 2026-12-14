@@ -279,6 +279,40 @@ defmodule Giulia.Persistence.WarmRestoreTest do
       assert count > 0
     end
 
+    # Invariant: a project is reported ready only with its ASTs in L1. The
+    # ready mark used to be sent before the AST restore, so AST-backed
+    # answers (and the freshness check) in between read an empty index.
+    test "the ASTs are in L1 when the Indexer receives the ready mark" do
+      {project, file} =
+        real_project!("defmodule Subject do\nend\n",
+          ast_data: %{modules: [%{name: "Subject", line: 1}], functions: []}
+        )
+
+      test_pid = self()
+
+      # Runs inside the Indexer as each message arrives.
+      hook = fn state, event, _proc ->
+        case event do
+          {:in, {:"$gen_cast", {:register_warm_restored, ^project, _count}}} ->
+            send(test_pid, {:asts_at_ready, Map.has_key?(ContextStore.all_asts(project), file)})
+
+          _ ->
+            :ok
+        end
+
+        state
+      end
+
+      :ok = :sys.install(Indexer, {hook, nil})
+
+      try do
+        assert WarmRestore.run_for([project]) == [project]
+        assert_receive {:asts_at_ready, true}, 2_000
+      after
+        :sys.remove(Indexer, hook)
+      end
+    end
+
     # Invariant: the AST cache is checked once per restore. The scan the
     # restore starts for changed files used to check the whole cache again
     # before reaching the same list of changed files.

@@ -45,7 +45,7 @@ defmodule Giulia.MCP.Server do
   def handle_tool_call(name, args, frame) do
     case ToolSchema.handler_for(name) do
       {module, fun} ->
-        execute(frame, fn -> apply(module, fun, [args]) end)
+        execute(frame, args, fn -> apply(module, fun, [args]) end)
 
       :no_handler ->
         {:error, Error.protocol(:invalid_params, %{message: "Unknown tool: #{name}"}), frame}
@@ -92,12 +92,17 @@ defmodule Giulia.MCP.Server do
     end
   end
 
-  defp execute(frame, fun) do
+  defp execute(frame, args, fun) do
     task = Task.Supervisor.async_nolink(Giulia.TaskSupervisor, fun)
 
     case Task.yield(task, @tool_timeout) || Task.shutdown(task) do
       {:ok, {:ok, result}} ->
-        {:reply, Response.tool() |> Response.text(Jason.encode!(result, pretty: true)), frame}
+        response =
+          Response.tool()
+          |> Response.text(Jason.encode!(result, pretty: true))
+          |> with_freshness(args)
+
+        {:reply, response, frame}
 
       {:ok, {:error, message}} when is_binary(message) ->
         {:reply, Response.tool() |> Response.error(message), frame}
@@ -115,4 +120,20 @@ defmodule Giulia.MCP.Server do
     e ->
       {:reply, Response.tool() |> Response.error("Tool error: #{Exception.message(e)}"), frame}
   end
+
+  # A result for an indexed project whose files changed since its scan
+  # carries the freshness report (`Giulia.Context.Freshness`) in `_meta`,
+  # the MCP counterpart of the REST `x-giulia-index-stale` header. The
+  # result content itself is unchanged.
+  defp with_freshness(response, %{"path" => raw}) when is_binary(raw) and raw != "" do
+    case Giulia.Context.Freshness.report(Giulia.Core.PathMapper.resolve_path(raw)) do
+      %{stale: n} = report when n > 0 ->
+        Response.meta(response, %{"giulia/index_freshness" => report})
+
+      _ ->
+        response
+    end
+  end
+
+  defp with_freshness(response, _args), do: response
 end

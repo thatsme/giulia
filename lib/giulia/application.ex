@@ -90,6 +90,9 @@ defmodule Giulia.Application do
       # Tool registry (auto-discovers tools on boot)
       Giulia.Tools.Registry,
 
+      # Cached comparison of each project's index with its files on disk
+      Giulia.Context.Freshness,
+
       # Background AST indexer
       Giulia.Context.Indexer,
 

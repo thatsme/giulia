@@ -505,6 +505,10 @@ analysis since the daemon started:
 
 `at` is the time of the compile, `null` for `not_run`.
 
+`freshness` reports how far the index is behind the files on disk (see
+[Index freshness](#index-freshness)); `null` while the project is not
+indexed or a scan of it is running.
+
 **Example:**
 
 ```bash
@@ -532,6 +536,14 @@ curl http://localhost:4000/api/index/status
     "exit_code": 0,
     "output": null,
     "at": "2026-03-16T10:05:04Z"
+  },
+  "freshness": {
+    "stale": 2,
+    "changed": 1,
+    "added": 1,
+    "deleted": 0,
+    "sample": ["lib/giulia/context/indexer.ex", "lib/giulia/context/freshness.ex"],
+    "checked_at": "2026-03-16T10:20:41Z"
   }
 }
 ```
@@ -3274,6 +3286,37 @@ curl "http://localhost:4000/api/discovery/report_rules"
   "hint": "host_path uses ~ (client resolves). Content included as fallback."
 }
 ```
+
+---
+
+## Index freshness
+
+The index changes only when a project is scanned. Between scans, every
+answer describes the files as they were at the last scan. The daemon
+compares the index with the files on disk and reports the difference:
+
+| Field | Meaning |
+|---|---|
+| `changed` | Indexed files whose content differs from what was indexed. A file whose modification time changed but whose content did not (a checkout, a copy) is not counted. |
+| `added` | Files a scan would index that are not in the index. |
+| `deleted` | Indexed files that no longer exist. |
+| `stale` | `changed + added + deleted`. |
+| `sample` | Up to five of those files, relative to the project. |
+| `checked_at` | When the comparison ran. |
+
+The comparison walks the project's scan roots, so it is cached per
+project for 15 seconds and dropped when a scan of the project completes.
+
+- **REST:** a response for an indexed project (`path` in the query string
+  or JSON body) carries the header `x-giulia-index-stale: <stale>` when
+  `stale > 0`. The response body is unchanged.
+- **MCP:** a tool result for an indexed project (`path` argument) carries
+  the full report in `_meta` under `giulia/index_freshness` when
+  `stale > 0`. The result content is unchanged.
+- `GET /api/index/status` includes the report as `freshness`.
+
+`POST /api/index/scan` brings the index up to date; a non-forced scan
+re-indexes only the files that changed.
 
 ---
 

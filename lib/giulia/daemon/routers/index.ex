@@ -131,7 +131,9 @@ defmodule Giulia.Daemon.Routers.Index do
         "compile_coverage (env, complete, missing_paths, reason: paths dev compiles that the " <>
         "MIX_ENV=test compile leaves out) and compile (status ok | failed | skipped | not_run, " <>
         "exit_code, output, at: the project's last xref compile; failed = xref call edges " <>
-        "come from BEAM files of an earlier compile, if any).",
+        "come from BEAM files of an earlier compile, if any) and freshness (stale, changed, " <>
+        "added, deleted, sample, checked_at: files that differ from the index since the last " <>
+        "scan; any response for a stale project also carries the x-giulia-index-stale header).",
     category: "index"
   }
   get "/status" do

@@ -20,6 +20,7 @@ defmodule Giulia.Daemon.Endpoint do
   plug(:match)
   plug(:fetch_query_params)
   plug(:maybe_parse_body)
+  plug(:index_freshness_header)
   plug(:dispatch)
 
   # Skip Plug.Parsers for /mcp — Anubis StreamableHTTP reads the raw body itself.
@@ -35,6 +36,31 @@ defmodule Giulia.Daemon.Endpoint do
         json_decoder: Jason
       )
     )
+  end
+
+  # A response for an indexed project (`path` in the query or JSON body)
+  # carries `x-giulia-index-stale`: the number of files changed, added or
+  # deleted since its scan (`Giulia.Context.Freshness`), absent when none.
+  # MCP responses carry the same report in the tool result's `_meta`.
+  defp index_freshness_header(%{path_info: ["mcp" | _]} = conn, _opts), do: conn
+
+  defp index_freshness_header(conn, _opts) do
+    register_before_send(conn, fn conn ->
+      case Giulia.Context.Freshness.report(path_param(conn)) do
+        %{stale: n} when n > 0 -> put_resp_header(conn, "x-giulia-index-stale", "#{n}")
+        _ -> conn
+      end
+    end)
+  end
+
+  defp path_param(conn) do
+    raw =
+      case conn.body_params do
+        %{"path" => path} when is_binary(path) -> path
+        _ -> conn.query_params["path"]
+      end
+
+    if is_binary(raw) and raw != "", do: Giulia.Core.PathMapper.resolve_path(raw)
   end
 
   # ============================================================================

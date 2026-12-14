@@ -1,9 +1,10 @@
 # Roadmap — Trustworthy Answers About Elixir Code
 
 **Date:** 2026-12-14
-**Status:** roadmap; no item started. Items 1–4 are ordered by how many
-answers each affects; item 5 (the monitor interface) is independent of
-them.
+**Status:** item 1 done (builds 202–204); item 2 parked (see its
+measurement); item 3 part 1 done (build 205). Items 1–4 are ordered by how
+many answers each affects; item 5 (the monitor interface) is independent
+of them.
 
 ## Goal
 
@@ -109,6 +110,19 @@ large to be useful next to an answer.
 carries the unresolved count or documents why it cannot be affected; the
 REST/MCP parity test covers the new field.
 
+**Parked (measured after item 1).** The graph builder and
+`undefined_calls` are separate resolvers: `dependents`, `dependencies`,
+`impact` and `centrality` read module-level edges from several passes
+(imports, aliases, `use`, xref on compiled code), and `dead_code` uses its
+own name-based call collector with exemptions, so there is no single list
+of calls the graph failed to resolve. After item 1, the unverified calls
+left are 31 on Giulia (all inside StreamData's `gen all`/`check all`), 0
+on ansible-ex and 0 on plug, and `undefined_calls` takes about 3 s on
+Giulia. The two remaining candidates (a `dead_code` flag for candidates
+that match an unverified call by name and arity, and a project-level
+completeness note) would change nothing on these projects. Revisit on a
+project with heavy dependency macro use (Phoenix routes, Ecto queries).
+
 ### 3. Freshness without manual scans
 
 **Problem.** A changed file is picked up only by the next scan or daemon
@@ -129,6 +143,21 @@ code, and nothing in the response says so.
 
 **Done when.** A response for a project edited since its scan says so; if
 live re-indexing is adopted, an edit is reflected within a stated delay.
+
+**Part 1 done (build 205).** `Giulia.Context.Freshness` compares the
+index with the files on disk per file: the modification time and content
+hash recorded when the file was indexed decide `changed`, so a touched
+file is not reported; the scan's own file discovery decides `added` and
+`deleted`. Measured on the host-mounted folder: walking Giulia's 392
+files and checking their modification times takes about 250 ms, so the
+result is cached per project for 15 seconds and dropped when a scan
+completes. It is reported in `GET /api/index/status` (`freshness`), in an
+`x-giulia-index-stale` header on REST responses and in `_meta` on MCP
+tool results. File events from the host do not reach the container on
+this setup, so live re-indexing (part 2) would have to poll; an automatic
+incremental scan puts the project in `scanning`/`building` (409) until
+its graph is rebuilt, 20–60 s on Giulia, after every edit, so it is left
+out for now.
 
 ### 4. Version alignment
 

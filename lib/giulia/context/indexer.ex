@@ -146,6 +146,18 @@ defmodule Giulia.Context.Indexer do
   def status(project_path), do: GenServer.call(__MODULE__, {:status, project_path})
 
   @doc """
+  The source files a scan of `project_path` indexes: every `.ex`/`.exs`
+  under its scan roots (`Giulia.Context.ScanConfig`), ignored folders
+  excluded, plus `mix.exs`.
+  """
+  @spec source_files(String.t()) :: [String.t()]
+  def source_files(project_path) do
+    project_path
+    |> find_files_across_roots()
+    |> maybe_include_mix_exs(project_path)
+  end
+
+  @doc """
   When the project's last successful xref compile started, in POSIX
   seconds; `nil` when none has succeeded since the daemon started. Mix
   compared every source file's content when that compile ran, so the
@@ -161,8 +173,11 @@ defmodule Giulia.Context.Indexer do
   "cold" | "no_project"`). Single source of truth for both the HTTP
   `GET /api/index/status` route and the MCP `index_status` tool.
   With a project, also carries `compile_coverage`
-  (`Giulia.Context.ScanConfig.compile_coverage/1`) and `compile`, the
-  outcome of the project's last xref compile (`t:compile_result/0`).
+  (`Giulia.Context.ScanConfig.compile_coverage/1`), `compile`, the
+  outcome of the project's last xref compile (`t:compile_result/0`), and
+  `freshness`, how far the index is behind the files on disk
+  (`Giulia.Context.Freshness.report/1`; `nil` while the project is not
+  indexed or is being scanned).
 
   When `path` is `nil`, returns the global Indexer.status/0; when given,
   resolves via PathMapper before consulting the Indexer + Loader cache.
@@ -195,7 +210,8 @@ defmodule Giulia.Context.Indexer do
           %{
             cache_status: if(merkle_root, do: "warm", else: "cold"),
             merkle_root: merkle_root,
-            compile_coverage: Giulia.Context.ScanConfig.compile_coverage(project_path)
+            compile_coverage: Giulia.Context.ScanConfig.compile_coverage(project_path),
+            freshness: Giulia.Context.Freshness.report(project_path)
           }
       end
 
@@ -412,6 +428,7 @@ defmodule Giulia.Context.Indexer do
       |> Map.put(:status, :idle)
 
     Logger.info("Build complete for #{project_path}. Project ready.")
+    Giulia.Context.Freshness.invalidate(project_path)
     {:noreply, put_project_status(state, project_path, project_state)}
   end
 

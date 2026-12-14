@@ -121,6 +121,34 @@ actually requested are rebuilt, and only a path this node holds a cache
 for on disk is scanned this way. A project whose last scan failed is not
 retried automatically.
 
+### Added — answers say when the index is behind the files
+
+The index changes only when a project is scanned, so between an edit and
+the next scan every answer describes the old code, with nothing to say
+so. The daemon now compares a project's index with its files on disk:
+files whose content changed since they were indexed (a file only touched
+is not counted), files added and files deleted. The comparison is cached
+per project for 15 seconds and dropped when a scan completes.
+
+- `GET /api/index/status` (and the MCP `index_status` tool) include the
+  report as `freshness`.
+- Every REST response for an indexed project whose files differ from the
+  index carries `x-giulia-index-stale: <count>`; the body is unchanged.
+- Every MCP tool result for such a project carries the report in `_meta`
+  under `giulia/index_freshness`; the content is unchanged.
+
+The index is not refreshed automatically: `POST /api/index/scan` brings
+it up to date.
+
+### Fixed — project reported ready at startup before its index was loaded
+
+At startup, the restore from the persistent cache reported a project
+ready as soon as its graph was restored, and only then loaded the cached
+ASTs into memory. In between, AST-backed endpoints (`/api/index/modules`,
+`module_details`, callbacks) answered from an empty index for a project
+reported ready. The ASTs are now loaded before the project is reported
+ready.
+
 ### Changed — undefined calls: dependencies read from their source
 
 On the source route of `GET /api/knowledge/undefined_calls` (test files,
