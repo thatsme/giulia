@@ -33,6 +33,19 @@ logged; `POST /api/index/scan` answers `"status": "scanning"` as before.
 A restore from the cache no longer changes the status of a project
 whose scan is running.
 
+### Fixed — project reported ready before its graph was built
+
+After a scan, the project's status moved from `building` to `idle`
+right after the compile step, while the knowledge graph was still being
+built in the background. For up to tens of seconds, graph-backed
+endpoints answered from the previous graph, or from none, for a project
+reported ready, and a restart in that window lost the new graph, since
+it had not been persisted yet. `idle` now means the graph is built,
+stored and persisted; metric caches and embeddings are still filled in
+afterwards and are computed on demand until then. A graph build that
+fails now leaves the project `failed` with the reason; it used to leave
+an empty graph behind a project reported `idle`.
+
 ## [0.3.14 – Build 191] — 2026-12-14 — MCP library 2.2; xref compile outcome in the index status; warm restore, Merkle root and compile-folder fixes
 
 ### Changed — MCP protocol versions

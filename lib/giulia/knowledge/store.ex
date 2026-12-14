@@ -68,10 +68,19 @@ defmodule Giulia.Knowledge.Store do
     GenServer.start_link(__MODULE__, [], name: __MODULE__)
   end
 
-  @doc "Rebuild the entire knowledge graph from Context.Store AST data (async)."
+  @doc """
+  Rebuild the entire knowledge graph from Context.Store AST data.
+
+  Builds in the caller's process, so this GenServer stays free for reads,
+  and returns once the graph is published (ETS, persistence, ArcadeDB
+  notice). Heavy metrics are then warmed in the background. The Indexer
+  reports a project ready only after this returns, so ready means the
+  graph exists. A build that raises propagates to the caller.
+  """
   @spec rebuild(project_path()) :: :ok
   def rebuild(project_path) when is_binary(project_path) do
-    GenServer.cast(__MODULE__, {:rebuild, project_path})
+    graph = Builder.build_graph(Giulia.Context.Store.all_asts(project_path))
+    GenServer.call(__MODULE__, {:publish_graph, project_path, graph}, 30_000)
   end
 
   @doc "Rebuild with a specific set of AST data (sync, for testing/commit verification)."
@@ -464,26 +473,20 @@ defmodule Giulia.Knowledge.Store do
   # --- Casts (async writes) ---
 
   @impl true
-  def handle_cast({:rebuild, project_path}, state) do
-    ast_data = Giulia.Context.Store.all_asts(project_path)
-    store_pid = self()
+  def handle_cast({:metrics_ready, project_path, metrics}, state) do
+    Logger.info("Metric cache warmed for #{project_path}: #{Enum.join(Map.keys(metrics), ", ")}")
 
-    Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-      try do
-        graph = Builder.build_graph(ast_data)
-        GenServer.cast(store_pid, {:graph_ready, project_path, graph})
-      rescue
-        e ->
-          Logger.error("Knowledge graph build failed: #{Exception.message(e)}")
-          GenServer.cast(store_pid, {:graph_ready, project_path, Graph.new(type: :directed)})
-      end
-    end)
+    # Atomic swap: replace entire cache (not merge) so stale entries can't survive
+    ets_replace_metrics(project_path, metrics)
+
+    # Persist metrics to CubDB (Build 102-104)
+    Giulia.Persistence.Writer.persist_metrics(project_path, metrics)
 
     {:noreply, state}
   end
 
   @impl true
-  def handle_cast({:graph_ready, project_path, graph}, state) do
+  def handle_call({:publish_graph, project_path, graph}, _from, state) do
     vertex_count = Graph.num_vertices(graph)
     edge_count = Graph.num_edges(graph)
 
@@ -526,20 +529,7 @@ defmodule Giulia.Knowledge.Store do
       GenServer.cast(store_pid, {:metrics_ready, project_path, metrics})
     end)
 
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_cast({:metrics_ready, project_path, metrics}, state) do
-    Logger.info("Metric cache warmed for #{project_path}: #{Enum.join(Map.keys(metrics), ", ")}")
-
-    # Atomic swap: replace entire cache (not merge) so stale entries can't survive
-    ets_replace_metrics(project_path, metrics)
-
-    # Persist metrics to CubDB (Build 102-104)
-    Giulia.Persistence.Writer.persist_metrics(project_path, metrics)
-
-    {:noreply, state}
+    {:reply, :ok, state}
   end
 
   @impl true

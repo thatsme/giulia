@@ -190,6 +190,46 @@ defmodule Giulia.Context.IndexerTest do
     end
   end
 
+  describe "ready means the graph exists" do
+    setup do
+      project =
+        Path.join(System.tmp_dir!(), "giulia_ready_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(Path.join(project, "lib"))
+      on_exit(fn -> File.rm_rf!(project) end)
+      %{project: project}
+    end
+
+    # Protects: a project is reported :idle (ready) only once its graph is
+    # published. The graph used to be built in the background after the
+    # project was already :idle, so readers and restarts in that window
+    # saw no graph, or lost it.
+    test "a scan stays :building until its graph is published", %{project: project} do
+      # No mix.exs: the compile step is skipped, so the test is quick.
+      File.write!(Path.join(project, "GIULIA.md"), "# fixture\n")
+      File.write!(Path.join(project, "lib/a.ex"), "defmodule ReadyGraph.A do\nend\n")
+
+      store = Process.whereis(Giulia.Knowledge.Store)
+      # While suspended, the Store cannot publish the graph.
+      :sys.suspend(store)
+
+      try do
+        :ok = Indexer.scan(project, force: true)
+        wait_for_compile(project, "skipped")
+        Process.sleep(300)
+
+        assert %{status: :building} = Indexer.status(project)
+        assert %{vertices: 0} = Giulia.Knowledge.Store.stats(project)
+      after
+        :sys.resume(store)
+      end
+
+      wait_for_status(project, :idle, 3_000)
+      assert %{vertices: vertices} = Giulia.Knowledge.Store.stats(project)
+      assert vertices > 0
+    end
+  end
+
   describe "per-project compile folders" do
     setup do
       project =
