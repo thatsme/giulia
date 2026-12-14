@@ -71,8 +71,8 @@ dependencies" on every following scan.
 `GET /api/index/status` (MCP `index_status`) now carries `compile`, the
 outcome of the project's last xref compile since the daemon started:
 `status` is `ok`, `failed`, `skipped` (no `mix.exs`, or the daemon's own
-source tree) or `not_run`, with `exit_code`, the first 500 characters of
-the compiler `output` on failure, and `at`. On `failed` the graph keeps
+source tree) or `not_run`, with `exit_code`, the last 500 characters of
+the compiler `output` on failure (where Mix prints the error), and `at`. On `failed` the graph keeps
 the earlier xref call edges, which may not match the current source.
 The field is new; existing fields are unchanged.
 

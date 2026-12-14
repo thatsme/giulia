@@ -809,7 +809,8 @@ defmodule Giulia.Context.Indexer do
         Logger.info("Compiled #{project_path} successfully (#{beam_count} BEAM files in #{ebin})")
         :ok
       else
-        excerpt = String.slice(output, 0, 500)
+        # Mix prints the error last, after any dependency compile lines.
+        excerpt = String.slice(output, max(String.length(output) - 500, 0), 500)
         Logger.warning("Compilation failed for #{project_path} (exit #{exit_code}): #{excerpt}")
         {:error, exit_code, excerpt}
       end

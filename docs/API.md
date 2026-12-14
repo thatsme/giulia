@@ -488,7 +488,7 @@ analysis since the daemon started:
 | `status` | Meaning |
 |---|---|
 | `ok` | `mix compile` succeeded; xref call edges come from this compile. |
-| `failed` | `mix compile` exited non-zero, or could not be run. The xref call edges come from BEAM files of an earlier compile, if any exist, and may not match the current source. `exit_code` holds the exit status (`null` when the command could not be run) and `output` the first 500 characters of the compiler output. |
+| `failed` | `mix compile` exited non-zero, or could not be run. The xref call edges come from BEAM files of an earlier compile, if any exist, and may not match the current source. `exit_code` holds the exit status (`null` when the command could not be run) and `output` the last 500 characters of the compiler output, where Mix prints the error. |
 | `skipped` | No compile was attempted: the project has no `mix.exs`, or it is the source tree the daemon itself runs from. |
 | `not_run` | No compile has run for the project since the daemon started, for example after a restore from the persistent cache. |
 

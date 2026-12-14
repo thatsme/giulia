@@ -116,15 +116,18 @@ defmodule Giulia.Context.IndexerTest do
     end
 
     # Protects: a failed xref compile is reported, with its exit code and
-    # compiler output, instead of only being logged while the graph is
-    # built from BEAM files of an earlier compile. A later successful
-    # compile replaces it.
+    # the error from the compiler output, instead of only being logged
+    # while the graph is built from BEAM files of an earlier compile. A
+    # later successful compile replaces it.
     test "a failing compile reports failed, a fixed one reports ok", %{project: project} do
       write_mix_project(project)
-      # Parses fine, so the scan indexes it; raises when compiled.
+      # Parses fine, so the scan indexes it; raises when compiled. The
+      # 600 characters printed first push the error past the start of the
+      # output, as dependency compile lines do: `output` must keep the end.
       File.write!(
         Path.join(project, "lib/a.ex"),
-        "defmodule CompileOutcome.A do\n  raise \"compile-time failure in fixture\"\nend\n"
+        "defmodule CompileOutcome.A do\n  IO.puts(String.duplicate(\"x\", 600))\n" <>
+          "  raise \"compile-time failure in fixture\"\nend\n"
       )
 
       :ok = Indexer.scan(project, force: true)
