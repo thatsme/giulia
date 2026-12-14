@@ -118,13 +118,16 @@ defmodule Giulia.Daemon.Routers.Index do
   # GET /api/index/status — Indexer status
   # -------------------------------------------------------------------
   @skill %{
-    intent: "Check indexer status (idle/scanning, file count, last scan time)",
+    intent: "Check indexer status (scan state, file count, last scan time)",
     endpoint: "GET /api/index/status",
     params: %{path: %{required: false, in: "query", doc: "Project path for per-project status"}},
     returns: "JSON indexer status",
     notes:
-      "state is idle | scanning | empty; empty = scan completed with zero source files " <>
-        "(wrong path or over-aggressive ignore rules). Also returns cache_status, merkle_root and " <>
+      "status is scanning | building | idle | empty | failed; building = files indexed, " <>
+        "knowledge graph not yet published; idle = project ready, graph published; " <>
+        "empty = scan completed with zero source files (wrong path or over-aggressive " <>
+        "ignore rules); failed = scan or graph build failed, reason in error. " <>
+        "Also returns cache_status, merkle_root and " <>
         "compile_coverage (env, complete, missing_paths, reason: paths dev compiles that the " <>
         "MIX_ENV=test compile leaves out) and compile (status ok | failed | skipped | not_run, " <>
         "exit_code, output, at: the project's last xref compile; failed = xref call edges " <>

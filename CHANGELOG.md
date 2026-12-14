@@ -54,6 +54,13 @@ instead, so another project reported `idle` let it move on while its
 own project was still being scanned or built. It now reads the status
 of the project it watches.
 
+### Fixed — index status documentation
+
+The `GET /api/index/status` reference showed the scan state under a
+`state` key; the response carries it under `status`. The reference and
+the endpoint's discovery notes now list all five values (`scanning`,
+`building`, `idle`, `empty`, `failed`) and what each means.
+
 ## [0.3.14 – Build 191] — 2026-12-14 — MCP library 2.2; xref compile outcome in the index status; warm restore, Merkle root and compile-folder fixes
 
 ### Changed — MCP protocol versions

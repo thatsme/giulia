@@ -473,6 +473,17 @@ Indexer status including scan state, cache warmth, Merkle root and, for a
 project, compile coverage.
 
 **Parameters:** `path` (optional, query): project path for per-project status.
+Without `path`, the status of the most recently active project is returned.
+
+`status` is the project's scan state:
+
+| `status` | Meaning |
+|---|---|
+| `scanning` | Source files are being parsed and indexed. |
+| `building` | Files are indexed; the xref compile and the knowledge graph build are running, and the graph is not yet published. |
+| `idle` | The project is ready: its index and knowledge graph are published. Metric caches and embeddings may still be filling in. |
+| `empty` | The scan completed with zero source files (wrong path or over-aggressive ignore rules). |
+| `failed` | The scan or the graph build failed; `error` holds the reason. |
 
 Target projects are compiled once with `MIX_ENV=test`, so test-only
 `elixirc_paths` entries such as `test/support` have BEAMs. `compile_coverage`
@@ -504,7 +515,7 @@ curl http://localhost:4000/api/index/status
 
 ```json
 {
-  "state": "idle",
+  "status": "idle",
   "project_path": "/projects/Giulia",
   "file_count": 138,
   "last_scan": "2026-03-16T10:05:00Z",
