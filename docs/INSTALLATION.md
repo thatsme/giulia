@@ -24,12 +24,11 @@ docker compose build --no-cache
 ArcadeDB runs as an **external standalone container**, not managed by Giulia's compose file. Start it separately:
 
 ```bash
-docker run -d \
-  --name arcadedb \
-  -p 2480:2480 \
-  -e "JAVA_OPTS=-Darcadedb.server.rootPassword=playwithdata -Xmx512m" \
-  -v arcadedb_data:/home/arcadedb/databases \
-  arcadedata/arcadedb:latest
+docker run -d --name arcadedb --restart unless-stopped \
+  -p 2480:2480 -p 2424:2424 \
+  -e JAVA_OPTS="-Darcadedb.server.rootPassword=playwithdata" \
+  -v arcadedb_databases:/home/arcadedb/databases \
+  arcadedata/arcadedb:26.12.1
 ```
 
 The worker container connects to ArcadeDB via `ARCADEDB_URL=http://host.docker.internal:2480` (the default). This uses Docker Desktop's host gateway to reach the ArcadeDB container from inside the Giulia network.
@@ -46,7 +45,7 @@ curl http://localhost:2480/api/v1/server
 # Start both worker (port 4000) and monitor (port 4001)
 docker compose up -d
 
-# Start worker only (standalone mode, no monitor)
+# Start the worker only (no monitor)
 docker compose up -d giulia-worker
 
 # Check logs
@@ -71,28 +70,31 @@ docker compose logs -f giulia-monitor
 
 ## Environment Variables
 
-The following environment variables are defined in the `x-common-env` anchor in `docker-compose.yml` and apply to both containers unless overridden:
+`docker-compose.yml` defines these in its `x-common-env` anchor (both containers) or per service. Variables marked *host* are read by Docker Compose itself, from the shell or an `.env` file.
 
 | Variable | Default | Description |
 |---|---|---|
-| `GIULIA_HOME` | `/data` | Data directory inside the container |
-| `GIULIA_IN_CONTAINER` | `true` | Signals that Giulia is running inside Docker |
+| `GIULIA_PROJECTS_PATH` | `..` | *Host.* Host folder mounted at `/projects` in both containers: the parent folder of the projects to analyse |
+| `GIULIA_WORKSPACE_PATH` | `./workspace` | *Host.* Host folder mounted at `/workspace` |
+| `GIULIA_HOST_PROJECTS_PATH` | (empty) | The same folder as `GIULIA_PROJECTS_PATH`, written as clients send it (for example `C:/code` on Windows, `/home/me/code` on Linux), so host paths in requests are translated to `/projects`. Needed only when clients send host paths; container paths (`/projects/<name>`) always work |
+| `GIULIA_PATH_MAPPING` | (empty) | Additional host→container prefixes beyond `/projects`, written `host=container` and separated by `;`. Example: `/opt/vendor=/vendor;/srv/code=/projects`. The longest matching prefix wins |
+| `GIULIA_HOST_HOME` | (empty) | Host home folder, used to report the host path of `REPORT_RULES.md` |
 | `GIULIA_COOKIE` | `giulia_dev` | Erlang distribution cookie for node authentication. **Change this before connecting to non-trivial nodes or exposing over a network.** |
-| `GIULIA_HOST_PROJECTS_PATH` | *(required)* | Host-side path prefix for path translation, mapped to `/projects`. Example: `D:/Development/GitHub` (Windows), `/Users/alex/dev` (macOS), `/home/user/projects` (Linux). Must match the host side of your Docker volume mount. |
-| `GIULIA_PATH_MAPPING` | (empty) | Additional host→container prefixes beyond `/projects`, written `host=container` and separated by `;`. Example: `/opt/vendor=/vendor;/srv/code=/projects`. The longest matching prefix wins. |
+| `GIULIA_MCP_KEY` | a fixed value in `docker-compose.yml` | Bearer token for `/mcp`. The MCP server starts only when it is set, and the compose file sets a default, so MCP is enabled out of the box. **Set your own key** (for example `openssl rand -hex 24`); an empty value disables MCP |
+| `GIULIA_ROLE` | `worker` or `monitor` | Container role. Determines which OTP children start |
 | `GIULIA_PORT` | `4000` (worker), `4001` (monitor) | HTTP API port |
-| `GIULIA_ROLE` | `worker` or `monitor` | Container role. Determines which OTP children start. |
-| `ARCADEDB_URL` | `http://host.docker.internal:2480` | ArcadeDB REST API endpoint (worker only) |
 | `GIULIA_CONNECT_NODE` | `worker@giulia-worker.local` | Target node for auto-connect (monitor only) |
-| `GIULIA_WORKER_NODE_NAME` | `worker` | Worker Erlang node short name |
-| `GIULIA_MONITOR_NODE_NAME` | `monitor` | Monitor Erlang node short name |
-| `ANTHROPIC_API_KEY` | (empty) | Anthropic Claude API key |
-| `GROQ_API_KEY` | (empty) | Groq API key |
-| `GEMINI_API_KEY` | (empty) | Gemini API key |
-| `LM_STUDIO_URL` | `http://host.docker.internal:1234/v1/chat/completions` | LM Studio chat completions endpoint. Use `host.docker.internal` (Docker Desktop) or your machine's LAN IP. |
-| `GIULIA_MCP_KEY` | (empty) | Bearer token for MCP authentication. If set, the MCP server starts at `/mcp`. If empty, MCP is disabled. Generate with any random string (e.g., `openssl rand -hex 24`). |
+| `GIULIA_WORKER_NODE_NAME` | `worker` | Name part of the worker's long node name (`<name>@giulia-worker.local`) |
+| `GIULIA_MONITOR_NODE_NAME` | `monitor` | Name part of the monitor's long node name (`<name>@giulia-monitor.local`) |
+| `GIULIA_IN_CONTAINER` | `true` | Signals that Giulia is running inside Docker |
+| `GIULIA_LOG_LEVEL` | (Logger default) | Logger level |
+| `ARCADEDB_URL` | `http://host.docker.internal:2480` | ArcadeDB REST API endpoint (worker only) |
+| `MIX_ENV` | `dev` | Elixir environment of the daemon |
+| `MIX_BUILD_PATH`, `MIX_DEPS_PATH` | `/tmp/giulia_build`, `/tmp/giulia_deps` | The daemon's own build and deps folders (volumes `giulia_build`, `giulia_deps`). Analysed projects are compiled in separate per-project folders |
 | `XLA_TARGET` | `cpu` | EXLA compilation target |
-| `MIX_ENV` | `dev` | Elixir environment |
+| `GIULIA_HOME` | `/data` | Set by the compose file; not read by the current code |
+| `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY` | (empty) | Deprecated local-chat subsystem only |
+| `LM_STUDIO_URL` | `http://host.docker.internal:1234/v1/chat/completions` | Deprecated local-chat subsystem only |
 
 ## Node Configuration (Distributed Erlang)
 
@@ -136,7 +138,7 @@ curl -X POST http://localhost:4000/api/runtime/connect \
 
 ```bash
 # Hot spots: PID -> Module -> Property Graph fusion
-curl "http://localhost:4000/api/runtime/hot_spots?path=D:/Development/GitHub/MyApp&node=myapp@192.168.1.50"
+curl "http://localhost:4000/api/runtime/hot_spots?path=/projects/MyApp&node=myapp@192.168.1.50"
 ```
 
 The remote app must be reachable from inside the Docker container. For apps on the host machine, use `host.docker.internal` as the hostname.
@@ -162,13 +164,13 @@ MIX_ENV=prod mix release giulia_client
 #         burrito_out/giulia_macos_arm
 ```
 
-## MCP Setup (Claude Code / AI Assistants)
+## MCP Setup (AI Assistants)
 
 Giulia exposes a native MCP (Model Context Protocol) server that allows AI assistants to call analysis tools directly.
 
 ### 1. Enable MCP
 
-Set `GIULIA_MCP_KEY` in your environment or `docker-compose.yml`:
+Set your own `GIULIA_MCP_KEY` in your environment or `docker-compose.yml` (the compose file ships a default value; replace it):
 
 ```yaml
 GIULIA_MCP_KEY: "glx-your-secret-key-here"
@@ -196,7 +198,7 @@ Create `.mcp.json` in your project root (or in the Giulia project root for self-
 
 ### 3. Connect
 
-In Claude Code, run `/mcp` to connect. Once connected, 74 analysis tools and 5 resource templates are available as native tool calls.
+Connect from the MCP client (most clients connect on start or through an MCP command). Once connected, 79 analysis tools and 5 resource templates are available as native tool calls.
 
 ### 4. Verify
 
@@ -232,6 +234,7 @@ docker compose down
 docker compose build --no-cache
 
 # Clear corrupted CubDB caches (run for each affected project)
+# (cubdb_worker for the worker, cubdb_monitor for the monitor)
 rm -rf /path/to/project/.giulia/cache/cubdb_worker/*
 
 # Restart
@@ -287,11 +290,11 @@ rm -rf /path/to/project/.giulia/cache/cubdb_worker/*
 docker compose restart giulia-worker
 ```
 
-ArcadeDB L2 storage mitigates this by preserving historical data independently of CubDB.
+ArcadeDB (L3) keeps build history independently of CubDB, so that history survives a cleared cache.
 
 ### LM Studio not responding
 
-If local LLM calls fail:
+Applies only to the deprecated local-chat subsystem. If local LLM calls fail:
 
 1. Verify LM Studio is running and a model is loaded.
 2. Check the configured URL: `curl http://localhost:1234/v1/models`
