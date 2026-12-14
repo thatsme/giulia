@@ -494,7 +494,6 @@ defmodule Giulia.Context.Indexer do
   # reason, instead of marking it :idle as if the build had succeeded.
   @spec run_post_scan_pipeline(String.t()) :: :ok
   defp run_post_scan_pipeline(project_path) do
-    Giulia.Context.Store.debug_inspect(project_path)
     # Drain any pending AST writes BEFORE downstream stages read L2
     # (verifiers, debug tooling). Without this, `verify_l2.check=ast`
     # immediately after scan_complete reports L1>L2 because the
@@ -595,16 +594,6 @@ defmodule Giulia.Context.Indexer do
         |> maybe_include_mix_exs(project_path)
 
       Logger.info("Found #{length(files)} Elixir files to scan across roots: #{inspect(roots)}")
-
-      # Debug first file to understand AST structure
-      case Enum.take(files, 1) do
-        [first_file] ->
-          Logger.info("=== DEBUG FIRST FILE ===")
-          Giulia.AST.Processor.debug_file(first_file)
-
-        _ ->
-          Logger.info("No files to debug")
-      end
 
       files
       |> Task.async_stream(
@@ -719,16 +708,7 @@ defmodule Giulia.Context.Indexer do
     try do
       result = Giulia.AST.Processor.analyze_file(file_path)
 
-      # Debug: Log what we extracted (use info level for prod visibility)
       case result do
-        {:ok, ast_data} ->
-          modules = ast_data[:modules] || []
-          functions = ast_data[:functions] || []
-
-          Logger.info(
-            "EXTRACT: #{Path.basename(file_path)} -> #{length(modules)} modules, #{length(functions)} functions"
-          )
-
         {:error, reason} ->
           Logger.warning("EXTRACT FAILED: #{Path.basename(file_path)} -> #{inspect(reason)}")
 

@@ -209,43 +209,4 @@ defmodule Giulia.Context.Store do
       total_entries: :ets.info(@table, :size)
     }
   end
-
-  @doc """
-  Debug function to inspect what's actually in ETS for a project.
-  """
-  @spec debug_inspect(project_path()) :: %{files: non_neg_integer(), total_modules: non_neg_integer(), sample: list()}
-  def debug_inspect(project_path) do
-    require Logger
-
-    all = all_asts(project_path)
-    Logger.info("=== ETS DEBUG ===")
-    Logger.info("Total AST entries: #{map_size(all)}")
-
-    # Sample the first entry to see structure
-    case Enum.take(all, 1) do
-      [{path, ast_data}] ->
-        Logger.info("Sample file: #{path}")
-        Logger.info("AST data keys: #{inspect(Map.keys(ast_data))}")
-        Logger.info("Modules raw: #{inspect(ast_data[:modules])}")
-        Logger.info("Functions count: #{length(ast_data[:functions] || [])}")
-
-      [] ->
-        Logger.info("NO DATA IN ETS!")
-    end
-
-    # Count total modules across all files
-    total_modules = Enum.reduce(all, 0, fn {_path, data}, acc ->
-      acc + length(data[:modules] || [])
-    end)
-
-    Logger.info("Total modules across all files: #{total_modules}")
-    Logger.info("=== END DEBUG ===")
-
-    %{
-      files: map_size(all),
-      total_modules: total_modules,
-      sample: Enum.take(all, 1)
-    }
-  end
-
 end

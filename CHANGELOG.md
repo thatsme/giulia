@@ -77,6 +77,18 @@ project whose scan is already running to that scan.
 `Giulia.Context.Indexer.scan/2` takes the list as the `:stale_files`
 option.
 
+### Removed — diagnostic logging in the scan
+
+A scan logged four to six `info` lines for every file it parsed
+(`ANALYZE:`, `extract_modules found`, `extract_functions found`,
+`EXTRACT:`), a structure dump of the first file of every full scan, and
+an `=== ETS DEBUG ===` block after every scan: some 2,000 lines for a
+scan of a few hundred files. These are gone; per-file warnings and
+errors (`EXTRACT FAILED`, parse errors) are still logged. The
+diagnostic functions behind the two dumps, `Giulia.AST.Analysis.debug_file/1`
+(with its `Giulia.AST.Processor` delegate) and
+`Giulia.Context.Store.debug_inspect/1`, are removed.
+
 ### Fixed — index status documentation
 
 The `GET /api/index/status` reference showed the scan state under a

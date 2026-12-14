@@ -137,10 +137,6 @@ defmodule Giulia.AST.Processor do
   @spec test_extraction() :: %{modules: [module_info()], functions: [function_info()]} | {:error, term()}
   defdelegate test_extraction(), to: Giulia.AST.Analysis
 
-  @doc "Debug function to analyze a real file and show AST structure."
-  @spec debug_file(String.t()) :: %{modules: [module_info()], functions: [function_info()]} | {:error, :parse_failed | :read_failed}
-  defdelegate debug_file(path), to: Giulia.AST.Analysis
-
   # ============================================================================
   # Slicer delegates
   # ============================================================================

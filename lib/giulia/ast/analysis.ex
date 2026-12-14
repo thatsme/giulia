@@ -18,34 +18,8 @@ defmodule Giulia.AST.Analysis do
   """
   @spec analyze(Macro.t(), String.t()) :: Giulia.AST.Processor.file_info()
   def analyze(ast, source) do
-    require Logger
-
-    ast_type = case ast do
-      {type, _meta, _args} when is_atom(type) -> "3-tuple with type: #{type}"
-      {type, _meta, _args, _extra} -> "4-tuple with type: #{type}"
-      list when is_list(list) -> "list with #{length(list)} elements"
-      other -> "unexpected: #{inspect(other, limit: 2)}"
-    end
-    Logger.info("ANALYZE: AST is #{ast_type}")
-
-    case ast do
-      {:defmodule, _meta, args} when is_list(args) ->
-        Logger.info("ANALYZE: defmodule has #{length(args)} args")
-        case args do
-          [first | _] ->
-            Logger.info("ANALYZE: first arg = #{inspect(first, limit: 3)}")
-          _ ->
-            Logger.info("ANALYZE: no args")
-        end
-      _ ->
-        :ok
-    end
-
     modules = Extraction.extract_modules(ast)
-    Logger.info("ANALYZE: got #{length(modules)} modules")
-
     {raw_functions, definition_gaps} = Extraction.extract_definitions(ast)
-    Logger.info("ANALYZE: got #{length(raw_functions)} functions")
 
     # Enrich functions with per-function cognitive complexity
     complexity_map = Complexity.compute_all(ast)
@@ -233,66 +207,10 @@ defmodule Giulia.AST.Analysis do
     end
   end
 
-  @doc """
-  Debug function to analyze a real file and show AST structure.
-  """
-  @spec debug_file(String.t()) :: %{modules: [Giulia.AST.Processor.module_info()], functions: [Giulia.AST.Processor.function_info()]} | {:error, :parse_failed | :read_failed}
-  def debug_file(path) do
-    require Logger
-
-    Logger.info("=== DEBUG FILE: #{path} ===")
-
-    case File.read(path) do
-      {:ok, source} ->
-        Logger.info("File read OK, #{byte_size(source)} bytes")
-
-        case Sourceror.parse_string(source) do
-          {:ok, ast} ->
-            Logger.info("Parse OK")
-
-            case ast do
-              {:__block__, _, children} when is_list(children) ->
-                Logger.info("TOP: __block__ with #{length(children)} children")
-                Enum.each(Enum.take(children, 3), fn child ->
-                  case child do
-                    {type, _, _} -> Logger.info("  Child: #{node_head(type)}")
-                    _ -> Logger.info("  Child: #{inspect(child, limit: 2)}")
-                  end
-                end)
-
-              {type, meta, args} ->
-                Logger.info("TOP: #{node_head(type)} with #{length(args || [])} args")
-                Logger.info("  Meta: #{inspect(meta, limit: 5)}")
-
-              other ->
-                Logger.info("TOP: unexpected #{inspect(other, limit: 3)}")
-            end
-
-            modules = Extraction.extract_modules(ast)
-            functions = Extraction.extract_functions(ast)
-
-            %{modules: modules, functions: functions}
-
-          {:error, reason} ->
-            Logger.error("Parse failed: #{inspect(reason)}")
-            {:error, :parse_failed}
-        end
-
-      {:error, reason} ->
-        Logger.error("File read failed: #{inspect(reason)}")
-        {:error, :read_failed}
-    end
-  end
 
   # ============================================================================
   # Private
   # ============================================================================
-
-  # A node's head is an atom for `defmodule`/local calls, but a tuple for a
-  # remote call (`{:., _, [File, :write!]}`) or an anonymous call; only
-  # an atom can be interpolated.
-  defp node_head(type) when is_atom(type), do: Atom.to_string(type)
-  defp node_head(type), do: inspect(type, limit: 3)
 
   defp safe_count_lines(source) when is_binary(source) do
     source |> String.split("\n") |> length()

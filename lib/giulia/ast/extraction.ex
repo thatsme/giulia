@@ -38,9 +38,7 @@ defmodule Giulia.AST.Extraction do
           &module_traverse_post/2
         )
 
-      result = Enum.reverse(modules)
-      Logger.info("extract_modules found #{length(result)} modules")
-      result
+      Enum.reverse(modules)
     rescue
       e ->
         Logger.error("extract_modules rescue: #{Exception.message(e)}")
@@ -364,8 +362,6 @@ defmodule Giulia.AST.Extraction do
   @spec extract_definitions(Macro.t()) ::
           {[Giulia.AST.Processor.function_info()], [Giulia.AST.Processor.definition_gap()]}
   def extract_definitions(ast) do
-    require Logger
-
     try do
       {_ast, {items, _stack, _quote_depth}} =
         Macro.traverse(
@@ -383,8 +379,6 @@ defmodule Giulia.AST.Extraction do
       {authored, generated} = Enum.split_with(functions, &(not Map.has_key?(&1, :generated)))
 
       funcs = Enum.uniq_by(authored ++ generated, fn f -> {f.module, f.name, f.arity} end)
-
-      Logger.info("extract_functions found #{length(funcs)} functions")
       {funcs, Enum.map(gaps, fn {:gap, gap} -> gap end)}
     rescue
       _ -> {[], []}
