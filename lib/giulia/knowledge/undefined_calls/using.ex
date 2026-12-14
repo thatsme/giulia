@@ -21,7 +21,9 @@ defmodule Giulia.Knowledge.UndefinedCalls.Using do
       VM with a stub environment. Only modules whose `.beam` is under the
       Elixir or OTP install root are trusted; the module atom is created
       only after that check. A dependency of the analysed project is never
-      expanded: its code here would be the daemon's, not the project's.
+      expanded here: its code in this VM would be the daemon's, not the
+      project's. Its source is read instead
+      (`Giulia.Knowledge.UndefinedCalls.Dependencies`).
 
   Expansions and export lists come from the daemon's Elixir and OTP
   versions, which may differ from the analysed project's.

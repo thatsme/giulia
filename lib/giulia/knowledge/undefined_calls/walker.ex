@@ -17,6 +17,10 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
     * special forms and syntax nodes (`->`, `when`, `|`, `<-`, `\\\\`) are
       not recorded.
 
+  Each call carries an `id` and the `id` of its `parent`: the nearest
+  recorded call in whose arguments it appears (`nil` at the top level), so
+  the chain of calls enclosing a call is known.
+
   Scope is threaded through sibling statements the way the compiler does
   it (see `Giulia.AST.LexicalScope`); a nested `defmodule` inherits the
   directives declared before it and is aliased in the enclosing scope.
@@ -42,6 +46,8 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
   @special_forms Kernel.SpecialForms.__info__(:macros) |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
 
   @type call :: %{
+          id: non_neg_integer(),
+          parent: non_neg_integer() | nil,
           module: String.t() | nil,
           kind: :local | :remote,
           target: String.t() | nil,
@@ -79,7 +85,7 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
   """
   @spec walk(Macro.t()) :: result()
   def walk(ast) do
-    initial = %{calls: [], scopes: %{}, modules: %{}, use_opts: %{}}
+    initial = %{calls: [], scopes: %{}, modules: %{}, use_opts: %{}, next_id: 0, enclosing: []}
     {_scope, st} = walk_seq([ast], LexicalScope.new(), :module, initial)
 
     %{
@@ -240,13 +246,15 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
   # right-hand side of a pipe). Anything that is not a call is walked as is.
   defp walk_call({{:., _, [mod_ast, fname]}, meta, args}, extra, scope, ctx, st)
        when is_atom(fname) and is_list(args) do
-    st =
-      case remote_module(mod_ast, scope) do
-        {:ok, mod} -> record(st, :remote, mod, fname, length(args) + extra, meta, scope)
-        :skip -> walk(mod_ast, scope, ctx, st)
-      end
+    case remote_module(mod_ast, scope) do
+      {:ok, mod} ->
+        st
+        |> record(:remote, mod, fname, length(args) + extra, meta, scope)
+        |> within_last_call(&walk(args, scope, ctx, &1))
 
-    walk(args, scope, ctx, st)
+      :skip ->
+        walk(args, scope, ctx, walk(mod_ast, scope, ctx, st))
+    end
   end
 
   defp walk_call({name, _meta, args} = node, extra, scope, ctx, st)
@@ -256,12 +264,19 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
   defp walk_call(node, _extra, scope, ctx, st), do: walk(node, scope, ctx, st)
 
   defp walk_local_call({name, meta, args}, extra, scope, ctx, st) do
-    st =
-      if name in @special_forms or name in @syntax,
-        do: st,
-        else: record(st, :local, nil, name, length(args) + extra, meta, scope)
+    if name in @special_forms or name in @syntax do
+      walk(args, scope, ctx, st)
+    else
+      st
+      |> record(:local, nil, name, length(args) + extra, meta, scope)
+      |> within_last_call(&walk(args, scope, ctx, &1))
+    end
+  end
 
-    walk(args, scope, ctx, st)
+  # Walk the arguments of the call just recorded with it as their parent.
+  defp within_last_call(%{next_id: next, enclosing: enclosing} = st, walk_args) do
+    st = walk_args.(%{st | enclosing: [next - 1 | enclosing]})
+    %{st | enclosing: enclosing}
   end
 
   defp walk_children({_head, _meta, args}, scope, ctx, st), do: walk(args, scope, ctx, st)
@@ -339,6 +354,8 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
       end
 
     call = %{
+      id: st.next_id,
+      parent: List.first(st.enclosing),
       module: scope.module,
       kind: kind,
       target: target,
@@ -348,7 +365,7 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
       scope: id
     }
 
-    %{st | calls: [call | st.calls], scopes: scopes}
+    %{st | calls: [call | st.calls], scopes: scopes, next_id: st.next_id + 1}
   end
 
   defp note_injecting_macro(:defmacro, head, rest, scope, :module, st) do

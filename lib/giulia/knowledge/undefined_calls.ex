@@ -25,8 +25,14 @@ defmodule Giulia.Knowledge.UndefinedCalls do
   This module implements the source route: names are resolved from the
   AST, with `Kernel` and `Kernel.SpecialForms` imported implicitly, `use`
   and `@before_compile` expanded
-  (`Giulia.Knowledge.UndefinedCalls.Expansions`), and imports of Elixir
-  and OTP modules checked against their exports. Export lists and
+  (`Giulia.Knowledge.UndefinedCalls.Expansions`), imports of Elixir
+  and OTP modules checked against their exports, and dependency modules
+  read from the project's dependency source
+  (`Giulia.Knowledge.UndefinedCalls.Dependencies`) for what their `use`
+  injects and what an import of them brings. A call inside the arguments
+  of a dependency macro is never a finding: the macro may take its
+  arguments as syntax (`gen all x <- ...`, query DSLs), so such a call is
+  unverified with cause `dependency_macro_argument`. Export lists and
   expansions come from the daemon's own Elixir and OTP versions, which may
   differ from the analysed project's. A module whose `use` expansion
   failed is listed as incomplete (`skipped`, reason
@@ -35,6 +41,7 @@ defmodule Giulia.Knowledge.UndefinedCalls do
 
   alias Giulia.AST.LexicalScope
   alias Giulia.Knowledge.UndefinedCalls.Compiled
+  alias Giulia.Knowledge.UndefinedCalls.Dependencies
   alias Giulia.Knowledge.UndefinedCalls.Expansions
   alias Giulia.Knowledge.UndefinedCalls.Scope
   alias Giulia.Knowledge.UndefinedCalls.Using
@@ -86,10 +93,15 @@ defmodule Giulia.Knowledge.UndefinedCalls do
         ebin -> Compiled.check(ebin, Giulia.Context.Indexer.compiled_since(project_path))
       end
 
+    opts =
+      opts
+      |> Keyword.put(:compiled, compiled)
+      |> Keyword.put_new(:deps_root, Dependencies.root(project_path))
+
     report =
       sources
       |> Enum.map(fn {path, {:ok, source}} -> {path, source} end)
-      |> check_sources(Keyword.put(opts, :compiled, compiled))
+      |> check_sources(opts)
 
     unreadable_entry =
       for {path, {:error, reason}} <- unreadable,
@@ -112,7 +124,9 @@ defmodule Giulia.Knowledge.UndefinedCalls do
   `use` expansion in ms (default 5 000), `:expand_stdlib` the function
   expanding an Elixir/OTP `use` (default `Using.expand_stdlib/3`), and
   `:compiled`, the result of `Giulia.Knowledge.UndefinedCalls.Compiled.check/1`
-  (default: none).
+  (default: none), and `:deps_root`, the dependency folder that
+  dependency modules are read from (`Dependencies.root/1`; default: none,
+  so a `use` or `import` of a dependency stays a gap).
 
   With a compiled result, a file whose modules are all compiled and fresh
   takes the compiled route: the compiler has resolved every call in it, so
@@ -145,7 +159,14 @@ defmodule Giulia.Knowledge.UndefinedCalls do
     files = Enum.map(files, fn {:ok, file} -> file end)
 
     expander = Keyword.get(opts, :expand_stdlib, &Using.expand_stdlib/3)
-    ctx = context(files, expander, Keyword.get(opts, :expansion_timeout, 5_000))
+
+    ctx =
+      context(
+        files,
+        expander,
+        Keyword.get(opts, :expansion_timeout, 5_000),
+        Keyword.get(opts, :deps_root)
+      )
 
     compiled = compiled_route(Keyword.get(opts, :compiled))
 
@@ -153,9 +174,18 @@ defmodule Giulia.Knowledge.UndefinedCalls do
       Enum.split_with(files, &MapSet.member?(compiled.sources, &1.path))
 
     source_verdicts =
-      for file <- source_files, call <- file.calls do
-        {file, call, classify(call, file, ctx)}
-      end
+      Enum.flat_map(source_files, fn file ->
+        by_id = Map.new(file.calls, &{&1.id, &1})
+
+        for call <- file.calls do
+          verdict =
+            call
+            |> classify(file, ctx)
+            |> within_dependency_macro(call, file, by_id, ctx)
+
+          {file, call, verdict}
+        end
+      end)
 
     compiled_verdicts =
       Enum.flat_map(compiled_files, &compiled_verdicts(&1, ctx, compiled.findings))
@@ -228,38 +258,66 @@ defmodule Giulia.Knowledge.UndefinedCalls do
   end
 
   # Project-wide tables: definitions (after `use`/`@before_compile`
-  # expansion), the expansions themselves, and the exports of every
-  # trusted non-project module that is imported anywhere.
-  defp context(files, expander, expansion_timeout) do
+  # expansion), the definitions of dependency modules read from source,
+  # the expansions themselves, and the exports of every trusted
+  # non-project module that is imported anywhere.
+  defp context(files, expander, expansion_timeout, deps_root) do
     facts = Enum.reduce(files, %{}, fn file, acc -> merge_facts(acc, file.facts) end)
     use_opts = Enum.reduce(files, %{}, fn file, acc -> Map.merge(file.use_opts, acc) end)
 
-    roots =
+    scope_uses =
       Enum.flat_map(files, fn file ->
         Enum.flat_map(file.scopes, fn {_id, scope} -> scope.uses end)
-      end) ++ Enum.flat_map(facts, fn {_m, f} -> f.uses end)
+      end)
 
-    hooks = for {_m, f} <- facts, hook <- f.before_compile, do: {:before_compile, hook}
-    expansions = Expansions.build(roots ++ hooks, facts, use_opts, expander, expansion_timeout)
+    scope_imports =
+      Enum.flat_map(files, fn file ->
+        Enum.flat_map(file.scopes, fn {_id, scope} -> Enum.map(scope.imports, & &1.module) end)
+      end)
+
+    project_hooks = for {_m, f} <- facts, hook <- f.before_compile, do: hook
+
+    deps =
+      (scope_uses ++
+         scope_imports ++ project_hooks ++ Enum.flat_map(facts, fn {_m, f} -> f.uses end))
+      |> Enum.uniq()
+      |> Enum.reject(&(Map.has_key?(facts, &1) or String.starts_with?(&1, "__MODULE__")))
+      |> Dependencies.load(deps_root, &analyze_dependency_file/1)
+
+    # A project module shadows a dependency module of the same name.
+    all_facts = Map.merge(deps.facts, facts)
+
+    roots = scope_uses ++ Enum.flat_map(all_facts, fn {_m, f} -> f.uses end)
+    hooks = for {_m, f} <- all_facts, hook <- f.before_compile, do: {:before_compile, hook}
+
+    expansions =
+      Expansions.build(roots ++ hooks, all_facts, use_opts, expander, expansion_timeout)
 
     project =
       files
       |> Enum.reduce(%{}, fn file, acc -> Scope.merge(acc, file.definitions) end)
       |> Expansions.apply_to_definitions(facts, expansions)
 
-    imported =
-      Enum.flat_map(files, fn file ->
-        Enum.flat_map(file.scopes, fn {_id, scope} -> Enum.map(scope.imports, & &1.module) end)
-      end) ++ Expansions.imported_modules(expansions)
+    dependencies =
+      deps.definitions
+      |> Map.drop(Map.keys(project))
+      |> Expansions.apply_to_definitions(Map.drop(deps.facts, Map.keys(facts)), expansions)
 
     exports =
-      for name <- Enum.uniq(imported),
+      for name <- Enum.uniq(scope_imports ++ Expansions.imported_modules(expansions)),
           not Map.has_key?(project, name),
+          not Map.has_key?(dependencies, name),
           not String.starts_with?(name, "__MODULE__"),
           into: %{},
           do: {name, export_set(name)}
 
-    %{project: project, expansions: expansions, exports: exports}
+    %{
+      project: project,
+      dependencies: dependencies,
+      dependency_macros: Map.drop(deps.macros, Map.keys(project)),
+      expansions: expansions,
+      exports: exports
+    }
   end
 
   defp export_set(name) do
@@ -297,6 +355,26 @@ defmodule Giulia.Knowledge.UndefinedCalls do
 
       {:error, _} ->
         {:error, path, "parse_error"}
+    end
+  end
+
+  # A dependency file also yields its public macros, default arities
+  # included: calls in their arguments cannot be checked from source.
+  defp analyze_dependency_file({_path, source} = input) do
+    with {:ok, file} <- analyze_file(input),
+         {:ok, ast} <- Sourceror.parse_string(source) do
+      {:ok, Map.put(file, :macros, macro_signatures(ast))}
+    end
+  end
+
+  defp macro_signatures(ast) do
+    {functions, _gaps} = Giulia.AST.Extraction.extract_definitions(ast)
+
+    for %{type: :defmacro} = f <- functions,
+        arity <- Map.get(f, :min_arity, f.arity)..f.arity//1,
+        reduce: %{} do
+      acc ->
+        Map.update(acc, f.module, MapSet.new([{f.name, arity}]), &MapSet.put(&1, {f.name, arity}))
     end
   end
 
@@ -345,7 +423,6 @@ defmodule Giulia.Knowledge.UndefinedCalls do
   end
 
   defp local_unresolved(call, scope, entry, ctx) do
-    project = ctx.project
     from_uses = Expansions.lexical(ctx.expansions, scope.uses, call.module)
 
     imported =
@@ -363,7 +440,10 @@ defmodule Giulia.Knowledge.UndefinedCalls do
         [] ->
           defs =
             Enum.reduce(imported, entry.defs, fn spec, acc ->
-              Map.merge(acc, project |> Map.get(spec.module, %{defs: %{}}) |> Map.fetch!(:defs))
+              case module_entry(ctx, spec.module) do
+                {:ok, imported_entry} -> Map.merge(acc, imported_entry.defs)
+                :error -> acc
+              end
             end)
 
           {:undefined, missing_reason(call, defs)}
@@ -375,7 +455,7 @@ defmodule Giulia.Knowledge.UndefinedCalls do
   end
 
   defp import_resolves?(spec, call, ctx) do
-    case {Map.fetch(ctx.project, spec.module), Map.get(ctx.exports, spec.module)} do
+    case {module_entry(ctx, spec.module), Map.get(ctx.exports, spec.module)} do
       {{:ok, entry}, _} -> Map.get(entry.defs, {call.name, call.arity}) == :public
       {:error, %MapSet{} = exports} -> MapSet.member?(exports, {call.name, call.arity})
       # The compiler rejects a literal `only:` naming a function that does not exist.
@@ -386,10 +466,66 @@ defmodule Giulia.Knowledge.UndefinedCalls do
   # A trusted module's exports are complete: an import of it explains
   # nothing it does not export.
   defp import_causes(spec, ctx) do
-    case {Map.fetch(ctx.project, spec.module), Map.get(ctx.exports, spec.module)} do
+    case {module_entry(ctx, spec.module), Map.get(ctx.exports, spec.module)} do
       {{:ok, entry}, _} -> entry.gaps
       {:error, %MapSet{}} -> []
       {:error, _not_trusted} -> [%{cause: "import", subject: spec.module}]
+    end
+  end
+
+  # A finding inside the arguments of a dependency macro (at any depth) is
+  # unverified: the macro may treat its arguments as syntax, not calls.
+  defp within_dependency_macro({:undefined, _reason} = verdict, call, file, by_id, ctx) do
+    case dependency_macro_ancestor(Map.get(by_id, call.parent), file, by_id, ctx) do
+      nil -> verdict
+      label -> {:unverified, [%{cause: "dependency_macro_argument", subject: label}]}
+    end
+  end
+
+  defp within_dependency_macro(verdict, _call, _file, _by_id, _ctx), do: verdict
+
+  defp dependency_macro_ancestor(nil, _file, _by_id, _ctx), do: nil
+
+  defp dependency_macro_ancestor(call, file, by_id, ctx) do
+    dependency_macro(call, file, ctx) ||
+      dependency_macro_ancestor(Map.get(by_id, call.parent), file, by_id, ctx)
+  end
+
+  defp dependency_macro(%{kind: :remote, target: target, name: name, arity: arity}, _file, ctx) do
+    if macro?(ctx, target, name, arity), do: "#{target}.#{name}/#{arity}"
+  end
+
+  # A local call is a dependency macro when the module does not define it
+  # and an import in its scope that admits it names a dependency macro.
+  defp dependency_macro(%{kind: :local} = call, file, ctx) do
+    scope = Map.fetch!(file.scopes, call.scope)
+    entry = Map.get(ctx.project, call.module, %{defs: %{}})
+
+    unless Map.has_key?(entry.defs, {call.name, call.arity}) do
+      from_uses = Expansions.lexical(ctx.expansions, scope.uses, call.module)
+
+      Enum.find_value(scope.imports ++ from_uses.imports, fn spec ->
+        if LexicalScope.import_admits?(spec, call.name, call.arity) and
+             macro?(ctx, spec.module, call.name, call.arity),
+           do: "#{spec.module}.#{call.name}/#{call.arity}"
+      end)
+    end
+  end
+
+  defp macro?(ctx, module, name, arity) do
+    case Map.fetch(ctx.dependency_macros, module) do
+      {:ok, macros} -> MapSet.member?(macros, {name, arity})
+      :error -> false
+    end
+  end
+
+  # An imported module's definitions: the project's, else a dependency's
+  # read from source. Calls *into* dependencies stay out of scope; only
+  # imports consult them.
+  defp module_entry(ctx, module) do
+    case Map.fetch(ctx.project, module) do
+      {:ok, entry} -> {:ok, entry}
+      :error -> Map.fetch(ctx.dependencies, module)
     end
   end
 

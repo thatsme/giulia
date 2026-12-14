@@ -121,6 +121,30 @@ actually requested are rebuilt, and only a path this node holds a cache
 for on disk is scanned this way. A project whose last scan failed is not
 retried automatically.
 
+### Changed — undefined calls: dependencies read from their source
+
+On the source route of `GET /api/knowledge/undefined_calls` (test files,
+and files without a fresh `.beam`), every call made through a `use` or an
+`import` of a dependency was unverified, since only project and
+Elixir/OTP modules were expanded. Dependency modules are now read from
+the project's dependency folder (the one the xref compile fetches into,
+else the project's own `deps/`), so the versions are the project's. Only
+the files defining the modules in question are parsed; their `__using__`
+and `__before_compile__` quote bodies, imports and public functions and
+macros are read the way a project module's are. Dependency code is never
+loaded or run. A dependency whose source is not found, or whose
+`__using__` cannot be read statically, stays a `use`/`import` cause as
+before.
+
+A call inside the arguments of a dependency macro is never a finding: a
+macro may take its arguments as syntax rather than code (StreamData's
+`gen all x <- ...`, query DSLs). Such a call is unverified with the new
+cause `dependency_macro_argument M.f/n`. Calls inside Elixir/OTP and
+project macros are classified as before.
+
+Each call recorded by the source walker now carries an `id` and the `id`
+of the nearest call it is an argument of.
+
 ### Fixed — touched files checked from source although compiled
 
 `GET /api/knowledge/undefined_calls` checks a file on the compiled route

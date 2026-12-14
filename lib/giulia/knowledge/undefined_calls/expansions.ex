@@ -17,7 +17,10 @@ defmodule Giulia.Knowledge.UndefinedCalls.Expansions do
       expansion (raise, throw, exit, timeout) is a `use_expansion_failed`
       gap naming the failure; the module is reported incomplete, never
       skipped silently.
-    * Any other module (a dependency) is not expanded: a `use` gap.
+    * A dependency module read from source
+      (`Giulia.Knowledge.UndefinedCalls.Dependencies`) is in `facts` like
+      a project module and contributes its `__using__` quote bodies the
+      same way. Any other module is not expanded: a `use` gap.
 
   `@before_compile B` adds the definitions of B's `__before_compile__`
   quote bodies when B is in the project; an Elixir/OTP hook adds nothing

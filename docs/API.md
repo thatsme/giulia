@@ -1561,8 +1561,12 @@ Every indexed file is checked by one of two routes:
   `only:`/`except:`, `Kernel`, `use` and `@before_compile`. A `use` of a
   project module is read from its `__using__` quote bodies (an
   `ExUnit.CaseTemplate` from its `using` blocks); a `use` of an Elixir or
-  OTP module is expanded in the daemon; a `use` of a dependency is not
-  expanded.
+  OTP module is expanded in the daemon; a `use` or `import` of a
+  dependency is read from the dependency's source in the project's
+  dependency folder (the versions of the project's lock file), the same
+  way as a project module's: its `__using__` and `__before_compile__`
+  quote bodies and its public functions and macros. Dependency code is
+  never run.
 
 On the source route a call that matches no definition is **unverified**,
 not a finding, when something in its scope can define functions that
@@ -1570,8 +1574,9 @@ source analysis cannot see. Each such cause is reported:
 
 | Cause | Meaning |
 |---|---|
-| `use X` | `X` is a dependency, or a project module without a readable `__using__` |
-| `import X` | `X` is a dependency imported without a literal `only:` |
+| `use X` | `X` is a project or dependency module without a readable `__using__`, or a dependency whose source is not found |
+| `import X` | `X` is a module outside the project and Elixir/OTP whose source is not found, imported without a literal `only:` |
+| `dependency_macro_argument M.f/n` | the call is inside the arguments of the dependency macro `M.f/n`, which may take them as syntax rather than code (`gen all x <- ...`, query DSLs) |
 | `before_compile X` | `@before_compile` of a module outside the project and outside Elixir/OTP |
 | `computed_def M` / `computed_record M` / `computed_exception_fields M` | `M` defines functions whose name is computed (`def unquote(name)(...)`) |
 | `unquote_in_using X` | `X`'s `__using__` injects code through a statement-level `unquote` |

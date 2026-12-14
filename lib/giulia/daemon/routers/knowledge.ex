@@ -816,8 +816,9 @@ defmodule Giulia.Daemon.Routers.Knowledge do
         "skipped, routes: %{compiled, source}, compile_coverage, notes, schema_version}",
     notes:
       "Compiled files (fresh .beam with debug info) are checked by xref; other files from " <>
-        "source with use/@before_compile expansion. Empty findings with calls_unverified > 0 " <>
-        "is not a clean result (see notes). Calls into Elixir/OTP and dependencies are not checked.",
+        "source with use/@before_compile expansion, dependencies read from their source. " <>
+        "Empty findings with calls_unverified > 0 is not a clean result (see notes). " <>
+        "Calls into Elixir/OTP and dependencies are not checked.",
     category: "knowledge"
   }
   get "/undefined_calls" do
