@@ -61,6 +61,33 @@ defmodule Giulia.Runtime.MonitorTest do
     assert %{phase: :connect} = Monitor.status()
   end
 
+  # Protects: BOOT also ends when the monitored project's scan ends
+  # :empty (or :failed). It used to wait for :idle only, so the Monitor
+  # polled forever and never connected to the worker.
+  test "BOOT ends with a warning when the monitored project is empty",
+       %{previous_role: previous_role} do
+    empty =
+      Path.join(System.tmp_dir!(), "giulia_monitor_empty_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(empty)
+    File.write!(Path.join(empty, "GIULIA.md"), "# fixture\n")
+    on_exit(fn -> File.rm_rf!(empty) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        System.put_env("GIULIA_ROLE", "monitor")
+        {:ok, pid} = Monitor.start_link(source_path: empty)
+        restore_role(previous_role)
+        on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+
+        wait_until(fn -> Monitor.status().phase != :boot end)
+      end)
+
+    assert %{status: :empty} = Indexer.status(empty)
+    assert %{phase: :connect} = Monitor.status()
+    assert log =~ "ended empty"
+  end
+
   defp restore_role(nil), do: System.delete_env("GIULIA_ROLE")
   defp restore_role(role), do: System.put_env("GIULIA_ROLE", role)
 

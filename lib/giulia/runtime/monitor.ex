@@ -153,6 +153,18 @@ defmodule Giulia.Runtime.Monitor do
         Process.send_after(self(), :check_connect, @connect_poll_ms)
         {:noreply, %{state | phase: :connect}}
 
+      # Watching the worker does not need the static graph; profiles then
+      # lack its data, which beats never profiling at all.
+      %{status: status} = project when status in [:failed, :empty] ->
+        Logger.warning(
+          "Monitor: scan of #{state.source_path} ended #{status}" <>
+            if(project[:error], do: " (#{project[:error]})", else: "") <>
+            " — transitioning to CONNECT phase without a knowledge graph"
+        )
+
+        Process.send_after(self(), :check_connect, @connect_poll_ms)
+        {:noreply, %{state | phase: :connect}}
+
       _ ->
         Process.send_after(self(), :check_scan, @scan_poll_ms)
         {:noreply, state}

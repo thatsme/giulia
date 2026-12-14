@@ -54,6 +54,15 @@ instead, so another project reported `idle` let it move on while its
 own project was still being scanned or built. It now reads the status
 of the project it watches.
 
+### Fixed — monitor never connects when its project scan fails
+
+The monitor's boot phase ended only when its project became `idle`. A
+scan that ended `failed` (including a failed graph build) or `empty`
+kept the monitor in its boot phase for good: it never connected to the
+worker and took no runtime profiles. It now logs a warning with the
+outcome and connects anyway; profiles taken without a knowledge graph
+carry no static data for the modules involved.
+
 ### Fixed — index status documentation
 
 The `GET /api/index/status` reference showed the scan state under a
