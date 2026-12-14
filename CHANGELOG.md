@@ -76,6 +76,27 @@ the compiler `output` on failure, and `at`. On `failed` the graph keeps
 the earlier xref call edges, which may not match the current source.
 The field is new; existing fields are unchanged.
 
+### Fixed — scanned projects share dependency and build folders
+
+The compile each scan runs for xref used one dependency folder for every
+scanned project, and that folder was also the daemon's own. Projects
+that lock different versions of the same dependency overwrote each
+other's copies, so each scan refetched and recompiled them, and a
+`mix deps.get` for one project could change the daemon's dependencies.
+`mix deps.get` also ran without the project's build folder, so what it
+fetched was never marked for recompiling there. In the two-container
+setup, the worker and the monitor compiled each project into the same
+build folder, often at the same moment, and one of the two compiles
+could fail.
+
+Each project now gets its own dependency folder, and the worker and the
+monitor each get their own dependency and build folders per project.
+`mix deps.get` and `mix compile` both run with the project's folders.
+The first scan of each project after the upgrade fetches and compiles
+its dependencies once more, on each container. Disk use grows
+accordingly. The shared build folders of earlier versions,
+`/tmp/giulia_build/targets/<hash>-test`, are no longer used.
+
 ## [0.3.13 – Build 187] — 2026-12-11 — Dead-code detection covers functions with arguments; search and ArcadeDB fixes
 
 ### Changed — dead-code output

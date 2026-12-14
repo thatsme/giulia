@@ -167,6 +167,99 @@ defmodule Giulia.Context.IndexerTest do
     end
   end
 
+  describe "per-project compile folders" do
+    setup do
+      project =
+        Path.join(System.tmp_dir!(), "giulia_folders_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(Path.join(project, "lib"))
+
+      on_exit(fn ->
+        File.rm_rf!(project)
+        File.rm_rf!(Indexer.giulia_build_path(project))
+        File.rm_rf!(Indexer.giulia_deps_path(project))
+      end)
+
+      %{project: project}
+    end
+
+    # Protects: every Mix subprocess of a scan (deps.get and compile) works
+    # in the scanned project's own deps and build folders, never in the
+    # daemon's (inherited MIX_DEPS_PATH / MIX_BUILD_PATH) or another
+    # project's, where projects overwrite each other's dependency versions.
+    test "deps.get and compile both run with the project's own folders", %{project: project} do
+      log = Path.join(project, "mix_env.log")
+
+      # Each Mix invocation calls project/0: record the env it sees.
+      File.write!(Path.join(project, "mix.exs"), """
+      defmodule CompileFolders.MixProject do
+        use Mix.Project
+
+        def project do
+          File.write!(
+            #{inspect(log)},
+            Enum.map_join(~w(MIX_ENV MIX_BUILD_PATH MIX_DEPS_PATH), "|", &System.get_env/1) <> "\\n",
+            [:append]
+          )
+
+          [app: :compile_folders_fixture, version: "0.1.0"]
+        end
+      end
+      """)
+
+      File.write!(Path.join(project, "lib/a.ex"), "defmodule CompileFolders.A do\nend\n")
+
+      :ok = Indexer.scan(project, force: true)
+      wait_for_compile(project, "ok")
+
+      expected =
+        Enum.join(
+          ["test", Indexer.giulia_build_path(project), Indexer.giulia_deps_path(project)],
+          "|"
+        )
+
+      lines = log |> File.read!() |> String.split("\n", trim: true)
+      # One line from deps.get, at least one from compile.
+      assert length(lines) >= 2
+      assert Enum.uniq(lines) == [expected]
+    end
+
+    # Protects: two projects never share a deps or build folder.
+    test "different projects get different folders" do
+      a = "/projects/folder_a"
+      b = "/projects/folder_b"
+
+      refute Indexer.giulia_build_path(a) == Indexer.giulia_build_path(b)
+      refute Indexer.giulia_deps_path(a) == Indexer.giulia_deps_path(b)
+      refute Indexer.giulia_deps_path(a) == Indexer.giulia_build_path(a)
+    end
+
+    # Protects: worker and monitor share the build volume and compile the
+    # same project at the same moment; each role needs its own folders.
+    test "worker and monitor get different folders for the same project" do
+      # GIULIA_ROLE is global: restore it at once, not at test exit, so
+      # background work of earlier tests sees the real role.
+      previous = System.get_env("GIULIA_ROLE")
+
+      paths = fn role ->
+        System.put_env("GIULIA_ROLE", role)
+        {Indexer.giulia_build_path("/projects/x"), Indexer.giulia_deps_path("/projects/x")}
+      end
+
+      {{worker_build, worker_deps}, {monitor_build, monitor_deps}} =
+        try do
+          {paths.("worker"), paths.("monitor")}
+        after
+          if previous,
+            do: System.put_env("GIULIA_ROLE", previous),
+            else: System.delete_env("GIULIA_ROLE")
+        end
+
+      refute worker_build == monitor_build
+      refute worker_deps == monitor_deps
+    end
+  end
+
   defp write_mix_project(project) do
     File.write!(Path.join(project, "mix.exs"), """
     defmodule CompileOutcome.MixProject do

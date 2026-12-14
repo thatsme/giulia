@@ -755,6 +755,17 @@ defmodule Giulia.Context.Indexer do
   defp do_ensure_compiled(project_path) do
     build_path = giulia_build_path(project_path)
 
+    # deps.get and compile see the same env: this project's own deps and
+    # build folders, never the daemon's (MIX_DEPS_PATH / MIX_BUILD_PATH in
+    # the daemon's env) or another project's. deps.get marks what it
+    # fetches under MIX_BUILD_PATH; run with any other build path, those
+    # marks never reach this compile.
+    mix_env = [
+      {"MIX_ENV", "test"},
+      {"MIX_BUILD_PATH", build_path},
+      {"MIX_DEPS_PATH", giulia_deps_path(project_path)}
+    ]
+
     Logger.info("Compiling #{project_path} for xref analysis (build: #{build_path})")
 
     try do
@@ -770,7 +781,7 @@ defmodule Giulia.Context.Indexer do
       Logger.info("Fetching deps for #{project_path}...")
 
       {deps_output, deps_exit} =
-        System.cmd("mix", ["deps.get"], cd: project_path, stderr_to_stdout: true)
+        System.cmd("mix", ["deps.get"], cd: project_path, stderr_to_stdout: true, env: mix_env)
 
       if deps_exit != 0 do
         Logger.warning(
@@ -779,18 +790,12 @@ defmodule Giulia.Context.Indexer do
         )
       end
 
-      # Compile with project-specific build path to isolate multi-project builds.
-      # MIX_BUILD_PATH overrides _build/{env} so each project gets its own BEAM output.
       # MIX_ENV=test so test-only elixirc_paths (test/support) get BEAMs too;
       # paths that only :dev compiles are reported by compile_coverage/1.
       log_compile_coverage(project_path)
 
       {output, exit_code} =
-        System.cmd("mix", ["compile"],
-          cd: project_path,
-          stderr_to_stdout: true,
-          env: [{"MIX_BUILD_PATH", build_path}, {"MIX_ENV", "test"}]
-        )
+        System.cmd("mix", ["compile"], cd: project_path, stderr_to_stdout: true, env: mix_env)
 
       if exit_code == 0 do
         app_name = infer_app_name(project_path)
@@ -828,16 +833,34 @@ defmodule Giulia.Context.Indexer do
     end
   end
 
+  # Worker and monitor share the /tmp/giulia_build volume and compile the
+  # same projects, often at the same moment: each role gets its own
+  # folders, as each gets its own CubDB (`Persistence.Store`).
   @doc false
   @spec giulia_build_path(String.t()) :: String.t()
   def giulia_build_path(project_path) do
-    hash =
-      :crypto.hash(:md5, project_path)
-      |> Base.encode16(case: :lower)
-      |> String.slice(0, 12)
-
     # `-test`: the build is MIX_ENV=test; kept apart from any earlier dev build.
-    Path.join(["/tmp/giulia_build", "targets", hash <> "-test"])
+    target = project_key(project_path) <> "-test" <> role_suffix()
+    Path.join(["/tmp/giulia_build", "targets", target])
+  end
+
+  @doc false
+  @spec giulia_deps_path(String.t()) :: String.t()
+  def giulia_deps_path(project_path) do
+    Path.join(["/tmp/giulia_build", "deps", project_key(project_path) <> role_suffix()])
+  end
+
+  defp project_key(project_path) do
+    :crypto.hash(:md5, project_path)
+    |> Base.encode16(case: :lower)
+    |> String.slice(0, 12)
+  end
+
+  defp role_suffix do
+    case Giulia.Role.role() do
+      :standalone -> ""
+      role -> "-#{role}"
+    end
   end
 
   # True when `project_path` resolves to the same source tree as the
