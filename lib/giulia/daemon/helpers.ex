@@ -179,6 +179,38 @@ defmodule Giulia.Daemon.Helpers do
   end
 
   @doc """
+  `scan_state/1` for a request that needs the project indexed. A project
+  this node has a cache for on disk, but no index in memory, is scanned:
+  typically one whose cached graph the warm restore dropped because the
+  daemon's code changed. The scan is non-forced, so it restores the
+  cached ASTs and rebuilds the graph, and the result is `{:pending, reason}`
+  instead of `{:not_indexed, reason}`. A path with no cache is never
+  scanned here.
+  """
+  @spec ready_state(String.t() | nil) ::
+          :ready | {:pending, String.t()} | {:not_indexed, String.t()}
+  def ready_state(project_path) do
+    case scan_state(project_path) do
+      {:not_indexed, _reason} = not_indexed -> rebuild_if_cached(project_path, not_indexed)
+      state -> state
+    end
+  end
+
+  defp rebuild_if_cached(project_path, not_indexed) do
+    with true <- is_binary(project_path) and project_path != "",
+         %{status: :idle, file_count: 0} <- Giulia.Context.Indexer.status(project_path),
+         true <- Giulia.Persistence.Store.cached?(project_path) do
+      Giulia.Context.Indexer.scan(project_path)
+
+      {:pending,
+       "project not in memory — rebuilding it from its cache " <>
+         "(a daemon update invalidated the cached graph); poll GET /api/index/status?path=..."}
+    else
+      _ -> not_indexed
+    end
+  end
+
+  @doc """
   Combined gate used by most scan-dependent read handlers. Resolves
   `?path=` from the query string AND checks scan readiness in one pass.
   Returns `{:ok, conn, resolved_path}` when ready, or `{:halt, conn}`
@@ -231,7 +263,7 @@ defmodule Giulia.Daemon.Helpers do
   @spec require_scan_ready(Plug.Conn.t(), String.t() | nil) ::
           {:ok, Plug.Conn.t()} | {:halt, Plug.Conn.t()}
   def require_scan_ready(conn, project_path) do
-    case scan_state(project_path) do
+    case ready_state(project_path) do
       :ready ->
         {:ok, conn}
 

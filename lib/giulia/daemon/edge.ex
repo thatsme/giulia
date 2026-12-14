@@ -24,7 +24,8 @@ defmodule Giulia.Daemon.Edge do
 
   @doc """
   Resolve `params["path"]` (host→container) and check scan readiness in one
-  shared step. The readiness decision reuses the pure `Helpers.scan_state/1`;
+  shared step. The readiness decision reuses `Helpers.ready_state/1`, which
+  also starts the rebuild of a cached project that is not in memory;
   the actionable hint is attached here so it survives to whichever surface
   renders the result.
   """
@@ -37,7 +38,7 @@ defmodule Giulia.Daemon.Edge do
       raw ->
         path = PathMapper.resolve_path(raw)
 
-        case Helpers.scan_state(path) do
+        case Helpers.ready_state(path) do
           :ready ->
             {:ok, path}
 

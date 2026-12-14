@@ -69,6 +69,14 @@ defmodule Giulia.Persistence.Store do
     GenServer.call(__MODULE__, {:get_db, project_path})
   end
 
+  @doc """
+  Whether this node has a CubDB cache directory on disk for the project,
+  i.e. scanned it at some point. Unlike `get_db/1`, it opens nothing and
+  creates no directory.
+  """
+  @spec cached?(String.t()) :: boolean()
+  def cached?(project_path), do: File.dir?(cubdb_dir(project_path))
+
   @doc "Close CubDB for a project."
   @spec close(String.t()) :: :ok
   def close(project_path) do

@@ -2,10 +2,13 @@ defmodule Giulia.Knowledge.CodeDigest do
   @moduledoc """
   Identity hash of the modules **and config files** whose state determines
   L2-cached output (graph + metrics). When any of them changes, persisted
-  caches tagged with a previous digest are silently dropped on warm-restore
-  so the daemon recomputes from existing ASTs — eliminates "edited the
-  builder/scoring.json, daemon still serves stale results" without forcing
-  re-extraction.
+  caches tagged with a previous digest are dropped on warm-restore, and the
+  project is left out of memory. The first request that needs it starts a
+  non-forced scan (`Giulia.Daemon.Helpers.ready_state/1`), which restores the
+  cached ASTs and recomputes the graph and metrics from them — eliminates
+  "edited the builder/scoring.json, daemon still serves stale results"
+  without forcing re-extraction, and without rebuilding at boot every
+  cached project, used or not.
 
   Scope is deliberately narrow: AST extraction stays outside this digest.
   Re-extracting 580+ files takes seconds-to-tens-of-seconds; auto-running

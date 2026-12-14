@@ -106,6 +106,21 @@ A check name that has no `severity_map` entry is now logged as a
 warning, once per tool and name, instead of falling back to
 `default_severity` without a trace.
 
+### Fixed — projects lost after a daemon update until scanned by hand
+
+Cached graphs and metrics are tagged with a digest of the code and
+configuration that produce them. When an update changed that code, the
+restore at startup dropped every project's cached graph, as intended,
+but did nothing else: the projects were reported as never scanned, and
+every endpoint that needs an index answered 409 until each one was
+scanned by hand. The first request for such a project now starts a
+non-forced scan of it, which restores its cached ASTs and rebuilds the
+graph; the request gets the usual 409 "scan in progress" response, and
+the project is ready about a minute later. Only projects that are
+actually requested are rebuilt, and only a path this node holds a cache
+for on disk is scanned this way. A project whose last scan failed is not
+retried automatically.
+
 ### Changed — report rules: structural dependency cycles are P2
 
 `docs/REPORT_RULES.md` ranked every dependency cycle P0. Cycles are now
