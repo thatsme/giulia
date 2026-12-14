@@ -20,9 +20,9 @@ If you are uncomfortable with any of these, read [Programming Elixir](https://pr
 
 ## Formatting
 
-Run `mix format` before every commit. No exceptions. CI enforces this.
+Every changed file must pass `mix format --check-formatted` before it is committed. No exceptions; there is no CI to catch it later.
 
-**Docker users:** always run `mix format` on the host, never inside the container. The Linux container converts CRLF to LF, corrupting every file in `git diff`. See [TESTING.md](TESTING.md) for details.
+Do not run `mix format` in write mode on the whole project inside a container: it rewrites every file it considers unformatted, and mixed line endings in a working copy show up as unrelated changes. Check the files you changed in the test container instead — see [TESTING.md](TESTING.md#formatting) for the command.
 
 A `.formatter.exs` is in the repository root. Do not modify it without discussion.
 

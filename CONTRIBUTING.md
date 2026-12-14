@@ -13,8 +13,8 @@ are welcome, but please understand the project's philosophy before proposing cha
 - **OTP first** — state lives in GenServers and ETS, not in chat history
 - **Daemon-client** — persistent background service, not a CLI that restarts
 - **Native AST** — Sourceror (pure Elixir) for code analysis, not tree-sitter NIFs
-- **Provider agnostic** — supports Anthropic, Ollama, LM Studio, Gemini, Groq
-- **Observable** — telemetry events across the OODA pipeline, SSE dashboard
+- **The eyes, not the brain** — Giulia serves structured data over REST and MCP; the reasoning happens in the client. The local-chat inference subsystem (LLM providers, OODA loop, write-tools) is deprecated since v0.3.8 and will be removed in v0.4.0
+- **Observable** — telemetry on every HTTP request, SSE dashboard
 - **MCP native** — Model Context Protocol server alongside REST, auto-generated from skill annotations
 - **Sandboxed** — Giulia can only access files under the project root
 
@@ -46,13 +46,14 @@ your right to use your own contributions however you wish.
 
 ## What We Welcome
 
-- **New tools** — code analysis, refactoring aids, project health checks
-- **New LLM providers** — additional provider integrations for the router
+- **New analysis endpoints** — code analysis, project health checks, exposed through `@skill` routes
 - **Bug fixes** — especially around CubDB persistence, Property Graph edge cases
 - **Documentation** — architecture explanations, API usage examples
 - **Observability** — new telemetry events, monitor dashboard improvements
 - **Docker improvements** — build performance, multi-platform support
-- **Test coverage** — especially for tool modules and integration tests
+- **Test coverage** — especially integration tests
+
+New LLM providers, inference tools and other work on the deprecated local-chat subsystem will not be merged.
 
 ## What We Don't Want
 
@@ -72,9 +73,9 @@ your right to use your own contributions however you wish.
 5. **Run tests** — `docker compose -f docker-compose.test.yml run --rm giulia-test`
 6. **Open a pull request** — describe what you built and why
 
-### Tool Contributions
+### Tool Contributions (deprecated subsystem)
 
-New tools must implement the tool behaviour:
+Tools are part of the deprecated local-chat subsystem; this section documents the existing contract for maintenance only. Tools implement this behaviour:
 
 ```elixir
 defmodule Giulia.Tools.MyTool do
@@ -116,7 +117,10 @@ New API endpoints must include a `@skill` annotation:
 @skill %{
   intent: "What this endpoint does in plain English",
   endpoint: "GET /api/category/my_endpoint",
-  params: %{path: :required, module: :optional},
+  params: %{
+    path: %{required: true, in: "query", doc: "Absolute project path"},
+    module: %{required: false, in: "query", doc: "Module name to filter by"}
+  },
   returns: "JSON description of the response shape",
   category: "category_name"
 }
@@ -140,7 +144,7 @@ Key points:
 - Use `Integer.parse` not `String.to_integer`
 - Keep GenServer callbacks thin — delegate to pure functions
 - Every public function gets `@spec`, every module gets `@moduledoc`
-- Run `mix format` on the host before committing (never inside Docker — see docs/TESTING.md)
+- Every changed file passes `mix format --check-formatted` before commit (see [docs/TESTING.md](docs/TESTING.md#formatting); never `mix format` in write mode on the whole project inside a container)
 
 ---
 
