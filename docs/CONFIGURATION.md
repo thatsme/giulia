@@ -1,12 +1,13 @@
 # Giulia Configuration Reference
 
-This document is the per-variable reference for the three most-tuned JSON files in `priv/config/`:
+This document is the per-variable reference for the most-tuned JSON files in `priv/config/`:
 
-- [`scoring.json`](#scoringjson) — heatmap, change_risk, god_modules, unprotected_hubs scoring constants
+- [`scoring.json`](#scoringjson) — heatmap, change_risk, god_modules, unprotected_hubs scoring constants and enrichment caps
 - [`dispatch_patterns.json`](#dispatch_patternsjson) — runtime-dispatch patterns the AST walker can't statically see
 - [`scan_defaults.json`](#scan_defaultsjson) — universal source-root list for Mix projects
+- [`otp_checks.json`](#otp_checksjson) — patterns and thresholds of the OTP process-architecture checks
 
-`priv/config/` also holds `enrichment_sources.json`, `dispatch_invariants.json`, `otp_checks.json` and `relevance.json`, which have no per-variable section here yet — see `ARCHITECTURE.md` §5 for what each controls.
+`priv/config/` also holds `enrichment_sources.json`, `dispatch_invariants.json` and `relevance.json`, which have no per-variable section here — see `ARCHITECTURE.md` §5 for what each controls.
 
 All are loaded once at daemon startup and cached in `:persistent_term` for free reads. All except `relevance.json` are tracked by `Knowledge.CodeDigest` so edits invalidate the L2 cache automatically; `relevance.json` filters responses at read time and needs no invalidation.
 
@@ -26,22 +27,22 @@ Each config file has a dedicated loader module that mirrors the same pattern:
 | `enrichment_sources.json` | `Giulia.Enrichment.Registry` |
 | `otp_checks.json` | `Giulia.Config.OtpChecks` |
 
-On first call, the loader reads the JSON, parses with atom keys, and caches the result in `:persistent_term`. Subsequent reads are free. None of the loaders watch the file for changes — pick up edits with a daemon restart.
+On first call, the loader reads and parses the JSON (with atom keys for `scoring.json`, string keys for the others) and caches the result in `:persistent_term`. Subsequent reads are free. None of the loaders watch the file for changes — pick up edits with a daemon restart.
 
 ### Cache invalidation contract
 
 `Knowledge.CodeDigest` hashes the **content** of every config file in the table above **except `relevance.json`** — six files: the three documented here plus `enrichment_sources.json`, `dispatch_invariants.json` and `otp_checks.json` — alongside the BEAM md5s of eleven code-tier modules. The persisted L2 caches (graph + metrics) are tagged with the digest at write time. On daemon startup, warm-restore compares stored vs current digest:
 
 - Match → load cache as-is
-- Mismatch → log `"Code digest changed (X -> Y) — invalidating … cache"`, drop the cache, force a rebuild on next scan
+- Mismatch → log `"Code digest changed (X -> Y) — invalidating … cache"` and drop the cached graph and metrics. The project stays out of memory until a request needs it; that request starts a non-forced scan, which restores the cached ASTs and rebuilds the graph and metrics
 
 So the **operator workflow** for tuning any config is:
 
 1. Edit the JSON
 2. Restart the daemon (`docker compose restart giulia-worker`)
-3. Trigger a scan or wait for the next warm-restore — caches will rebuild with the new values automatically
+3. Query the project: the first request that needs it rebuilds its graph and metrics with the new values (answering 409 "scan in progress" meanwhile). `POST /api/index/scan` triggers the rebuild explicitly
 
-The AST cache is **not** invalidated by config edits — only graph + metric caches. AST extraction is the expensive step (~10s on 580+ files) and shouldn't run on every config tweak. If a config edit needs full re-extraction (rare), use `?force=true` on `/api/index/scan`.
+The AST cache is **not** invalidated by config edits — only graph + metric caches. AST extraction is the expensive step (~10s on 580+ files) and shouldn't run on every config tweak. If a config edit needs full re-extraction (rare), send `"force": true` in the JSON body of `POST /api/index/scan`.
 
 ---
 
@@ -174,6 +175,16 @@ A "hub" is a module with sufficient in-degree to make low spec/doc coverage risk
 | `red_max` | 0.5 | Modules with `spec_count / public_count` below this are red severity |
 | `yellow_max` | 0.8 | Modules between `red_max` and `yellow_max` are yellow severity. Above is green and excluded from the report |
 
+### `enrichments` — caps on inline tool findings
+
+Credo and Dialyzer findings attached inline to `pre_impact_check` and `dead_code` entries (`Giulia.Enrichment.Consumer`). Errors are never capped. The dedicated `GET /api/intelligence/enrichments` endpoint is not capped either.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `per_caller_warning_cap` | 3 | Warnings kept per entry |
+| `per_response_cap` | 30 | Findings kept per response, deduplicated by `{check, severity}`. When exceeded, per-entry findings are cleared and a project-wide `enrichments_summary` is attached to the first entry |
+| `drop_severities` | `["info"]` | Severities dropped from inline findings |
+
 ---
 
 ## `dispatch_patterns.json`
@@ -281,6 +292,7 @@ A list. Entries may be directories (walked recursively for `*.ex` and `*.exs`) o
 ```json
 "source_roots": [
   "lib",
+  "test",
   "test/support",
   "test/test_helper.exs"
 ]
@@ -289,6 +301,7 @@ A list. Entries may be directories (walked recursively for `*.ex` and `*.exs`) o
 | Default entry | Rationale |
 |---|---|
 | `lib` | Universal Mix convention — every project has it |
+| `test` | Test modules become graph vertices; a module referenced from `test`, `describe` or `setup` blocks has the test module among its dependents, and graph-wide analyses include test modules |
 | `test/support` | ExUnit convention for shared test helpers; modules here are typically called by every test |
 | `test/test_helper.exs` | Universal ExUnit bootstrap; setup hooks here exercise project code at compile time |
 
@@ -328,7 +341,7 @@ Project-relative entries are resolved against the caller's `project` value befor
 
 ### `arcade_history_builds`
 
-Number of historical builds to retain in ArcadeDB before pruning by `Giulia.Storage.Arcade.Consolidator`. The Consolidator runs on a 30-min timer plus on-demand via `POST /api/index/compact?include=arcade`, and deletes `CALLS` + `DEPENDS_ON` edges where `build_id < (max - retention)`.
+Number of historical builds to retain in ArcadeDB before pruning by `Giulia.Storage.Arcade.Consolidator`. The Consolidator runs on a 30-min timer plus on-demand via `POST /api/index/compact` with `"include": "arcade"` in the JSON body, and deletes `CALLS` + `DEPENDS_ON` edges where `build_id < (max - retention)`.
 
 ```json
 "arcade_history_builds": 10
