@@ -1,12 +1,12 @@
 # Giulia
 
-> **Build 191** · v0.3.14 · 2026-12-14 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
+> **Build 206** · v0.3.14 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-14 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
 ![Giulia Logic Monitor](docs/screenshot/giulia_monitor.jpg)
 
 ![Giulia Blast Radius](docs/screenshot/blast_radius.jpg)
 
-> **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — Claude Code, Claude Desktop, or anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM in production, never modifies your files, never runs autonomously. The only thing it writes to disk is its own cache (`.giulia/cache/`).
+> **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM in production, never edits your source, never runs autonomously. In your project folders it writes its own cache (`.giulia/cache/`); the only other file it can touch is `mix.lock`, which the `mix deps.get` of its xref compile updates when the lock is out of date.
 >
 > *Legacy note*: a self-hosted local-chat inference layer (`POST /api/command`, internal LLM-provider tree) shipped in early v0.x and still loads, but is **deprecated as of v0.3.8** and will be removed in v0.4.0. The shipped product is the read-only data surface — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) Section 18.
 
@@ -14,7 +14,7 @@ Giulia is a persistent, local-first code intelligence daemon built in Elixir/OTP
 
 ## Who is this for?
 
-Solo Elixir developers and consultants working on real-world Phoenix / OTP codebases who want their AI assistant to keep context across sessions instead of cold-starting every time. **Single-user, single-host** today — no team auth, no multi-user model beyond the MCP bearer token. If you're driving Claude Code (or any MCP/REST-capable client) against a 50k+ LOC Elixir project, this is for you.
+Solo Elixir developers and consultants working on real-world Phoenix / OTP codebases who want their AI assistant to keep context across sessions instead of cold-starting every time. **Single-user, single-host** today — no team auth, no multi-user model beyond the MCP bearer token. If you're driving an MCP- or REST-capable assistant against a 50k+ LOC Elixir project, this is for you.
 
 ## Why Giulia Exists
 
@@ -37,7 +37,7 @@ Connect to any running BEAM node via distributed Erlang. Inspect memory, top pro
 
 ### Persistent Intelligence
 
-- **CubDB warm starts (L2)**: AST entries, property graph, metric caches, and embeddings survive restarts. Merkle tree integrity verification detects stale files for incremental re-scanning.
+- **CubDB warm starts (L2)**: AST entries, property graph, metric caches, and embeddings survive restarts. Files changed since they were cached (modification time, then content hash) are re-scanned incrementally; a Merkle tree over the cache backs integrity verification.
 - **ArcadeDB (L3)**: Multi-model graph database for cross-build history, consolidation queries, complexity drift detection, and coupling trend analysis.
 
 ### External Tool Enrichment
@@ -62,21 +62,21 @@ cd giulia
 docker compose build
 
 # Start worker (port 4000) + monitor (port 4001).
-# GIULIA_HOST_PROJECTS_PATH tells Giulia where on the host to find your code;
-# it's translated to /projects inside the container. Default points at the
-# parent of the current dir — adjust if your projects live elsewhere.
-GIULIA_HOST_PROJECTS_PATH="$(dirname "$(pwd)")" docker compose up -d
+# GIULIA_PROJECTS_PATH is the host folder mounted at /projects (default: the
+# parent of this checkout). GIULIA_HOST_PROJECTS_PATH is the same folder as
+# clients write it, so host paths in requests are translated to /projects.
+GIULIA_PROJECTS_PATH="$(dirname "$(pwd)")" GIULIA_HOST_PROJECTS_PATH="$(dirname "$(pwd)")" docker compose up -d
 
 # Verify
 curl http://localhost:4000/health
 ```
 
-If a scan returns "path not found" errors, the host-to-container translation is wrong — see [docs/INSTALLATION.md](docs/INSTALLATION.md) for `GIULIA_HOST_PROJECTS_PATH` setup.
+If a scan answers 422 "Path does not exist or is not a directory", the host-to-container translation is wrong — see [docs/INSTALLATION.md](docs/INSTALLATION.md) for `GIULIA_PROJECTS_PATH` and `GIULIA_HOST_PROJECTS_PATH`.
 
 ### First Scan
 
 ```bash
-# Scan a project (use the host path -- Giulia translates it to the container path)
+# Scan a project (host path, translated to the container path, or /projects/<name>)
 curl -X POST http://localhost:4000/api/index/scan \
   -H "Content-Type: application/json" \
   -d '{"path":"/path/to/your/project"}'
@@ -108,7 +108,7 @@ Set `GIULIA_MCP_KEY` in your env / compose before starting; the MCP server only 
 ## Architecture
 
 ```
-Claude Code / CLI Client
+LLM client / CLI client
          |
          | HTTP (REST) or MCP
          v
@@ -146,8 +146,8 @@ Claude Code / CLI Client
 | Document | Description |
 |---|---|
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | Prerequisites, setup, configuration, troubleshooting |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, OTP supervision tree, data flow, 11 graph-builder passes |
-| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Per-variable reference for `priv/config/*.json` (scoring, dispatch patterns, scan roots, dispatch invariants, relevance buckets) and the cache-invalidation contract |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, OTP supervision tree, data flow, scan lifecycle, 12 graph-builder passes |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Per-variable reference for `priv/config/*.json` (scoring and enrichment caps, dispatch patterns, scan roots, OTP checks) and the cache-invalidation contract |
 | [docs/API.md](docs/API.md) | REST API and MCP reference (92 endpoints across 10 categories) |
 | [docs/REPORT_RULES.md](docs/REPORT_RULES.md) | Standard report-generation procedure for AI agents and humans |
 | [docs/TESTING.md](docs/TESTING.md) | Test environment setup, running tests, conventions |
@@ -189,9 +189,9 @@ Highlights from the Build 146 snapshot:
 
 ### Status
 
-- **Version**: v0.3.14 (Build 191)
+- **Version**: v0.3.14; later builds are listed under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md), and `GET /health` reports the running build
 - **Stability**: pre-1.0 — API contracts may break between minor releases until v1.0.
-- **Tests**: 1000+ unit/integration tests across `ast/`, `knowledge/`, `persistence/`, `context/`, `tools/`, `enrichment/` subsets, plus 13 StreamData property tests and 7 golden-fixture tests for extraction output.
+- **Tests**: an ExUnit suite of unit, adversarial and integration tests, StreamData properties, and golden fixtures that freeze extraction output; the summary line of a test run gives the current counts ([docs/TESTING.md](docs/TESTING.md)).
 
 ### Capabilities
 
@@ -203,21 +203,22 @@ Highlights from the Build 146 snapshot:
 
 ### Design commitments
 
-- **Graph synthesis**: 11 builder passes from AST to graph. Passes 7-11 synthesize edges for runtime-dispatched call sites the static walker can't resolve directly (defprotocol/defimpl, behaviour callbacks, Phoenix router actions, MFA tuples, `&` captures, `apply/3`, `Task.start_link(M, F, A)` form, and unqualified calls resolved through `use M`-injected imports). Universal mechanisms — no project-specific allowlists.
-- **Cross-store invariants**: `GET /api/knowledge/verify_l2` and `verify_l3` endpoints run on every mix-test invocation, with drift-detection tests that tamper L2/L3 state and assert the verifier catches the mismatch.
-- **Dead-code categorization**: every `dead_code` entry classified (`genuine | test_only | library_public_api | template_pending | uncategorized`) so consumers see actionable vs irreducible residuals at a glance.
+- **Graph synthesis**: 12 builder passes from AST to graph. Passes 7-11 synthesize edges for runtime-dispatched call sites the static walker can't resolve directly (defprotocol/defimpl, behaviour callbacks, Phoenix router actions, MFA tuples, `&` captures, `apply/3`, `Task.start_link(M, F, A)` form, and unqualified calls resolved through `use M`-injected imports); pass 12 adds the supervision topology. Universal mechanisms — no project-specific allowlists.
+- **Cross-store invariants**: the L1↔L2 and L1↔L3 verifiers behind `GET /api/knowledge/verify_l2` and `verify_l3` run in the test suite, with drift-detection tests that tamper L2/L3 state and assert the verifier catches the mismatch.
+- **Dead-code categorization**: every `dead_code` entry classified (`genuine | test_only | library_public_api | uncategorized`) so consumers see actionable vs irreducible residuals at a glance.
 - **External tool enrichment**: pluggable ingestion of Credo and Dialyzer output (47-warning catalogue covered) attached to graph vertices and surfaced inline in `pre_impact_check` and `dead_code`. Decoupled from source-extraction lifecycle.
 
 ### Configuration surface
 
-Tunable behaviour lives in JSON, edited and reloaded via daemon restart (no recompile). All edits trigger automatic L2 metric-cache invalidation via the CodeDigest envelope (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+Tunable behaviour lives in JSON, edited and reloaded via daemon restart (no recompile). Edits to every file except `relevance.json` invalidate the cached graph and metrics through the CodeDigest envelope; `relevance.json` applies at read time (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 
 - [`priv/config/scoring.json`](priv/config/scoring.json) — heatmap and change_risk scoring constants
 - [`priv/config/dispatch_patterns.json`](priv/config/dispatch_patterns.json) — runtime-dispatch patterns the AST walker can't see
-- [`priv/config/scan_defaults.json`](priv/config/scan_defaults.json) — source roots + ArcadeDB history retention
+- [`priv/config/scan_defaults.json`](priv/config/scan_defaults.json) — source roots, enrichment payload roots, ArcadeDB history retention
 - [`priv/config/enrichment_sources.json`](priv/config/enrichment_sources.json) — enrichment source registry + per-tool severity maps
 - [`priv/config/dispatch_invariants.json`](priv/config/dispatch_invariants.json) — project-root markers, OTP/framework implicit functions, known-behaviour callback signatures, Phoenix HTTP verbs *(v0.3.8+)*
 - [`priv/config/relevance.json`](priv/config/relevance.json) — bucket boundaries for `?relevance=high|medium|all` on `dead_code` / `conventions` / `duplicates` *(v0.3.8+)*
+- [`priv/config/otp_checks.json`](priv/config/otp_checks.json) — patterns and thresholds of the OTP process-architecture checks (`otp_risks`)
 
 ### Deprecated — will be removed in v0.4.0
 
@@ -229,7 +230,7 @@ The early-v0.x local-chat inference layer (Giulia ran an internal Observe-Orient
 - Write-tools `patch_function`, `bulk_replace`, `rename_mfa`
 - Compose env vars `LM_STUDIO_URL`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`
 
-Canonical LLM integration is now external clients (Claude Code, Claude Desktop, etc.) calling Giulia over REST or MCP. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) Section 18 for the full deprecation set.
+Canonical LLM integration is now external clients calling Giulia over REST or MCP. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) Section 18 for the full deprecation set.
 
 ## License
 
