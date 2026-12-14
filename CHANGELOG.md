@@ -89,12 +89,22 @@ diagnostic functions behind the two dumps, `Giulia.AST.Analysis.debug_file/1`
 (with its `Giulia.AST.Processor` delegate) and
 `Giulia.Context.Store.debug_inspect/1`, are removed.
 
-### Fixed — index status documentation
+### Fixed — 15 Dialyzer checks took the default severity
 
-The `GET /api/index/status` reference showed the scan state under a
-`state` key; the response carries it under `status`. The reference and
-the endpoint's discovery notes now list all five values (`scanning`,
-`building`, `idle`, `empty`, `failed`) and what each means.
+The Dialyzer `severity_map` in `priv/config/enrichment_sources.json`
+keyed 15 of its 47 entries on a long form of the check name
+(`call_to_missing_function`, `pattern_match_covered`,
+`improper_list_construction`, …), while dialyxir emits the short name
+(`call_to_missing`, `pattern_match_cov`, `improper_list_constr`, …).
+Those entries never matched, and the findings took `default_severity`
+(`warning`) instead of their configured severity; 12 of them were meant
+to be `error`. All 47 keys now match the names dialyxir emits.
+`improper_list_constr` is mapped to `warning` rather than `error`: in
+library code an improper list is usually deliberate iodata.
+
+A check name that has no `severity_map` entry is now logged as a
+warning, once per tool and name, instead of falling back to
+`default_severity` without a trace.
 
 ## [0.3.14 – Build 191] — 2026-12-14 — MCP library 2.2; xref compile outcome in the index status; warm restore, Merkle root and compile-folder fixes
 

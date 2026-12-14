@@ -64,6 +64,10 @@ defmodule Giulia.Enrichment.Registry do
   severity atom (`:info | :warning | :error`). Reads the source's
   `severity_map`; falls back to `default_severity`; falls back to
   `:info` if neither is configured.
+
+  A category of a registered tool that has no `severity_map` entry is
+  logged as a warning, once per tool and category, so a map that has
+  drifted from the names the tool emits is visible.
   """
   @spec severity_for(atom(), String.t() | nil) :: :info | :warning | :error
   def severity_for(tool, category) when is_atom(tool) do
@@ -76,8 +80,26 @@ defmodule Giulia.Enrichment.Registry do
         _ -> nil
       end
 
-    raw = raw || Map.get(cfg, "default_severity", "info")
-    normalize_severity(raw)
+    default = Map.get(cfg, "default_severity", "info")
+
+    if is_nil(raw) and is_binary(category) and cfg != %{},
+      do: warn_unmapped(tool, category, default)
+
+    normalize_severity(raw || default)
+  end
+
+  # Keyed on the tool atom and the category string: no atom is created.
+  defp warn_unmapped(tool, category, default) do
+    key = {__MODULE__, :unmapped, tool, category}
+
+    unless :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "Giulia.Enrichment.Registry: #{tool} category #{inspect(category)} has no " <>
+          "severity_map entry — using default_severity #{inspect(default)}"
+      )
+    end
   end
 
   @doc """
