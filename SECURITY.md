@@ -71,7 +71,7 @@ All external credentials are resolved through environment variables:
 | Gemini API key | `GEMINI_API_KEY` | For Gemini provider |
 | Erlang cookie | `GIULIA_COOKIE` | For distributed Erlang auth |
 | ArcadeDB password | `ARCADEDB_PASSWORD` | Giulia's HTTP auth to ArcadeDB. Must match `rootPassword` in ArcadeDB's `JAVA_OPTS`. |
-| MCP key | `GIULIA_MCP_KEY` | For MCP bearer token auth. If unset, MCP is disabled. |
+| MCP key | `GIULIA_MCP_KEY` | For MCP bearer token auth. If unset or empty, MCP is disabled. `docker-compose.yml` sets a default value, so MCP is enabled out of the box — replace it (see Deployment Hardening). |
 
 The Erlang distribution cookie authenticates inter-node communication.
 Both worker and monitor must share the same cookie. Default is `giulia_dev` —
@@ -79,10 +79,11 @@ change this in production or multi-user environments.
 
 ---
 
-## LLM Prompt Security
+## LLM Prompt Security (deprecated subsystem)
 
-Giulia sends project code to external LLM providers (Anthropic, Gemini, Groq,
-LM Studio). Be aware:
+Giulia's REST and MCP surface never calls an LLM. The deprecated local-chat
+subsystem (`POST /api/command`, removed in v0.4.0) does send project code to
+LLM providers (Anthropic, Gemini, Groq, LM Studio) when it is used. Be aware:
 
 - **Cloud providers** (Anthropic, Gemini, Groq): project source code is sent
   over HTTPS to external servers. Review provider data retention policies.
@@ -102,11 +103,15 @@ localhost access only.
 
 Defenses against malicious input:
 
-- **JSON body parsing**: Plug.Parsers with configurable size limits
+- **JSON body parsing**: Plug.Parsers with its default body size limit (8 MB)
 - **Query parameter validation**: type checking and default fallbacks
 - **SQL injection (ArcadeDB)**: parameterized queries via Req, never string interpolation
   of user input into SQL (except `escape/1` for graph write helpers)
-- **Path traversal**: all `?path=` parameters go through PathMapper and PathSandbox
+- **Path traversal**: `?path=` values are translated by `PathMapper`; index and
+  knowledge endpoints serve data only for projects that have been scanned, and a
+  scan requires a project marker file (`mix.exs`, `GIULIA.md`, ...). Text search
+  (`GET /api/search`) and the file tools of the deprecated subsystem go through
+  `PathSandbox`
 
 ---
 
