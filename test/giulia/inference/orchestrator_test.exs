@@ -15,9 +15,13 @@ defmodule Giulia.Inference.OrchestratorTest do
 
   defp start_orchestrator(opts \\ []) do
     default_opts = [project_path: "/test/orch_project"]
-    {:ok, pid} = Orchestrator.start_link(Keyword.merge(default_opts, opts))
-    on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid, :normal, 1000) end)
-    pid
+    # Supervised by the test: ExUnit stops it before on_exit, whether or not
+    # it is still alive. A start_link + alive?-then-stop cleanup raced the
+    # test process's exit, which takes the linked Orchestrator down with it.
+    spec =
+      Supervisor.child_spec({Orchestrator, Keyword.merge(default_opts, opts)}, id: make_ref())
+
+    start_supervised!(spec)
   end
 
   # ============================================================================

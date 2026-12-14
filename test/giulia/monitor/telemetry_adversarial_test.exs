@@ -15,6 +15,24 @@ defmodule Giulia.Monitor.TelemetryAdversarialTest do
   alias Giulia.Monitor.Store
   alias Giulia.Monitor.Telemetry
 
+  # Protects: both handlers are attached as remote captures. A local
+  # capture makes telemetry log a performance warning at attach and pay a
+  # penalty on every event.
+  describe "attach/0" do
+    test "attaches both handlers without telemetry's local-function warning" do
+      :telemetry.detach("giulia-monitor-inference")
+      :telemetry.detach("giulia-monitor-http")
+
+      log = ExUnit.CaptureLog.capture_log(fn -> assert :ok = Telemetry.attach() end)
+
+      refute log =~ "is a local function"
+
+      ids = Enum.map(:telemetry.list_handlers([:giulia]), & &1.id)
+      assert "giulia-monitor-inference" in ids
+      assert "giulia-monitor-http" in ids
+    end
+  end
+
   # ============================================================================
   # 1. handle_inference_event adversarial
   # ============================================================================

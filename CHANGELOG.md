@@ -121,6 +121,13 @@ actually requested are rebuilt, and only a path this node holds a cache
 for on disk is scanned this way. A project whose last scan failed is not
 retried automatically.
 
+### Fixed — telemetry performance notice at every start
+
+The monitor's two telemetry handlers were attached as local function
+captures, so every start logged telemetry's notice that a local function
+handler costs a performance penalty, and each event paid it. They are now
+attached as remote captures.
+
 ### Changed — report rules: structural dependency cycles are P2
 
 `docs/REPORT_RULES.md` ranked every dependency cycle P0. Cycles are now
