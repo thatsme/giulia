@@ -4,72 +4,74 @@
 
 ### Recommended: Isolated test environment (`docker-compose.test.yml`)
 
-Uses a dedicated compose file with its own ArcadeDB instance, fresh volumes,
-and `MIX_ENV=test` baked in. No interference with the running dev daemon.
+Uses a dedicated compose file with its own network, its own ArcadeDB instance,
+its own `giulia_test_*` / `arcadedb_test_*` volumes and `MIX_ENV=test` baked
+in. It publishes no host ports, so the running worker and monitor can stay up.
 
 ```bash
 # Run ALL tests (starts ArcadeDB, runs tests, exits)
 docker compose -f docker-compose.test.yml run --rm giulia-test
 
 # Run a single test file
-docker compose -f docker-compose.test.yml run --rm giulia-test test/giulia/inference/state_test.exs
+docker compose -f docker-compose.test.yml run --rm giulia-test test/giulia/context/indexer_test.exs
 
 # Run a specific test by line number
-docker compose -f docker-compose.test.yml run --rm giulia-test test/giulia/prompt/builder_test.exs:124
+docker compose -f docker-compose.test.yml run --rm giulia-test test/giulia/context/indexer_test.exs:42
 
-# Run with trace (verbose)
-docker compose -f docker-compose.test.yml run --rm -e TEST_ARGS="--trace" giulia-test
-
-# Run only previously failed tests
-docker compose -f docker-compose.test.yml run --rm -e TEST_ARGS="--failed" giulia-test
+# Arguments are passed to `mix test`: trace (verbose), previously failed tests
+docker compose -f docker-compose.test.yml run --rm giulia-test --trace
+docker compose -f docker-compose.test.yml run --rm giulia-test --failed
 
 # Clean up test containers and volumes when done
 docker compose -f docker-compose.test.yml down -v
 ```
 
-### Alternative: exec into dev container (quick but less isolated)
+### Alternative: exec into the running worker (quick but less isolated)
 
-Runs tests inside the running dev daemon. Faster (no startup), but CubDB state
-and ETS tables from the running daemon can cause flaky failures.
+Runs tests inside the running worker. Faster (no startup), but the worker's
+CubDB state and ETS tables can cause flaky failures, and the test run competes
+with the daemon for CPU.
 
-**The daemon must be running** for this approach. Start it first with `docker compose up -d`.
-
-Replace `/projects/Giulia` below with the container-side path where your source
-is mounted (this matches the host path you configured in `docker-compose.yml`
-under `GIULIA_PROJECTS_PATH`).
+**The worker must be running** (`docker compose up -d`). Replace
+`/projects/Giulia` with the container path of your checkout: the folder mounted
+at `/projects` comes from `GIULIA_PROJECTS_PATH` in `docker-compose.yml`.
 
 ```bash
 # Run ALL tests
-docker compose exec giulia-worker bash -c "cd /projects/YourProject && MIX_ENV=test mix test"
+docker compose exec giulia-worker bash -c "cd /projects/Giulia && MIX_ENV=test mix test"
 
 # Run a single test file
-docker compose exec giulia-worker bash -c "cd /projects/YourProject && MIX_ENV=test mix test test/giulia/inference/state_test.exs"
-
-# Run a specific test by line number
-docker compose exec giulia-worker bash -c "cd /projects/YourProject && MIX_ENV=test mix test test/giulia/prompt/builder_test.exs:124"
+docker compose exec giulia-worker bash -c "cd /projects/Giulia && MIX_ENV=test mix test test/giulia/context/indexer_test.exs"
 ```
 
-## NEVER run `mix format` on the full project inside Docker
+## Formatting
 
-If your host uses CRLF line endings (Windows), running `mix format` inside the
-Linux container converts every `.ex` and `.exs` file to LF, causing 100+ files
-to appear modified in `git diff` and spurious test failures.
+Do not run `mix format` in write mode on the whole project inside a container:
+it rewrites every file it considers unformatted, and mixed line endings in a
+working copy show up as unrelated changes. `.gitattributes` stores `.ex` and
+`.exs` files with LF endings.
 
-**If you need to format:** run `mix format` on the host, or format only the specific
-files you changed — never `mix format` on the full project from inside the container.
+Check specific files instead, in the test container (the host may not be able
+to compile the dependencies, see below):
+
+```bash
+docker compose -f docker-compose.test.yml run --rm --entrypoint sh giulia-test \
+  -c "cd /projects/Giulia && mix format --check-formatted lib/giulia/context/indexer.ex"
+```
+
+On Git Bash for Windows, prefix the command with `MSYS_NO_PATHCONV=1` so the
+container path is not rewritten.
 
 ## Verifying changes don't break tests
 
 Always follow this workflow when making code changes:
 
-1. **Baseline first**: `git stash`, run full test suite, record exact failure count + which modules
-2. **Restore and test**: `git stash pop`, run full test suite again
-3. **Compare module-by-module**: same modules + same failure count = zero regressions
-4. **Never assume**: don't claim failures are "pre-existing" without the before/after proof
+1. **Baseline first**: `git stash`, run the full test suite, record the exact failures by name
+2. **Restore and test**: `git stash pop`, run the full test suite again
+3. **Compare test by test**: the same failures before and after = zero regressions
+4. **Never assume**: a failure is pre-existing only if the baseline shows it
 
 ```bash
-# Using the isolated test environment (recommended):
-
 # Step 1: Baseline
 git stash
 docker compose -f docker-compose.test.yml run --rm giulia-test 2>&1 | tail -5
@@ -78,7 +80,7 @@ docker compose -f docker-compose.test.yml run --rm giulia-test 2>&1 | tail -5
 git stash pop
 docker compose -f docker-compose.test.yml run --rm giulia-test 2>&1 | tail -5
 
-# Step 3: Compare (should show same failure modules, same counts)
+# Step 3: Compare (same failing tests, same counts)
 ```
 
 ## Why Tests Only Work in Docker
@@ -92,32 +94,32 @@ docker compose -f docker-compose.test.yml run --rm giulia-test 2>&1 | tail -5
 ### Always use the mounted source path, never `/app`
 
 The Dockerfile copies source into `/app` at build time. That's a **frozen snapshot**.
-Your live edits are mounted under `/projects/` (the path depends on your
-`GIULIA_PROJECTS_PATH` setting in `docker-compose.yml`). For the exec approach,
-always `cd` to the mounted path before running tests.
+Live edits are mounted under `/projects/` (the folder comes from
+`GIULIA_PROJECTS_PATH` in `docker-compose.yml`). For the exec approach, always
+`cd` to the mounted path before running tests.
 
 ```bash
 # WRONG — runs stale code from image build time
 docker compose exec giulia-worker bash -c "MIX_ENV=test mix test"
 
-# CORRECT — runs live code from host mount
-docker compose exec giulia-worker bash -c "cd /projects/YourProject && MIX_ENV=test mix test"
+# CORRECT — runs live code from the host mount
+docker compose exec giulia-worker bash -c "cd /projects/Giulia && MIX_ENV=test mix test"
 ```
 
 The isolated test environment (`docker-compose.test.yml`) handles this automatically
-via the `test-entrypoint.sh` script.
+via `scripts/test-entrypoint.sh` (`cd /projects/Giulia && mix deps.get && exec mix test "$@"`).
 
 ### Always set `MIX_ENV=test` (exec approach only)
 
 Without it, the app tries to start Bandit on port 4000, which conflicts with the running daemon.
-The `application.ex` skips the HTTP endpoint when `MIX_ENV=test`:
+`application.ex` leaves the HTTP endpoint out of the supervision tree when `MIX_ENV=test`:
 
 ```elixir
 children =
   if Mix.env() == :test do
-    base_children  # no Bandit
+    all_children
   else
-    base_children ++ [{Bandit, plug: Giulia.Daemon.Endpoint, port: port}]
+    all_children ++ [{Bandit, plug: Giulia.Daemon.Endpoint, port: port}]
   end
 ```
 
@@ -129,206 +131,27 @@ The isolated test environment sets `MIX_ENV=test` automatically.
 - File naming: `lib/giulia/foo/bar.ex` → `test/giulia/foo/bar_test.exs`
 - Adversarial tests: `test/giulia/foo/bar_adversarial_test.exs`
 - Integration tests: `test/integration/` (full HTTP stack via Plug.Test)
+- StreamData properties: `*_property_test.exs`; golden fixtures for extraction
+  output: `test/fixtures/extraction/*.expected.exs`
 - All tests use `use ExUnit.Case, async: true` unless they need shared state (GenServers, ETS)
 - Use `Code.ensure_loaded!(Module)` before `function_exported?/3` checks — aliases don't trigger module loading
 
-## Current Coverage (Build 138)
+## Counting Tests
 
-**84+ test files**, **1707 tests**
+The last line of a full run gives the current totals, for example:
 
-### Known Failures
+```
+18 properties, 2601 tests, 0 failures (8 excluded)
+```
 
-**Build 138: 1,707 tests, 0 failures** (isolated test environment).
-
-All previously known failures (ArcadeDB setup, CubDB corruption, ETS state pollution,
-private function tests) were fixed in Build 138. If you see failures, they are real
-regressions — investigate before merging.
-
-### Test Categories
-
-| Category | Files | Tests | Description |
-|----------|-------|-------|-------------|
-| Unit tests | 68 | ~1111 | Direct module testing |
-| Adversarial tests | 15 | ~371 | Malformed input, edge cases, security |
-| Integration tests | 1 | 52 | Full HTTP stack via Plug.Test |
-
-### Modules WITH Tests (68 unique modules covered)
-
-#### Core
-- `core/context_manager.ex` — `context_manager_test.exs`
-- `core/path_mapper.ex` — `path_mapper_test.exs`
-- `core/path_sandbox.ex` — `path_sandbox_test.exs` + `path_sandbox_adversarial_test.exs`
-
-#### AST
-- `ast/analysis.ex` — `analysis_test.exs`
-- `ast/extraction.ex` — `extraction_test.exs`
-- `ast/patcher.ex` — `patcher_test.exs`
-- `ast/processor.ex` — `processor_test.exs` + `pathological_test.exs`
-- `ast/slicer.ex` — `slicer_test.exs`
-
-#### Context
-- `context/builder.ex` — `builder_test.exs`
-- `context/indexer.ex` — `indexer_test.exs` + `indexer_race_test.exs`
-- `context/store.ex` — `store_test.exs` + `store_concurrency_test.exs`
-- `context/store/formatter.ex` — `store/formatter_test.exs`
-- `context/store/query.ex` — `store/query_test.exs`
-
-#### Inference
-- `inference/approval.ex` — `approval_test.exs`
-- `inference/bulk_replace.ex` — `bulk_replace_test.exs`
-- `inference/context_builder.ex` — `context_builder_test.exs`
-- `inference/context_builder/helpers.ex` — `context_builder/helpers_test.exs`
-- `inference/context_builder/intervention.ex` — `context_builder/intervention_test.exs`
-- `inference/context_builder/messages.ex` — `context_builder/messages_test.exs`
-- `inference/context_builder/preview.ex` — `context_builder/preview_test.exs`
-- `inference/engine.ex` — `engine_test.exs`
-- `inference/engine/helpers.ex` — `engine/helpers_test.exs`
-- `inference/engine/step.ex` — `engine/step_test.exs`
-- `inference/escalation.ex` — `escalation_test.exs`
-- `inference/events.ex` — `events_test.exs`
-- `inference/orchestrator.ex` — `orchestrator_test.exs`
-- `inference/pool.ex` — `pool_test.exs`
-- `inference/rename_mfa.ex` — `rename_mfa_test.exs`
-- `inference/response_parser.ex` — `response_parser_test.exs`
-- `inference/state.ex` — `state_test.exs`
-- `inference/state/counters.ex` — `state/counters_test.exs`
-- `inference/state/tracking.ex` — `state/tracking_test.exs`
-- `inference/tool_dispatch.ex` — `tool_dispatch_test.exs`
-- `inference/tool_dispatch/guards.ex` — `tool_dispatch/guards_test.exs`
-- `inference/trace.ex` — `trace_test.exs`
-- `inference/transaction.ex` — `transaction_test.exs`
-- `inference/verification.ex` — `verification_test.exs`
-
-#### Intelligence
-- `intelligence/architect_brief.ex` — `architect_brief_test.exs`
-- `intelligence/plan_validator.ex` — `plan_validator_test.exs`
-- `intelligence/preflight.ex` — `preflight_test.exs`
-
-#### Knowledge
-- `knowledge/analyzer.ex` — `analyzer_test.exs`
-- `knowledge/builder.ex` — `builder_test.exs` + `builder_adversarial_test.exs`
-- `knowledge/insights.ex` — `insights_test.exs`
-- `knowledge/macro_map.ex` — `macro_map_test.exs`
-- `knowledge/metrics.ex` — `metrics_test.exs`
-- `knowledge/store.ex` — `store_test.exs` + `partial_graph_test.exs`
-- `knowledge/topology.ex` — `topology_test.exs`
-
-#### Monitor
-- `monitor/store.ex` — `store_test.exs` + `store_adversarial_test.exs`
-- `monitor/telemetry.ex` — `telemetry_adversarial_test.exs`
-
-#### Persistence
-- `persistence/loader.ex` — `loader_test.exs` + `loader_adversarial_test.exs`
-- `persistence/merkle.ex` — `merkle_test.exs` + `merkle_adversarial_test.exs`
-- `persistence/store.ex` — `store_test.exs` + `store_adversarial_test.exs`
-- `persistence/writer.ex` — `writer_test.exs` + `writer_adversarial_test.exs`
-
-#### Providers (via adversarial test)
-- `provider/anthropic.ex` — `response_adversarial_test.exs`
-- `provider/gemini.ex` — `response_adversarial_test.exs`
-- `provider/groq.ex` — `response_adversarial_test.exs`
-- `provider/lm_studio.ex` — `response_adversarial_test.exs`
-- `provider/router.ex` — `router_test.exs`
-- `provider.ex` — `provider_test.exs`
-
-#### Tools
-- `tools/commit_changes.ex` — `commit_changes_test.exs`
-- `tools/get_staged_files.ex` — `get_staged_files_test.exs`
-- `tools/read_file.ex` — `read_file_test.exs`
-- `tools/registry.ex` — `registry_test.exs`
-- `tools/respond.ex` — `respond_test.exs`
-- `tools/think.ex` — `think_test.exs`
-- All 22 tool modules — `tools_contract_test.exs` (name, description, parameters)
-
-#### Other
-- `structured_output.ex` — `structured_output_test.exs` + `structured_output_adversarial_test.exs`
-- `structured_output/parser.ex` — `parser_test.exs` + `parser_adversarial_test.exs`
-- `prompt/builder.ex` — `builder_test.exs`
-- `utils/diff.ex` — `diff_test.exs`
-- `version.ex` — `version_test.exs`
-- `daemon/helpers.ex` — `helpers_test.exs`
-
-### Modules Covered by Integration Tests Only (10)
-
-These modules have no dedicated unit test file but are exercised end-to-end
-by `test/integration/api_adversarial_test.exs` (52 tests via Plug.Test):
-
-- `daemon/endpoint.ex` — all core routes (health, command, ping, status, projects)
-- `daemon/routers/index.ex` — 6 routes tested
-- `daemon/routers/knowledge.ex` — 11 routes tested
-- `daemon/routers/monitor.ex` — 3 routes tested
-- `daemon/routers/discovery.ex` — 3 routes tested
-- `daemon/skill_router.ex` — exercised via all sub-routers
-- `inference/engine/response.ex` — via POST /api/command
-- `inference/tool_dispatch/executor.ex` — via tool execution pipeline
-- `inference/tool_dispatch/staging.ex` — via /api/transaction
-- `inference/tool_dispatch/approval.ex` — via /api/approval
-
-### Modules WITHOUT Tests (40)
-
-Grouped by reason:
-
-#### Not Testable Without External Dependencies (13)
-These require live LLM connections, external services, or multi-node setups:
-- `client.ex` — HTTP client entry point (needs running daemon)
-- `client/approval.ex` — approval UI (needs daemon + LLM)
-- `client/commands.ex` — CLI command dispatch (needs daemon)
-- `client/daemon.ex` — daemon lifecycle management
-- `client/http.ex` — HTTP request helpers (needs daemon)
-- `client/output.ex` — terminal output formatting
-- `client/renderer.ex` — Owl TUI rendering (visual)
-- `client/repl.ex` — interactive REPL loop
-- `provider/ollama.ex` — Ollama API (needs running Ollama)
-- `intelligence/embedding_serving.ex` — EXLA model loading (tested indirectly)
-- `intelligence/semantic_index.ex` — embedding search (needs EmbeddingServing)
-- `runtime/collector.ex` — BEAM runtime data (needs live processes)
-- `runtime/inspector.ex` — BEAM introspection (needs live processes)
-
-#### Thin Dispatch / Orchestration Layers (8)
-These are mostly glue code — the modules they call ARE tested:
-- `application.ex` — OTP supervision tree (startup only)
-- `inference/engine/commit.ex` — commit dispatch (calls tested modules)
-- `inference/engine/startup.ex` — engine init (calls tested modules)
-- `inference/supervisor.ex` — supervisor spec (OTP boilerplate)
-- `inference/tool_dispatch/special.ex` — bulk ops dispatch
-- `intelligence/surgical_briefing.ex` — briefing composition
-- `knowledge/behaviours.ex` — behaviour analysis
-- `knowledge/store/reader.ex` — store read delegation
-
-#### Sub-Routers (4)
-Partially covered by integration tests, remaining routes untested:
-- `daemon/routers/approval.ex` — 2 routes
-- `daemon/routers/intelligence.ex` — 4 routes
-- `daemon/routers/runtime.ex` — 8 routes
-- `daemon/routers/search.ex` — 3 routes
-- `daemon/routers/transaction.ex` — 3 routes
-
-#### Tool Modules Without Dedicated Tests (15)
-All have contract tests (name/description/parameters) via `tools_contract_test.exs`.
-Missing execution tests for:
-- `tools/bulk_replace.ex`
-- `tools/cycle_check.ex`
-- `tools/edit_file.ex`
-- `tools/get_context.ex`
-- `tools/get_function.ex`
-- `tools/get_impact_map.ex`
-- `tools/get_module_info.ex`
-- `tools/list_files.ex`
-- `tools/lookup_function.ex`
-- `tools/patch_function.ex`
-- `tools/rename_mfa.ex`
-- `tools/run_mix.ex`
-- `tools/run_tests.ex`
-- `tools/search_code.ex`
-- `tools/search_meaning.ex`
-- `tools/trace_path.ex`
-- `tools/write_file.ex`
-- `tools/write_function.ex`
+Test files: `find test -name "*_test.exs" | wc -l`. A full run is expected to
+end with 0 failures; any failure is a regression until the baseline procedure
+above shows otherwise.
 
 ## Integration Test Procedure
 
-Integration tests at `test/integration/api_adversarial_test.exs` use `Plug.Test`
-to simulate HTTP requests without a TCP connection. They exercise the full stack:
+`test/integration/api_adversarial_test.exs` uses `Plug.Test` to simulate HTTP
+requests without a TCP connection. It exercises the full stack:
 
 ```
 HTTP Request → Plug.Router → GenServer → ETS → Business Logic → JSON Response
@@ -336,12 +159,17 @@ HTTP Request → Plug.Router → GenServer → ETS → Business Logic → JSON R
 
 ### How it works
 
+The tests run against a dedicated three-file fixture project created in the
+temp folder, not against a real checkout: several tests start rescans, and a
+small project rescans in milliseconds. Each test's `setup` scans the fixture if
+needed and waits until it is ready (status `idle`, graph built).
+
 ```elixir
-use Plug.Test
+import Plug.Test
 alias Giulia.Daemon.Endpoint
 
 @opts Endpoint.init([])
-@project_path "/projects/Giulia"  # matches the volume mount in docker-compose.yml
+@project_path Path.join(System.tmp_dir!(), "giulia_api_adversarial_fixture")
 
 # Simulate GET with query params
 defp get(path, query_params \\ %{}) do
@@ -361,24 +189,11 @@ end
 
 ### What it covers
 
-The 6 dispatcher modules that can't be unit-tested without mocking their
-downstream dependencies. Instead, we test the real pipeline end-to-end:
-
-| Module | Tested Via | What's Validated |
-|--------|-----------|-----------------|
-| Engine.Response | POST /api/command | Unknown command → error JSON |
-| ToolDispatch.Executor | POST /api/command | Tool pipeline doesn't crash |
-| ToolDispatch.Staging | POST /api/transaction | Transaction lifecycle |
-| ToolDispatch.Approval | POST /api/approval | Approval flow |
-| Engine.Commit | POST /api/command | Staged file commit |
-| ToolDispatch.Special | POST /api/command | Bulk operation dispatch |
-
-### Key insight
-
-In a test environment, the property graph may be empty (no project scanned).
-Tests for module-specific queries (centrality, dependents, etc.) accept both
-200 (graph populated) and 404 (module not found) — they validate the HTTP
-layer, not the business logic.
+End-to-end paths through the index, knowledge, monitor and persistence
+pipelines, error propagation from bad HTTP input, and the dispatcher modules of
+the deprecated local-chat subsystem (`POST /api/command`, `/api/transaction`,
+`/api/approval`) that cannot be unit-tested without mocking their downstream
+dependencies.
 
 ## Writing New Tests
 
@@ -409,38 +224,13 @@ defmodule Giulia.Foo.ServerTest do
   use ExUnit.Case, async: false  # shared state
 
   setup do
-    # Start isolated instance if possible
-    {:ok, pid} = Giulia.Foo.Server.start_link(name: nil)
+    # Supervised by the test: stopped before on_exit runs, alive or not
+    pid = start_supervised!({Giulia.Foo.Server, name: nil})
     %{pid: pid}
   end
 
   test "does something", %{pid: pid} do
     assert GenServer.call(pid, :something) == :ok
-  end
-end
-```
-
-### Template for Tool modules
-
-```elixir
-defmodule Giulia.Tools.MyToolTest do
-  use ExUnit.Case, async: true
-
-  alias Giulia.Tools.MyTool
-
-  test "name/0 returns tool name" do
-    assert MyTool.name() == "my_tool"
-  end
-
-  test "description/0 is non-empty" do
-    assert is_binary(MyTool.description())
-    assert String.length(MyTool.description()) > 0
-  end
-
-  test "parameters/0 returns valid schema" do
-    params = MyTool.parameters()
-    assert is_map(params)
-    assert Map.has_key?(params, "type")
   end
 end
 ```
@@ -463,7 +253,7 @@ defmodule Giulia.Foo.BarAdversarialTest do
     test "nil input" do
       # Should not crash
       result = Bar.function_name(nil)
-      assert result == {:error, _} or result == :default
+      assert match?({:error, _}, result) or result == :default
     end
 
     test "extremely large input" do
