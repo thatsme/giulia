@@ -146,6 +146,17 @@ defmodule Giulia.Context.Indexer do
   def status(project_path), do: GenServer.call(__MODULE__, {:status, project_path})
 
   @doc """
+  When the project's last successful xref compile started, in POSIX
+  seconds; `nil` when none has succeeded since the daemon started. Mix
+  compared every source file's content when that compile ran, so the
+  `.beam` files reflect any source not modified since this time, whatever
+  their own modification time (`Giulia.Knowledge.UndefinedCalls.Compiled`).
+  """
+  @spec compiled_since(String.t()) :: integer() | nil
+  def compiled_since(project_path),
+    do: GenServer.call(__MODULE__, {:compiled_since, project_path})
+
+  @doc """
   Status report enriched with the L2 Merkle cache_status (`"warm" |
   "cold" | "no_project"`). Single source of truth for both the HTTP
   `GET /api/index/status` route and the MCP `index_status` tool.
@@ -215,10 +226,12 @@ defmodule Giulia.Context.Indexer do
     # Per-project state: %{project_path => %{status, last_scan, file_count}}
     # tasks: %{task_ref => project_path} for the scan / post-scan task that
     # currently owns each project's status (see track_task/3).
+    # compiled_since: %{project_path => posix seconds}, the start of the
+    # last successful compile (see compiled_since/1).
     # compiles: %{project_path => compile_result()}, kept apart from
     # `projects` because scan transitions replace a project's status map
     # whole, while a compile outcome stays true until the next compile.
-    {:ok, %{projects: %{}, last_project: nil, tasks: %{}, compiles: %{}}}
+    {:ok, %{projects: %{}, last_project: nil, tasks: %{}, compiles: %{}, compiled_since: %{}}}
   end
 
   defp status_reply(state, project_path) do
@@ -376,8 +389,19 @@ defmodule Giulia.Context.Indexer do
   end
 
   @impl true
-  def handle_cast({:compile_result, project_path, result}, state) do
-    {:noreply, %{state | compiles: Map.put(state.compiles, project_path, result)}}
+  def handle_cast({:compile_result, project_path, result, started_at}, state) do
+    compiled_since =
+      case result do
+        %{status: "ok"} -> Map.put(state.compiled_since, project_path, started_at)
+        _ -> state.compiled_since
+      end
+
+    {:noreply,
+     %{
+       state
+       | compiles: Map.put(state.compiles, project_path, result),
+         compiled_since: compiled_since
+     }}
   end
 
   # Final transition: post-scan pipeline finished, project is ready.
@@ -501,10 +525,9 @@ defmodule Giulia.Context.Indexer do
     # extraction's `persist_ast` casts.
     Giulia.Persistence.Writer.flush_now(project_path)
 
-    GenServer.cast(
-      __MODULE__,
-      {:compile_result, project_path, compile_result(ensure_compiled(project_path))}
-    )
+    started_at = System.os_time(:second)
+    result = compile_result(ensure_compiled(project_path))
+    GenServer.cast(__MODULE__, {:compile_result, project_path, result, started_at})
 
     Giulia.Knowledge.Store.rebuild(project_path)
     Giulia.Intelligence.SemanticIndex.embed_project(project_path)
@@ -512,9 +535,13 @@ defmodule Giulia.Context.Indexer do
   end
 
   @impl true
-  @spec handle_call(term(), GenServer.from(), map()) :: {:reply, map(), map()}
+  @spec handle_call(term(), GenServer.from(), map()) :: {:reply, term(), map()}
   def handle_call({:status, project_path}, _from, state) do
     {:reply, status_reply(state, project_path), state}
+  end
+
+  def handle_call({:compiled_since, project_path}, _from, state) do
+    {:reply, Map.get(state.compiled_since, project_path), state}
   end
 
   def handle_call(:status, _from, state) do

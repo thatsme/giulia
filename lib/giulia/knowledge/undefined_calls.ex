@@ -83,7 +83,7 @@ defmodule Giulia.Knowledge.UndefinedCalls do
     compiled =
       case Giulia.Knowledge.Builder.beam_directory(project_path) do
         nil -> {:error, "no compiled .beam directory for #{project_path}"}
-        ebin -> Compiled.check(ebin)
+        ebin -> Compiled.check(ebin, Giulia.Context.Indexer.compiled_since(project_path))
       end
 
     report =

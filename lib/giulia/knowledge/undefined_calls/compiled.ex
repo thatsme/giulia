@@ -18,6 +18,12 @@ defmodule Giulia.Knowledge.UndefinedCalls.Compiled do
   debug information) are covered. A module whose source file is newer than its
   `.beam`, or no longer exists, is stale: it is left out, so its file is
   checked from source instead.
+
+  Mix decides what to recompile by content, not by modification time: a
+  source file touched without being changed (a checkout, a copy) keeps its
+  older `.beam`. Such a file is not stale when the project's last
+  successful compile *started* after the file was last modified, since that
+  compile compared its content and found nothing to rebuild.
   """
 
   @undefined_calls_with_lines ~c"(XLin) ((XC - UC) || (XU - X - B))"
@@ -41,17 +47,20 @@ defmodule Giulia.Knowledge.UndefinedCalls.Compiled do
   @doc """
   Analyse every `.beam` in `ebin_dir`. `sources` are the source files
   whose modules are all compiled and fresh; `findings` the undefined calls
-  made from them into project modules.
+  made from them into project modules. `compiled_since` is the start of
+  the last successful compile into `ebin_dir`, in POSIX seconds, or `nil`
+  when none is known: a source not modified since then is fresh whatever
+  its `.beam`'s modification time.
   """
-  @spec check(String.t()) :: {:ok, result()} | {:error, String.t()}
-  def check(ebin_dir) do
+  @spec check(String.t(), integer() | nil) :: {:ok, result()} | {:error, String.t()}
+  def check(ebin_dir, compiled_since \\ nil) do
     case Path.wildcard(Path.join(ebin_dir, "*.beam")) do
       [] -> {:error, "no .beam files in #{ebin_dir}"}
-      beams -> run_xref(ebin_dir, beams)
+      beams -> run_xref(ebin_dir, beams, compiled_since)
     end
   end
 
-  defp run_xref(ebin_dir, beams) do
+  defp run_xref(ebin_dir, beams, compiled_since) do
     {:ok, xref} = :xref.start(xref_mode: :functions)
 
     try do
@@ -60,7 +69,7 @@ defmodule Giulia.Knowledge.UndefinedCalls.Compiled do
       with {:ok, modules} <- :xref.add_directory(xref, String.to_charlist(ebin_dir)),
            :ok <- analysed(modules, ebin_dir),
            {:ok, calls} <- :xref.q(xref, @undefined_calls_with_lines) do
-        {:ok, build(Map.take(beam_info(beams), modules), calls)}
+        {:ok, build(Map.take(beam_info(beams, compiled_since), modules), calls)}
       else
         {:error, kind, reason} -> {:error, "xref #{inspect(kind)}: #{inspect(reason)}"}
         {:error, reason} -> {:error, reason}
@@ -79,7 +88,7 @@ defmodule Giulia.Knowledge.UndefinedCalls.Compiled do
   defp analysed(_modules, _ebin_dir), do: :ok
 
   # module => %{source, fresh?, exports, locals}
-  defp beam_info(beams) do
+  defp beam_info(beams, compiled_since) do
     Map.new(beams, fn beam ->
       {:ok, {module, chunks}} =
         :beam_lib.chunks(String.to_charlist(beam), [:compile_info, :exports, :locals])
@@ -90,17 +99,20 @@ defmodule Giulia.Knowledge.UndefinedCalls.Compiled do
       {module,
        %{
          source: source,
-         fresh?: fresh?(source, beam),
+         fresh?: fresh?(source, beam, compiled_since),
          exports: Keyword.fetch!(chunks, :exports),
          locals: Keyword.fetch!(chunks, :locals)
        }}
     end)
   end
 
-  defp fresh?(source, beam) do
+  # Strictly before the compile started: a file modified in the same
+  # second may have changed after Mix read it.
+  defp fresh?(source, beam, compiled_since) do
     with {:ok, %{mtime: source_mtime}} <- File.stat(source, time: :posix),
          {:ok, %{mtime: beam_mtime}} <- File.stat(beam, time: :posix) do
-      source_mtime <= beam_mtime
+      source_mtime <= beam_mtime or
+        (is_integer(compiled_since) and source_mtime < compiled_since)
     else
       _ -> false
     end

@@ -81,6 +81,45 @@ defmodule Giulia.Knowledge.UndefinedCalls.CompiledTest do
     refute MapSet.member?(sources, path)
   end
 
+  # Protects: a file touched but not changed (checkout, copy) stays on the
+  # compiled route once a compile has run after the touch. Mix compares
+  # content and leaves its .beam older than the source, so the mtime rule
+  # alone sent it to the source route until its content changed.
+  test "a source touched before the last compile started is fresh", %{tmp_dir: dir} do
+    p = prefix()
+    {path, ebin} = compile!(dir, "a.ex", project(p))
+    touched = System.os_time(:second) + 60
+    File.touch!(path, touched)
+
+    assert {:ok, %{sources: sources, findings: findings}} = Compiled.check(ebin, touched + 1)
+    assert MapSet.member?(sources, path)
+    assert length(findings) == 3
+  end
+
+  # Protects: a file modified after the compile started may hold changes
+  # the compile never saw; it stays stale, also within the same second.
+  test "a source modified at or after the compile start is stale", %{tmp_dir: dir} do
+    {path, ebin} = compile!(dir, "a.ex", project(prefix()))
+    modified = System.os_time(:second) + 60
+    File.touch!(path, modified)
+
+    for compiled_since <- [modified, modified - 1] do
+      assert {:ok, %{sources: sources}} = Compiled.check(ebin, compiled_since)
+      refute MapSet.member?(sources, path)
+    end
+  end
+
+  test "without a compile start the modification-time rule is unchanged", %{tmp_dir: dir} do
+    {path, ebin} = compile!(dir, "a.ex", project(prefix()))
+
+    assert {:ok, %{sources: fresh}} = Compiled.check(ebin, nil)
+    assert MapSet.member?(fresh, path)
+
+    File.touch!(path, System.os_time(:second) + 60)
+    assert {:ok, %{sources: stale}} = Compiled.check(ebin, nil)
+    refute MapSet.member?(stale, path)
+  end
+
   test "a module whose source no longer exists is stale", %{tmp_dir: dir} do
     {path, ebin} = compile!(dir, "a.ex", project(prefix()))
     File.rm!(path)

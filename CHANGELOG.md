@@ -121,6 +121,20 @@ actually requested are rebuilt, and only a path this node holds a cache
 for on disk is scanned this way. A project whose last scan failed is not
 retried automatically.
 
+### Fixed — touched files checked from source although compiled
+
+`GET /api/knowledge/undefined_calls` checks a file on the compiled route
+only when its `.beam` is fresh, and judged freshness by modification time
+alone: a source newer than its `.beam` was stale. Mix decides what to
+recompile by content, so a file touched without being changed (a git
+checkout or pull, a branch switch, a copy) keeps its older `.beam`, and
+the file was checked from source from then on, with every call made
+through a dependency's `use` or `import` reported unverified, until its
+content changed. A source is now also fresh when it was last modified
+before the start of the project's last successful compile, which compared
+its content. Without a successful compile since the daemon started, the
+rule is unchanged.
+
 ### Fixed — telemetry performance notice at every start
 
 The monitor's two telemetry handlers were attached as local function

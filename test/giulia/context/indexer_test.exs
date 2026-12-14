@@ -154,6 +154,8 @@ defmodule Giulia.Context.IndexerTest do
       assert is_integer(failed.exit_code) and failed.exit_code != 0
       assert failed.output =~ "compile-time failure in fixture"
       assert %DateTime{} = failed.at
+      # Protects: only a successful compile vouches for the .beam files.
+      assert Indexer.compiled_since(project) == nil
       # The route and the MCP tool both render status_with_cache/1.
       assert %{compile: %{status: "failed"}} = Indexer.status_with_cache(project)
 
@@ -164,8 +166,15 @@ defmodule Giulia.Context.IndexerTest do
 
       # The graph build after the compile still holds the scan lock.
       wait_for_status(project, :idle, 3_000)
+      before = System.os_time(:second)
       :ok = Indexer.scan(project, force: true)
-      assert %{exit_code: 0, output: nil} = wait_for_compile(project, "ok")
+      assert %{exit_code: 0, output: nil, at: at} = wait_for_compile(project, "ok")
+
+      # The start of the compile, not its end: at or after the scan
+      # request, at or before the reported completion.
+      since = Indexer.compiled_since(project)
+      assert is_integer(since)
+      assert since >= before and since <= DateTime.to_unix(at)
     end
 
     # Protects: a project with no mix.exs is reported as skipped, not as a
@@ -182,6 +191,7 @@ defmodule Giulia.Context.IndexerTest do
     # compile in this daemon's lifetime and must not claim one.
     test "a project with no compile in this lifetime reports not_run", %{project: project} do
       assert %{compile: %{status: "not_run", at: nil}} = Indexer.status(project)
+      assert Indexer.compiled_since(project) == nil
 
       Indexer.register_warm_restored(project, 1)
 
