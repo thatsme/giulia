@@ -11,11 +11,20 @@ and test-only changes are not listed here — see the git log for those.
 The MCP server library `anubis_mcp` moved from 1.0 to 2.2. The `/mcp`
 endpoint supports MCP spec versions 2025-03-26, 2025-06-18, 2025-11-25
 and 2026-07-28 (2026-07-28 requests carry the `_meta` protocol fields
-that version requires). **Spec version 2024-11-05 is no longer
-supported:** an `initialize` request for 2024-11-05 is answered with
-HTTP 400 and JSON-RPC error -32022, "Unsupported protocol version".
-Clients on 2025-03-26, 2025-06-18 or 2025-11-25 see the same tools,
-resource templates and tool results as before.
+that version requires). Clients on 2025-03-26, 2025-06-18 or 2025-11-25
+see the same tools, resource templates and tool results as before.
+
+**Spec version 2024-11-05 is no longer offered.** An `initialize`
+request for 2024-11-05 succeeds, and the server answers with protocol
+version 2025-11-25 instead, as MCP version negotiation provides. A
+client that continues the session on that version can list and call
+tools as before. A request whose `MCP-Protocol-Version` header names a
+version the server does not support, 2024-11-05 included, is refused
+with HTTP 400 and JSON-RPC error -32022, "Unsupported protocol version".
+Clients written for 2024-11-05 do not send that header, which spec
+version 2025-06-18 introduced. The error's `data.supported` field lists
+only 2026-07-28, although 2025-03-26, 2025-06-18 and 2025-11-25 are
+accepted.
 
 Each tool's `inputSchema` now carries a `"$schema"` key naming the JSON
 Schema 2020-12 dialect. The properties and required fields are unchanged.
