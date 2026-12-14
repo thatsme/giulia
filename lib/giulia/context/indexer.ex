@@ -57,8 +57,21 @@ defmodule Giulia.Context.Indexer do
           required(:status) => scan_status(),
           required(:last_scan) => DateTime.t() | nil,
           required(:file_count) => non_neg_integer(),
-          optional(:error) => String.t()
+          optional(:error) => String.t(),
+          optional(:compile) => compile_result()
         }
+
+  # Outcome of the last xref compile (`ensure_compiled/1`) of a project in
+  # this daemon's lifetime. "failed" means the xref call edges in the graph
+  # come from BEAM files of an earlier compile, if any exist.
+  @type compile_result :: %{
+          status: String.t(),
+          exit_code: integer() | nil,
+          output: String.t() | nil,
+          at: DateTime.t() | nil
+        }
+
+  @compile_not_run %{status: "not_run", exit_code: nil, output: nil, at: nil}
 
   # File patterns to ignore
   @ignore_patterns [
@@ -133,7 +146,8 @@ defmodule Giulia.Context.Indexer do
   "cold" | "no_project"`). Single source of truth for both the HTTP
   `GET /api/index/status` route and the MCP `index_status` tool.
   With a project, also carries `compile_coverage`
-  (`Giulia.Context.ScanConfig.compile_coverage/1`).
+  (`Giulia.Context.ScanConfig.compile_coverage/1`) and `compile`, the
+  outcome of the project's last xref compile (`t:compile_result/0`).
 
   When `path` is `nil`, returns the global Indexer.status/0; when given,
   resolves via PathMapper before consulting the Indexer + Loader cache.
@@ -197,7 +211,17 @@ defmodule Giulia.Context.Indexer do
     # Per-project state: %{project_path => %{status, last_scan, file_count}}
     # tasks: %{task_ref => project_path} for the scan / post-scan task that
     # currently owns each project's status (see track_task/3).
-    {:ok, %{projects: %{}, last_project: nil, tasks: %{}}}
+    # compiles: %{project_path => compile_result()}, kept apart from
+    # `projects` because scan transitions replace a project's status map
+    # whole, while a compile outcome stays true until the next compile.
+    {:ok, %{projects: %{}, last_project: nil, tasks: %{}, compiles: %{}}}
+  end
+
+  defp status_reply(state, project_path) do
+    state
+    |> get_project_status(project_path)
+    |> Map.put(:project_path, project_path)
+    |> Map.put(:compile, Map.get(state.compiles, project_path, @compile_not_run))
   end
 
   defp get_project_status(state, project_path) do
@@ -351,6 +375,11 @@ defmodule Giulia.Context.Indexer do
     end
   end
 
+  @impl true
+  def handle_cast({:compile_result, project_path, result}, state) do
+    {:noreply, %{state | compiles: Map.put(state.compiles, project_path, result)}}
+  end
+
   # Final transition: post-scan pipeline finished, project is ready.
   @impl true
   def handle_cast({:scan_complete_done, project_path}, state) do
@@ -434,7 +463,12 @@ defmodule Giulia.Context.Indexer do
     # writer's 100ms debounce window may still hold the tail of the
     # extraction's `persist_ast` casts.
     Giulia.Persistence.Writer.flush_now(project_path)
-    ensure_compiled(project_path)
+
+    GenServer.cast(
+      __MODULE__,
+      {:compile_result, project_path, compile_result(ensure_compiled(project_path))}
+    )
+
     Giulia.Knowledge.Store.rebuild(project_path)
     Giulia.Intelligence.SemanticIndex.embed_project(project_path)
     :ok
@@ -443,10 +477,7 @@ defmodule Giulia.Context.Indexer do
   @impl true
   @spec handle_call(term(), GenServer.from(), map()) :: {:reply, map(), map()}
   def handle_call({:status, project_path}, _from, state) do
-    ps = get_project_status(state, project_path)
-    # Return backward-compatible shape with project_path included
-    reply = Map.put(ps, :project_path, project_path)
-    {:reply, reply, state}
+    {:reply, status_reply(state, project_path), state}
   end
 
   def handle_call(:status, _from, state) do
@@ -456,9 +487,7 @@ defmodule Giulia.Context.Indexer do
         {:reply, %{project_path: nil, status: :idle, last_scan: nil, file_count: 0}, state}
 
       path ->
-        ps = get_project_status(state, path)
-        reply = Map.put(ps, :project_path, path)
-        {:reply, reply, state}
+        {:reply, status_reply(state, path), state}
     end
   end
 
@@ -681,12 +710,24 @@ defmodule Giulia.Context.Indexer do
     end
   end
 
+  defp compile_result(outcome) do
+    {status, exit_code, output} =
+      case outcome do
+        :ok -> {"ok", 0, nil}
+        :skipped -> {"skipped", nil, nil}
+        {:error, exit_code, output} -> {"failed", exit_code, output}
+      end
+
+    %{status: status, exit_code: exit_code, output: output, at: DateTime.utc_now()}
+  end
+
+  @spec ensure_compiled(String.t()) :: :ok | :skipped | {:error, integer() | nil, String.t()}
   defp ensure_compiled(project_path) do
     mix_file = Path.join(project_path, "mix.exs")
 
     cond do
       not File.exists?(mix_file) ->
-        :ok
+        :skipped
 
       self_scan?(project_path) ->
         # The currently-running BEAM was launched (via `mix test`) from
@@ -704,7 +745,7 @@ defmodule Giulia.Context.Indexer do
             "— outer mix process already compiled this source"
         )
 
-        :ok
+        :skipped
 
       true ->
         do_ensure_compiled(project_path)
@@ -761,13 +802,16 @@ defmodule Giulia.Context.Indexer do
             else: 0
 
         Logger.info("Compiled #{project_path} successfully (#{beam_count} BEAM files in #{ebin})")
+        :ok
       else
-        Logger.warning(
-          "Compilation failed for #{project_path} (exit #{exit_code}): #{String.slice(output, 0, 500)}"
-        )
+        excerpt = String.slice(output, 0, 500)
+        Logger.warning("Compilation failed for #{project_path} (exit #{exit_code}): #{excerpt}")
+        {:error, exit_code, excerpt}
       end
     rescue
-      e -> Logger.warning("Failed to compile #{project_path}: #{Exception.message(e)}")
+      e ->
+        Logger.warning("Failed to compile #{project_path}: #{Exception.message(e)}")
+        {:error, nil, Exception.message(e)}
     end
   end
 

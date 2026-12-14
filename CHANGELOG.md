@@ -58,6 +58,24 @@ same files give the same root on every daemon running the same OTP major
 release. Cached-data compatibility: the cache schema version is bumped,
 so the first start after the upgrade rescans each project once.
 
+### Added — xref compile outcome in the index status
+
+Each scan compiles the project with `mix compile` so that xref can add
+call edges to the graph. When that compile failed, the failure was only
+logged: the graph was built with xref call edges from whatever BEAM
+files an earlier compile had left, and nothing in the API showed it. A
+dependency whose requirement in `mix.exs` was raised past the version
+compiled earlier is one way this happens: Mix stops with "Unchecked
+dependencies" on every following scan.
+
+`GET /api/index/status` (MCP `index_status`) now carries `compile`, the
+outcome of the project's last xref compile since the daemon started:
+`status` is `ok`, `failed`, `skipped` (no `mix.exs`, or the daemon's own
+source tree) or `not_run`, with `exit_code`, the first 500 characters of
+the compiler `output` on failure, and `at`. On `failed` the graph keeps
+the earlier xref call edges, which may not match the current source.
+The field is new; existing fields are unchanged.
+
 ## [0.3.13 – Build 187] — 2026-12-11 — Dead-code detection covers functions with arguments; search and ArcadeDB fixes
 
 ### Changed — dead-code output

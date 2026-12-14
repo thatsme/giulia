@@ -100,6 +100,99 @@ defmodule Giulia.Context.IndexerTest do
     end
   end
 
+  describe "compile outcome in status" do
+    setup do
+      project =
+        Path.join(System.tmp_dir!(), "giulia_compile_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(Path.join(project, "lib"))
+
+      on_exit(fn ->
+        File.rm_rf!(project)
+        File.rm_rf!(Indexer.giulia_build_path(project))
+      end)
+
+      %{project: project}
+    end
+
+    # Protects: a failed xref compile is reported, with its exit code and
+    # compiler output, instead of only being logged while the graph is
+    # built from BEAM files of an earlier compile. A later successful
+    # compile replaces it.
+    test "a failing compile reports failed, a fixed one reports ok", %{project: project} do
+      write_mix_project(project)
+      # Parses fine, so the scan indexes it; raises when compiled.
+      File.write!(
+        Path.join(project, "lib/a.ex"),
+        "defmodule CompileOutcome.A do\n  raise \"compile-time failure in fixture\"\nend\n"
+      )
+
+      :ok = Indexer.scan(project, force: true)
+      failed = wait_for_compile(project, "failed")
+
+      assert is_integer(failed.exit_code) and failed.exit_code != 0
+      assert failed.output =~ "compile-time failure in fixture"
+      assert %DateTime{} = failed.at
+      # The route and the MCP tool both render status_with_cache/1.
+      assert %{compile: %{status: "failed"}} = Indexer.status_with_cache(project)
+
+      File.write!(
+        Path.join(project, "lib/a.ex"),
+        "defmodule CompileOutcome.A do\n  def a, do: :ok\nend\n"
+      )
+
+      :ok = Indexer.scan(project, force: true)
+      assert %{exit_code: 0, output: nil} = wait_for_compile(project, "ok")
+    end
+
+    # Protects: a project with no mix.exs is reported as skipped, not as a
+    # successful compile it never had.
+    test "a project without mix.exs reports skipped", %{project: project} do
+      File.write!(Path.join(project, "GIULIA.md"), "# fixture\n")
+      File.write!(Path.join(project, "lib/a.ex"), "defmodule CompileOutcome.B do\nend\n")
+
+      :ok = Indexer.scan(project, force: true)
+      assert %{exit_code: nil, at: %DateTime{}} = wait_for_compile(project, "skipped")
+    end
+
+    # Protects: a project restored from cache, or never seen, has had no
+    # compile in this daemon's lifetime and must not claim one.
+    test "a project with no compile in this lifetime reports not_run", %{project: project} do
+      assert %{compile: %{status: "not_run", at: nil}} = Indexer.status(project)
+
+      Indexer.register_warm_restored(project, 1)
+
+      assert %{status: :idle, compile: %{status: "not_run", exit_code: nil}} =
+               Indexer.status(project)
+    end
+  end
+
+  defp write_mix_project(project) do
+    File.write!(Path.join(project, "mix.exs"), """
+    defmodule CompileOutcome.MixProject do
+      use Mix.Project
+      def project, do: [app: :compile_outcome_fixture, version: "0.1.0"]
+    end
+    """)
+  end
+
+  # A compile spawns `mix deps.get` and `mix compile`: allow up to 60 s.
+  defp wait_for_compile(project, wanted, attempts \\ 300) do
+    compile = Indexer.status(project).compile
+
+    cond do
+      compile.status == wanted ->
+        compile
+
+      attempts > 0 ->
+        Process.sleep(200)
+        wait_for_compile(project, wanted, attempts - 1)
+
+      true ->
+        flunk("expected compile status #{inspect(wanted)}, still #{inspect(compile)}")
+    end
+  end
+
   # Casts a forced scan and returns the pid(s) of the task(s) it started.
   # status/1 is a call from this same process, so it is handled after the
   # cast: once it returns, the task has been started.

@@ -482,6 +482,18 @@ compares the `:dev` and `:test` clauses of `elixirc_paths` in `mix.exs`:
 statically, or when the project has no `mix.exs`. `reason` explains a
 `false`.
 
+`compile` reports the outcome of the project's last compile for xref
+analysis since the daemon started:
+
+| `status` | Meaning |
+|---|---|
+| `ok` | `mix compile` succeeded; xref call edges come from this compile. |
+| `failed` | `mix compile` exited non-zero, or could not be run. The xref call edges come from BEAM files of an earlier compile, if any exist, and may not match the current source. `exit_code` holds the exit status (`null` when the command could not be run) and `output` the first 500 characters of the compiler output. |
+| `skipped` | No compile was attempted: the project has no `mix.exs`, or it is the source tree the daemon itself runs from. |
+| `not_run` | No compile has run for the project since the daemon started, for example after a restore from the persistent cache. |
+
+`at` is the time of the compile, `null` for `not_run`.
+
 **Example:**
 
 ```bash
@@ -503,6 +515,12 @@ curl http://localhost:4000/api/index/status
     "complete": true,
     "missing_paths": [],
     "reason": null
+  },
+  "compile": {
+    "status": "ok",
+    "exit_code": 0,
+    "output": null,
+    "at": "2026-03-16T10:05:04Z"
   }
 }
 ```
