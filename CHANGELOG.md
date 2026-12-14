@@ -46,6 +46,14 @@ afterwards and are computed on demand until then. A graph build that
 fails now leaves the project `failed` with the reason; it used to leave
 an empty graph behind a project reported `idle`.
 
+### Fixed — monitor boot waits on another project's status
+
+The monitor container ends its boot phase once the project it watches
+is ready. It read the status of the most recently active project
+instead, so another project reported `idle` let it move on while its
+own project was still being scanned or built. It now reads the status
+of the project it watches.
+
 ## [0.3.14 – Build 191] — 2026-12-14 — MCP library 2.2; xref compile outcome in the index status; warm restore, Merkle root and compile-folder fixes
 
 ### Changed — MCP protocol versions

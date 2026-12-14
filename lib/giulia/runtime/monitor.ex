@@ -147,7 +147,7 @@ defmodule Giulia.Runtime.Monitor do
   # --------------------------------------------------------------------------
   @impl true
   def handle_info(:check_scan, %{phase: :boot} = state) do
-    case Giulia.Context.Indexer.status() do
+    case Giulia.Context.Indexer.status(state.source_path) do
       %{status: :idle} ->
         Logger.info("Monitor: scan complete — transitioning to CONNECT phase")
         Process.send_after(self(), :check_connect, @connect_poll_ms)
