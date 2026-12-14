@@ -157,4 +157,55 @@ defmodule Giulia.AST.AnalysisTest do
       assert Analysis.estimate_complexity(:not_an_ast) == 0
     end
   end
+
+  # ============================================================================
+  # debug_file/1
+  # ============================================================================
+
+  # The Indexer calls debug_file/1 on the first file of every full scan;
+  # a raise there kills the whole scan. Protects: any parseable file
+  # (top-level remote call, anonymous call) is described, not raised on.
+  describe "debug_file/1" do
+    setup do
+      dir =
+        Path.join(System.tmp_dir!(), "giulia_debug_file_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      %{dir: dir}
+    end
+
+    defp debug_source(dir, source) do
+      path = Path.join(dir, "f.exs")
+      File.write!(path, source)
+      Analysis.debug_file(path)
+    end
+
+    test "a file starting with a top-level remote call", %{dir: dir} do
+      source = "Code.ensure_loaded?(Kernel)\n\ndefmodule DebugFile.A do\n  def a, do: :ok\nend\n"
+
+      assert %{modules: [%{name: "DebugFile.A"}], functions: [%{name: :a}]} =
+               debug_source(dir, source)
+    end
+
+    test "a file that is a single remote call", %{dir: dir} do
+      assert %{modules: [], functions: []} = debug_source(dir, "File.cwd!()\n")
+    end
+
+    test "a file that is a single anonymous call", %{dir: dir} do
+      assert %{modules: [], functions: []} = debug_source(dir, "f.(1)\n")
+    end
+
+    test "an empty file", %{dir: dir} do
+      assert %{modules: [], functions: []} = debug_source(dir, "")
+    end
+
+    test "a file that does not parse", %{dir: dir} do
+      assert {:error, :parse_failed} = debug_source(dir, "defmodule do\n")
+    end
+
+    test "a file that does not exist", %{dir: dir} do
+      assert {:error, :read_failed} = Analysis.debug_file(Path.join(dir, "missing.exs"))
+    end
+  end
 end

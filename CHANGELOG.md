@@ -4,6 +4,17 @@ All notable changes to Giulia that affect observable behavior, API contracts,
 analysis output correctness, or cached-data compatibility. Internal refactors
 and test-only changes are not listed here — see the git log for those.
 
+## [Unreleased]
+
+### Fixed — full scan fails on a file starting with a remote call
+
+A full scan logs the structure of the first file it finds, usually
+`mix.exs`. When that file began with a top-level remote call, such as
+`Code.require_file("…")` before `defmodule`, or consisted of an
+anonymous function call, the log step raised and the whole scan ended
+with the project `failed` and nothing indexed. The file is now
+described and the scan continues.
+
 ## [0.3.14 – Build 191] — 2026-12-14 — MCP library 2.2; xref compile outcome in the index status; warm restore, Merkle root and compile-folder fixes
 
 ### Changed — MCP protocol versions

@@ -255,13 +255,13 @@ defmodule Giulia.AST.Analysis do
                 Logger.info("TOP: __block__ with #{length(children)} children")
                 Enum.each(Enum.take(children, 3), fn child ->
                   case child do
-                    {type, _, _} -> Logger.info("  Child: #{type}")
+                    {type, _, _} -> Logger.info("  Child: #{node_head(type)}")
                     _ -> Logger.info("  Child: #{inspect(child, limit: 2)}")
                   end
                 end)
 
               {type, meta, args} ->
-                Logger.info("TOP: #{type} with #{length(args || [])} args")
+                Logger.info("TOP: #{node_head(type)} with #{length(args || [])} args")
                 Logger.info("  Meta: #{inspect(meta, limit: 5)}")
 
               other ->
@@ -287,6 +287,12 @@ defmodule Giulia.AST.Analysis do
   # ============================================================================
   # Private
   # ============================================================================
+
+  # A node's head is an atom for `defmodule`/local calls, but a tuple for a
+  # remote call (`{:., _, [File, :write!]}`) or an anonymous call; only
+  # an atom can be interpolated.
+  defp node_head(type) when is_atom(type), do: Atom.to_string(type)
+  defp node_head(type), do: inspect(type, limit: 3)
 
   defp safe_count_lines(source) when is_binary(source) do
     source |> String.split("\n") |> length()
