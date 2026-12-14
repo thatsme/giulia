@@ -63,6 +63,20 @@ worker and took no runtime profiles. It now logs a warning with the
 outcome and connects anyway; profiles taken without a knowledge graph
 carry no static data for the modules involved.
 
+### Fixed — AST cache checked twice at startup
+
+At startup, the restore from the persistent cache checks every file of
+each project against its cached AST. When files had changed, it started
+a scan, and that scan checked the whole cache again before re-indexing
+the same changed files; on a project of a few hundred files this added
+about ten seconds to every start. On the monitor container, the
+monitor's own boot scan and the restore also checked the same project's
+cache at the same time. The restore now hands its list of changed files
+to the scan, which re-indexes them without a second check, and leaves a
+project whose scan is already running to that scan.
+`Giulia.Context.Indexer.scan/2` takes the list as the `:stale_files`
+option.
+
 ### Fixed — index status documentation
 
 The `GET /api/index/status` reference showed the scan state under a

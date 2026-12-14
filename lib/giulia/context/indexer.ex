@@ -105,6 +105,10 @@ defmodule Giulia.Context.Indexer do
       short-circuit and always cold-extract from disk. Use this after editing
       the extractor or graph builder to make sure the next scan reflects the
       new code; otherwise stale cached ASTs / graphs / metrics would survive.
+    * `:stale_files` (list of paths) — for a caller that has already
+      checked the L2 cache with `Giulia.Persistence.Loader.load_project/1`,
+      which puts the unchanged files back into L1: a non-forced scan
+      re-indexes only these files instead of checking the cache again.
   """
   @spec scan(String.t(), keyword()) :: :ok
   def scan(project_path, opts \\ []) do
@@ -254,7 +258,7 @@ defmodule Giulia.Context.Indexer do
         {:noreply, state}
 
       valid_project_root?(project_path) ->
-        start_scan(state, project_path, force?)
+        start_scan(state, project_path, force?, Keyword.get(opts, :stale_files))
 
       true ->
         Logger.error(
@@ -436,7 +440,7 @@ defmodule Giulia.Context.Indexer do
     get_project_status(state, project_path).status in [:scanning, :building]
   end
 
-  defp start_scan(state, project_path, force?) do
+  defp start_scan(state, project_path, force?, stale_files) do
     Logger.info(
       "Starting project scan: #{project_path}#{if force?, do: " (force=true)", else: ""}"
     )
@@ -450,18 +454,25 @@ defmodule Giulia.Context.Indexer do
 
     # All scan work runs in a supervised task: the warm-start staleness
     # check reads every project file and the restores are heavy, and the
-    # GenServer must stay free to answer status calls meanwhile. A forced
-    # scan bypasses the warm cache so extractor changes take effect.
+    # GenServer must stay free to answer status calls meanwhile.
     # Monitored (async_nolink) so a task that dies never leaves the
     # project stuck in :scanning — see handle_info({:DOWN, ...}).
     task =
       Task.Supervisor.async_nolink(Giulia.TaskSupervisor, fn ->
-        if force?, do: do_scan(project_path), else: warm_or_cold_scan(project_path)
+        run_scan(project_path, force?, stale_files)
         GenServer.cast(__MODULE__, {:scan_complete, project_path})
       end)
 
     {:noreply, track_task(new_state, task, project_path)}
   end
+
+  # A forced scan bypasses the warm cache so extractor changes take effect.
+  # Given stale files, the caller has already checked the cache.
+  defp run_scan(project_path, true, _stale_files), do: do_scan(project_path)
+  defp run_scan(project_path, false, nil), do: warm_or_cold_scan(project_path)
+
+  defp run_scan(project_path, false, stale_files) when is_list(stale_files),
+    do: do_incremental_scan(project_path, stale_files)
 
   # The newest task for a project owns its status; older ones for the same
   # project are forgotten so their late :DOWN cannot clobber a newer scan.

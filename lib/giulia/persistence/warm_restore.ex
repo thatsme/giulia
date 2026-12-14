@@ -89,7 +89,18 @@ defmodule Giulia.Persistence.WarmRestore do
   # Unchanged files come back from the AST cache. Anything else — stale or
   # new files, or a cache that cannot be used — goes through a normal scan,
   # cast after `mark_indexer_ready/1` so the Indexer processes it second.
+  # The scan gets the changed files, so it does not check the cache again.
+  # A project already being scanned is left to that scan, which checks the
+  # cache and restores the unchanged files itself.
   defp restore_asts(project) do
+    if Indexer.status(project).status in [:scanning, :building] do
+      Logger.info("[WarmRestore] Scan of #{project} already running — AST cache left to it")
+    else
+      load_asts(project)
+    end
+  end
+
+  defp load_asts(project) do
     case Loader.load_project(project) do
       {:ok, []} ->
         :ok
@@ -99,7 +110,7 @@ defmodule Giulia.Persistence.WarmRestore do
           "[WarmRestore] #{length(changed)} changed file(s) since the cache for #{project} — scanning"
         )
 
-        Indexer.scan(project)
+        Indexer.scan(project, stale_files: changed)
 
       {:cold_start, :no_cache} ->
         Logger.info("[WarmRestore] No usable AST cache for #{project} — scanning")

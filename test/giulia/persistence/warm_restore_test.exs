@@ -279,6 +279,57 @@ defmodule Giulia.Persistence.WarmRestoreTest do
       assert count > 0
     end
 
+    # Invariant: the AST cache is checked once per restore. The scan the
+    # restore starts for changed files used to check the whole cache again
+    # before reaching the same list of changed files.
+    test "a changed file is re-indexed without a second cache check" do
+      {project, file} =
+        real_project!("defmodule Subject do\nend\n",
+          ast_data: %{modules: [%{name: "Subject", line: 1}], functions: []}
+        )
+
+      File.write!(file, "defmodule Edited do\nend\n")
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert WarmRestore.run_for([project]) == [project]
+          wait_for_scanned_module(project, file, "Edited")
+        end)
+
+      assert length(String.split(log, "Cache restore for #{project}:")) - 1 == 1
+    end
+
+    # Invariant: a project whose scan is running is left to that scan, which
+    # checks the AST cache itself; the restore does not check it in parallel.
+    test "leaves the AST cache of a project being scanned to its scan" do
+      {project, file} =
+        real_project!("defmodule Subject do\nend\n",
+          ast_data: %{modules: [%{name: "Subject", line: 1}], functions: []}
+        )
+
+      File.write!(file, "defmodule Edited do\nend\n")
+      scanning = %{status: :scanning, last_scan: nil, file_count: 0}
+
+      :sys.replace_state(Indexer, fn state ->
+        %{state | projects: Map.put(state.projects, project, scanning)}
+      end)
+
+      on_exit(fn ->
+        :sys.replace_state(Indexer, fn state ->
+          %{state | projects: Map.delete(state.projects, project)}
+        end)
+      end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert WarmRestore.run_for([project]) == [project]
+        end)
+
+      refute log =~ "Cache restore for #{project}:"
+      assert cached_modules(project, file) == []
+      assert %{status: :scanning} = Indexer.status(project)
+    end
+
     test "an empty project list restores nothing" do
       assert WarmRestore.run_for([]) == []
     end
