@@ -27,21 +27,38 @@ defmodule Giulia.Knowledge.Store.Reader do
     end
   end
 
+  # A cached metric is used only when it was computed from the graph
+  # currently published (Giulia.Knowledge.Store.graph_version/1): after a
+  # publish, entries from the previous graph are recomputed, never served.
   defp get_cached(project_path, metric) do
-    case :ets.lookup(@table, {:metrics, project_path}) do
-      [{_, metrics}] -> Map.get(metrics, metric)
-      [] -> nil
+    with [{_, metrics}] <- :ets.lookup(@table, {:metrics, project_path}),
+         [{_, version}] <- :ets.lookup(@table, {:metrics_version, project_path}),
+         true <- version == Giulia.Knowledge.Store.graph_version(project_path) do
+      Map.get(metrics, metric)
+    else
+      _ -> nil
     end
   end
 
-  defp put_cached(project_path, metric, value) do
-    current =
-      case :ets.lookup(@table, {:metrics, project_path}) do
-        [{_, metrics}] -> metrics
-        [] -> %{}
-      end
+  # `version` is the graph version read before the computation started. A
+  # result computed while a new graph was published is not stored.
+  defp put_cached(project_path, metric, value, version) do
+    if version == Giulia.Knowledge.Store.graph_version(project_path) do
+      current =
+        with [{_, metrics}] <- :ets.lookup(@table, {:metrics, project_path}),
+             [{_, ^version}] <- :ets.lookup(@table, {:metrics_version, project_path}) do
+          metrics
+        else
+          _ -> %{}
+        end
 
-    :ets.insert(@table, {{:metrics, project_path}, Map.put(current, metric, value)})
+      :ets.insert(@table, [
+        {{:metrics, project_path}, Map.put(current, metric, value)},
+        {{:metrics_version, project_path}, version}
+      ])
+    end
+
+    :ok
   end
 
   # ============================================================================
@@ -134,9 +151,10 @@ defmodule Giulia.Knowledge.Store.Reader do
   def heatmap(project_path) do
     case get_cached(project_path, :heatmap) do
       nil ->
+        version = Giulia.Knowledge.Store.graph_version(project_path)
         graph = get_graph(project_path)
         result = Analyzer.heatmap(graph, project_path)
-        put_cached(project_path, :heatmap, result)
+        put_cached(project_path, :heatmap, result, version)
         result
 
       cached ->
@@ -148,9 +166,10 @@ defmodule Giulia.Knowledge.Store.Reader do
   def change_risk_score(project_path) do
     case get_cached(project_path, :change_risk) do
       nil ->
+        version = Giulia.Knowledge.Store.graph_version(project_path)
         graph = get_graph(project_path)
         result = Analyzer.change_risk(graph, project_path)
-        put_cached(project_path, :change_risk, result)
+        put_cached(project_path, :change_risk, result, version)
         result
 
       cached ->
@@ -162,9 +181,10 @@ defmodule Giulia.Knowledge.Store.Reader do
   def find_god_modules(project_path) do
     case get_cached(project_path, :god_modules) do
       nil ->
+        version = Giulia.Knowledge.Store.graph_version(project_path)
         graph = get_graph(project_path)
         result = Analyzer.god_modules(graph, project_path)
-        put_cached(project_path, :god_modules, result)
+        put_cached(project_path, :god_modules, result, version)
         result
 
       cached ->
@@ -176,9 +196,10 @@ defmodule Giulia.Knowledge.Store.Reader do
   def find_dead_code(project_path) do
     case get_cached(project_path, :dead_code) do
       nil ->
+        version = Giulia.Knowledge.Store.graph_version(project_path)
         graph = get_graph(project_path)
         result = Analyzer.dead_code(graph, project_path)
-        put_cached(project_path, :dead_code, result)
+        put_cached(project_path, :dead_code, result, version)
         result
 
       cached ->
@@ -220,8 +241,9 @@ defmodule Giulia.Knowledge.Store.Reader do
   def find_coupling(project_path) do
     case get_cached(project_path, :coupling) do
       nil ->
+        version = Giulia.Knowledge.Store.graph_version(project_path)
         result = Analyzer.coupling(project_path)
-        put_cached(project_path, :coupling, result)
+        put_cached(project_path, :coupling, result, version)
         result
 
       cached ->

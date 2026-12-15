@@ -6,6 +6,30 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — an answer could mix the old index and the new one
+
+A request reads a project's index through many separate lookups. A scan
+that started while the request ran (a forced scan clears the index first)
+could make one answer combine parts of the old index and parts of the new
+one, or come from a half-cleared index. Each project now has an index
+generation that changes when a scan starts and when it ends. A successful
+answer that reads a project's index is sent only if the generation did not
+change while it was computed; otherwise the request runs again, up to three
+times, then answers 409 ("the index of … changed during the request",
+retry). This applies to every `GET` and to `POST` `briefing/preflight`,
+`plan/validate` and `knowledge/pre_impact_check`, over REST and MCP alike.
+Requests that change state, such as `POST /api/index/scan`, are never run
+twice.
+
+### Fixed — metrics served from the previous graph after a scan
+
+After a scan published its graph, the cached metrics (`heatmap`,
+`change_risk`, `god_modules`, `dead_code`, `coupling`) of the previous
+graph kept being served for several seconds, until the new ones were
+computed. A cached metric now carries the version of the graph it was
+computed from and is served only while that graph is the current one;
+until the new metrics are warmed, they are computed on request.
+
 ### Changed — MCP is off until a key is set
 
 `docker-compose.yml` set a fixed default for `GIULIA_MCP_KEY`, so every

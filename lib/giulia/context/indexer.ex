@@ -247,7 +247,19 @@ defmodule Giulia.Context.Indexer do
     # compiles: %{project_path => compile_result()}, kept apart from
     # `projects` because scan transitions replace a project's status map
     # whole, while a compile outcome stays true until the next compile.
-    {:ok, %{projects: %{}, last_project: nil, tasks: %{}, compiles: %{}, compiled_since: %{}}}
+    # changes: %{project_path => count} of the changes open on a project's
+    # index (see Giulia.Context.Generation).
+    Giulia.Context.Generation.close_all_open()
+
+    {:ok,
+     %{
+       projects: %{},
+       last_project: nil,
+       tasks: %{},
+       compiles: %{},
+       compiled_since: %{},
+       changes: %{}
+     }}
   end
 
   defp status_reply(state, project_path) do
@@ -261,12 +273,45 @@ defmodule Giulia.Context.Indexer do
     Map.get(state.projects, project_path, %{status: :idle, last_scan: nil, file_count: 0})
   end
 
+  # A project's index is being changed from the start of a scan to its
+  # final status (`idle`, `empty` or `failed`): the index generation follows
+  # the status, so every path out of a scan closes the change it opened.
   defp put_project_status(state, project_path, project_state) do
+    was_changing? = get_project_status(state, project_path).status in [:scanning, :building]
+    changing? = project_state.status in [:scanning, :building]
+
+    state =
+      cond do
+        changing? and not was_changing? -> open_change(state, project_path)
+        was_changing? and not changing? -> close_change(state, project_path)
+        true -> state
+      end
+
     %{
       state
       | projects: Map.put(state.projects, project_path, project_state),
         last_project: project_path
     }
+  end
+
+  defp open_change(state, project_path) do
+    open = Map.get(state.changes, project_path, 0)
+    if open == 0, do: Giulia.Context.Generation.advance(project_path)
+    %{state | changes: Map.put(state.changes, project_path, open + 1)}
+  end
+
+  defp close_change(state, project_path) do
+    case Map.get(state.changes, project_path, 0) do
+      0 ->
+        state
+
+      1 ->
+        Giulia.Context.Generation.advance(project_path)
+        %{state | changes: Map.delete(state.changes, project_path)}
+
+      open ->
+        %{state | changes: Map.put(state.changes, project_path, open - 1)}
+    end
   end
 
   @impl true
@@ -318,23 +363,18 @@ defmodule Giulia.Context.Indexer do
 
   @impl true
   def handle_cast({:scan_file, file_path, project_path}, state) do
-    Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-      store_result(project_path, file_path, process_file(file_path))
-    end)
-
-    {:noreply, state}
+    {:noreply, scan_one_file(state, project_path, file_path)}
   end
 
   # Legacy compat: scan_file without project_path uses last_project
   @impl true
   def handle_cast({:scan_file, file_path}, state) do
     project_path = state.last_project || File.cwd!()
+    {:noreply, scan_one_file(state, project_path, file_path)}
+  end
 
-    Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-      store_result(project_path, file_path, process_file(file_path))
-    end)
-
-    {:noreply, state}
+  def handle_cast({:change_done, project_path}, state) do
+    {:noreply, close_change(state, project_path)}
   end
 
   @impl true
@@ -719,6 +759,20 @@ defmodule Giulia.Context.Indexer do
   """
   @spec ignored?(String.t()) :: boolean()
   def ignored?(path), do: should_ignore?(path)
+
+  # A single-file update changes the index outside a scan: it is a change
+  # of its own, closed when the task ends, whatever its outcome.
+  defp scan_one_file(state, project_path, file_path) do
+    Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
+      try do
+        store_result(project_path, file_path, process_file(file_path))
+      after
+        GenServer.cast(__MODULE__, {:change_done, project_path})
+      end
+    end)
+
+    open_change(state, project_path)
+  end
 
   # A file whose read found it gone leaves the index; a file that failed
   # to parse keeps its previous AST and fingerprint, so it still counts

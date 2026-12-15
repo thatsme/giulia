@@ -473,14 +473,20 @@ defmodule Giulia.Knowledge.Store do
   # --- Casts (async writes) ---
 
   @impl true
-  def handle_cast({:metrics_ready, project_path, metrics}, state) do
-    Logger.info("Metric cache warmed for #{project_path}: #{Enum.join(Map.keys(metrics), ", ")}")
+  def handle_cast({:metrics_ready, project_path, metrics, version}, state) do
+    if version == graph_version(project_path) do
+      Logger.info(
+        "Metric cache warmed for #{project_path}: #{Enum.join(Map.keys(metrics), ", ")}"
+      )
 
-    # Atomic swap: replace entire cache (not merge) so stale entries can't survive
-    ets_replace_metrics(project_path, metrics)
+      # Atomic swap: replace entire cache (not merge) so stale entries can't survive
+      ets_replace_metrics(project_path, metrics, version)
 
-    # Persist metrics to CubDB (Build 102-104)
-    Giulia.Persistence.Writer.persist_metrics(project_path, metrics)
+      # Persist metrics to CubDB (Build 102-104)
+      Giulia.Persistence.Writer.persist_metrics(project_path, metrics)
+    else
+      Logger.info("Metric cache for #{project_path} discarded: a newer graph was published")
+    end
 
     {:noreply, state}
   end
@@ -494,10 +500,9 @@ defmodule Giulia.Knowledge.Store do
       "Knowledge graph rebuilt for #{project_path}: #{vertex_count} vertices, #{edge_count} edges"
     )
 
-    ets_put_graph(project_path, graph)
-    # Don't clear metrics here — keep serving old cache until new metrics are ready.
-    # This prevents the race where a Reader cold-miss computes from the OLD graph
-    # between cache clear and metrics_ready. Atomic swap happens in metrics_ready.
+    # Metric caches computed from the previous graph stop being served now
+    # (they carry its version); the warm-up below fills the new ones.
+    version = ets_put_graph(project_path, graph)
 
     # Persist graph to CubDB (Build 102-104)
     Giulia.Persistence.Writer.persist_graph(project_path, graph)
@@ -531,7 +536,7 @@ defmodule Giulia.Knowledge.Store do
 
     Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
       metrics = Analyzer.compute_cached_metrics(graph, project_path)
-      GenServer.cast(store_pid, {:metrics_ready, project_path, metrics})
+      GenServer.cast(store_pid, {:metrics_ready, project_path, metrics, version})
     end)
 
     {:reply, :ok, state}
@@ -556,7 +561,8 @@ defmodule Giulia.Knowledge.Store do
       "Metric cache restored from disk for #{project_path}: #{Enum.join(Map.keys(metrics), ", ")}"
     )
 
-    ets_put_metrics(project_path, metrics)
+    # Restored with the graph restored just before them (Persistence.Loader).
+    ets_put_metrics(project_path, metrics, graph_version(project_path))
 
     {:reply, :ok, state}
   end
@@ -574,10 +580,10 @@ defmodule Giulia.Knowledge.Store do
           Graph.new(type: :directed)
       end
 
-    ets_put_graph(project_path, graph)
+    version = ets_put_graph(project_path, graph)
     # Sync rebuild: compute metrics inline and atomic-swap
     metrics = Analyzer.compute_cached_metrics(graph, project_path)
-    ets_replace_metrics(project_path, metrics)
+    ets_replace_metrics(project_path, metrics, version)
     {:reply, :ok, state}
   end
 
@@ -675,21 +681,47 @@ defmodule Giulia.Knowledge.Store do
     end
   end
 
-  defp ets_put_graph(project_path, graph) do
-    :ets.insert(@table, {{:graph, project_path}, graph})
+  @doc """
+  The version of the graph published for `project_path`: it increases with
+  every graph written (publish, restore, semantic edge). Metric caches carry
+  the version they were computed from and are used only while it is current.
+  """
+  @spec graph_version(project_path()) :: non_neg_integer()
+  def graph_version(project_path) do
+    case :ets.lookup(@table, {:graph_version, project_path}) do
+      [{_, version}] -> version
+      [] -> 0
+    end
   end
 
-  defp ets_put_metrics(project_path, metrics) do
+  # The graph and its version are written in one insert, atomically.
+  defp ets_put_graph(project_path, graph) do
+    version = graph_version(project_path) + 1
+
+    :ets.insert(@table, [
+      {{:graph, project_path}, graph},
+      {{:graph_version, project_path}, version}
+    ])
+
+    version
+  end
+
+  defp ets_put_metrics(project_path, metrics, version) do
     current =
-      case :ets.lookup(@table, {:metrics, project_path}) do
-        [{_, existing}] -> existing
-        [] -> %{}
+      with [{_, existing}] <- :ets.lookup(@table, {:metrics, project_path}),
+           [{_, ^version}] <- :ets.lookup(@table, {:metrics_version, project_path}) do
+        existing
+      else
+        _ -> %{}
       end
 
-    :ets.insert(@table, {{:metrics, project_path}, Map.merge(current, metrics)})
+    ets_replace_metrics(project_path, Map.merge(current, metrics), version)
   end
 
-  defp ets_replace_metrics(project_path, metrics) do
-    :ets.insert(@table, {{:metrics, project_path}, metrics})
+  defp ets_replace_metrics(project_path, metrics, version) do
+    :ets.insert(@table, [
+      {{:metrics, project_path}, metrics},
+      {{:metrics_version, project_path}, version}
+    ])
   end
 end

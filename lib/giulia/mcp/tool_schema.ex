@@ -79,6 +79,14 @@ defmodule Giulia.MCP.ToolSchema do
     |> Enum.map(&skill_to_tool/1)
   end
 
+  @doc "The endpoint (`\"GET /api/...\"`) a tool is generated from; `nil` for an unknown tool."
+  @spec endpoint_for(String.t()) :: String.t() | nil
+  def endpoint_for(tool_name) do
+    @routers
+    |> Enum.flat_map(& &1.__skills__())
+    |> Enum.find_value(fn skill -> if tool_name(skill) == tool_name, do: skill.endpoint end)
+  end
+
   @doc "Return the list of router modules used for tool discovery."
   @spec routers() :: [module()]
   def routers, do: @routers

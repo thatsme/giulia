@@ -4542,6 +4542,7 @@ Common HTTP status codes:
 | 200  | Success                                                    |
 | 400  | Bad request (missing required parameters)                  |
 | 404  | Resource not found (module not in graph, profile missing)  |
+| 409  | Project not ready (scan in progress, never scanned), or its index changed while the request ran and kept changing over three attempts (`"error": "the index of <path> changed during the request"`): retry |
 | 422  | Unprocessable entity (valid request but processing failed) |
 | 500  | Internal server error                                      |
 | 503  | Service unavailable (EmbeddingServing not loaded)          |

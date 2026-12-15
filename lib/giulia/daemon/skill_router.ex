@@ -97,6 +97,13 @@ defmodule Giulia.Daemon.SkillRouter do
       )
 
       plug(:dispatch)
+
+      # Every answer that reads a project's index comes from one consistent
+      # index (Giulia.Daemon.Consistency).
+      def call(conn, opts) do
+        Giulia.Daemon.Consistency.call(conn, &super(&1, opts))
+      end
+
       import Giulia.Daemon.Helpers
       Module.register_attribute(__MODULE__, :skill, accumulate: true)
       @before_compile Giulia.Daemon.SkillRouter

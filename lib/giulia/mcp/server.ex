@@ -45,7 +45,13 @@ defmodule Giulia.MCP.Server do
   def handle_tool_call(name, args, frame) do
     case ToolSchema.handler_for(name) do
       {module, fun} ->
-        execute(frame, args, fn -> apply(module, fun, [args]) end)
+        # Answers that read a project's index come from one consistent
+        # index (Giulia.Daemon.Consistency), as over REST.
+        execute(frame, args, fn ->
+          Giulia.Daemon.Consistency.run_tool(ToolSchema.endpoint_for(name), args, fn ->
+            apply(module, fun, [args])
+          end)
+        end)
 
       :no_handler ->
         {:error, Error.protocol(:invalid_params, %{message: "Unknown tool: #{name}"}), frame}

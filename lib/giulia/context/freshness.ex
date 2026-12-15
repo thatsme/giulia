@@ -114,16 +114,23 @@ defmodule Giulia.Context.Freshness do
     {:ok, nil}
   end
 
+  # A report describes one index generation (Giulia.Context.Generation):
+  # it is served only while that generation is current, and a report whose
+  # check overlapped a change of the index is returned but not cached.
   defp cached_report(project_path) do
     now = System.monotonic_time(:millisecond)
+    generation = Giulia.Context.Generation.current(project_path)
 
     case :ets.lookup(@table, project_path) do
-      [{_, at, report}] when now - at < @ttl_ms ->
+      [{_, at, report, ^generation}] when now - at < @ttl_ms ->
         report
 
       _ ->
         report = check(project_path, indexed_paths(project_path), stored_lookup(project_path))
-        :ets.insert(@table, {project_path, now, report})
+
+        if Giulia.Context.Generation.stable?(project_path, generation),
+          do: :ets.insert(@table, {project_path, now, report, generation})
+
         report
     end
   end

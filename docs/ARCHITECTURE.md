@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 211 · v0.3.15 and later unreleased builds · 2026-12-15
+> **Document version**: Build 212 · v0.3.15 and later unreleased builds · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -206,7 +206,12 @@ The hot path. All API reads hit L1 first.
   data in Context.Store.
 
 - **Metric caches**: Computed lazily and cached in Knowledge.Store's ETS table under
-  `{:metrics, project_path}`. Five cached metrics: `heatmap`, `change_risk`, `god_modules`, `dead_code`,
+  `{:metrics, project_path}`, tagged with the version of the graph they were
+  computed from (`{:metrics_version, project_path}`). Every graph written
+  (publish, restore, semantic edge) gets a new version, in the same insert as
+  the graph; a cached metric is served only while its version is the current
+  one, and a computation that finishes after a newer graph was published is
+  not stored. Five cached metrics: `heatmap`, `change_risk`, `god_modules`, `dead_code`,
   `coupling`. Warmed eagerly after graph rebuild via a background Task. Sub-10ms on
   warm reads (was 570-1166ms before caching).
 
@@ -487,6 +492,30 @@ REST responses for the project, and in `_meta` on MCP tool results. The index
 is not refreshed automatically: file events from the host do not reach the
 container on every platform, and an automatic scan would hold the project in
 `scanning`/`building` after every edit.
+
+### Consistent Answers (Index Generation)
+
+A request reads a project's index through many separate lookups (ASTs, file
+list, graph, metric caches); a scan changing the index meanwhile could make one
+answer mix the old index and the new one. `Context.Generation` keeps a
+per-project counter in the `Context.Store` ETS table that is odd while the
+index is being changed and even otherwise. `Context.Indexer` is its only
+writer: it counts the changes open on a project (a scan from its start to its
+final status, a single-file update) and advances the counter when the first
+opens and when the last closes, so every way out of a scan closes its change.
+A generation left odd by an Indexer crash is closed when the Indexer starts.
+
+The counter is the sequence number of a seqlock (`Daemon.Consistency`): the
+generation is recorded before a request's handler runs, and a 2xx answer is
+sent only if it is unchanged and even when the answer is about to go out;
+otherwise the request runs again once the change completes, up to three times,
+then answers 409 "index changed during the request". REST requests are guarded
+in `SkillRouter` (`call/2` of every sub-router, the check in a `before_send`
+callback); MCP tool calls in `MCP.Server`. Only requests that read are guarded
+(every `GET`, and `POST` `briefing/preflight`, `plan/validate`,
+`knowledge/pre_impact_check`); a request that changes state is never run
+twice, and non-2xx answers carry no index data and pass unchanged. The
+freshness report cache is tagged with the generation in the same way.
 
 ### Runtime Introspection Pipeline
 
@@ -824,6 +853,10 @@ Endpoint.ex                     core routes + forward declarations
     v
 Sub-router (e.g., Routers.Knowledge)
     |
+    v
+Daemon.Consistency.call/2        records the project's index generation; a 2xx
+    |                            answer is sent only if it is unchanged, else the
+    |                            request runs again (Section 6, Consistent Answers)
     v
 Daemon.Edge.resolve_ready/1     path resolution + scan-readiness (shared with MCP dispatch);
                                 a cached project not in memory is scanned here
@@ -1257,6 +1290,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 212 (unreleased after v0.3.15) | 2026-12-15 | Index generation and the consistency guard: answers that read a project's index come from one consistent index (Section 6, Consistent Answers; Section 12); metric caches carry the version of their graph (Section 4). |
 | Build 211 (unreleased after v0.3.15) | 2026-12-15 | The monitor runs no L3 processes and sends no snapshot notices (Sections 3 and 4); MCP starts only with a non-empty `GIULIA_MCP_KEY`, and the compose file no longer sets one. |
 | Build 210 / v0.3.15 | 2026-12-15 | A file's fingerprint (modification time, content hash, new read time) is taken from the bytes parsed; freshness applies the racily-clean rule; files found deleted leave L1, L2 and the graph on any scan (Sections 4 and 6). L2 schema 11. |
 | Build 209 (unreleased after v0.3.14) | 2026-12-15 | The xref compile leaves the analysed project's `mix.lock` as it found it; worker and monitor take turns compiling the same project (Section 6). |
