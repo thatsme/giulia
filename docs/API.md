@@ -548,6 +548,14 @@ analysis since the daemon started:
 [Index freshness](#index-freshness)); `null` while the project is not
 indexed or a scan of it is running.
 
+`refreshing` is present while a refresh runs (`{"started_at": ...}`); the
+project stays `idle` and answers from its current index meanwhile.
+`last_refresh` describes the last refresh: `status` `ok` (with `reindexed`
+and `removed` file counts), `unchanged` (nothing to re-index) or `failed`
+(with `error`; the previous index stayed in place), and `at`. A refresh that
+dies while writing its result leaves the project `failed` and starts a full
+scan.
+
 **Example:**
 
 ```bash
@@ -591,14 +599,19 @@ curl http://localhost:4000/api/index/status
 
 ### POST /api/index/scan
 
-Trigger a full re-index of a project. Scans all `.ex` files, builds AST entries, property graph, and embeddings.
+Bring a project's index up to date.
+
+- **Refresh** (`force` absent or `false`, project already indexed and idle): only the files changed, added or deleted since they were indexed are re-indexed, in the background. The project keeps answering from its current index meanwhile (no 409; responses carry `x-giulia-index-refreshing: true`); the new ASTs, file list and graph replace the old ones in one step once the graph is built. The response says `"status": "refreshing"`.
+- **Scan** (`force: true`, or a project not indexed yet): a full scan; scan-gated endpoints answer 409 until it completes. The response says `"status": "scanning"`.
+
+A request while a scan or refresh of the project is running is ignored and reports the one running.
 
 **Parameters (JSON body):**
 
 | Field  | Required | Description            |
 |--------|----------|------------------------|
 | `path` | Yes      | Host-side project path |
-| `force` | No      | `true` re-extracts every file, bypassing the persistent AST cache (default: `false`, which re-parses only changed files) |
+| `force` | No      | `true`: full scan, re-extracting every file and bypassing the persistent AST cache (default `false`: refresh of an indexed project) |
 
 **Example:**
 
@@ -4508,20 +4521,23 @@ compares the index with the files on disk and reports the difference:
 | `stale` | `changed + added + deleted`. |
 | `sample` | Up to five of those files, relative to the project. |
 | `checked_at` | When the comparison ran. |
+| `refreshing` | `true` while a refresh of the project runs. |
 
 The comparison walks the project's scan roots, so it is cached per
 project for 15 seconds and dropped when a scan of the project completes.
 
 - **REST:** a response for an indexed project (`path` in the query string
   or JSON body) carries the header `x-giulia-index-stale: <stale>` when
-  `stale > 0`. The response body is unchanged.
+  `stale > 0`, and `x-giulia-index-refreshing: true` while a refresh runs.
+  The response body is unchanged.
 - **MCP:** a tool result for an indexed project (`path` argument) carries
   the full report in `_meta` under `giulia/index_freshness` when
-  `stale > 0`. The result content is unchanged.
+  `stale > 0` or a refresh runs. The result content is unchanged.
 - `GET /api/index/status` includes the report as `freshness`.
 
-`POST /api/index/scan` brings the index up to date; a non-forced scan
-re-indexes only the files that changed.
+`POST /api/index/scan` brings the index up to date; for an indexed project
+it is a refresh, which re-indexes only the files that changed and keeps the
+project answering meanwhile.
 
 ---
 

@@ -6,6 +6,29 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Changed — re-indexing an indexed project no longer takes it offline
+
+`POST /api/index/scan` without `force` for a project that is already indexed
+now refreshes it instead of rescanning it: the files changed, added or
+deleted since they were indexed are re-parsed, the project is compiled and
+its graph built in the background, and the new index replaces the old one in
+one step. Until then every endpoint keeps answering from the previous index
+instead of answering 409 for 20–60 seconds. The response reports
+`"status": "refreshing"` (`"scanning"` for a forced scan or a project not
+indexed yet, which behave as before). While a refresh runs, REST responses
+carry `x-giulia-index-refreshing: true`, the MCP freshness `_meta` carries
+`refreshing: true`, and `GET /api/index/status` shows `refreshing`; the
+outcome of the last refresh is in `last_refresh`. A refresh that fails keeps
+the previous index; one that dies while writing its result leaves the project
+`failed` and starts a full scan. The changed files handed over by the restore
+at startup are refreshed the same way, so a project restored from its cache
+answers while they are re-indexed.
+
+### Fixed — MCP `index_scan` ignored `force`
+
+The `index_scan` tool declared a `force` parameter but always ran a non-forced
+scan. It now honours `force` as `POST /api/index/scan` does.
+
 ### Fixed — an answer could mix the old index and the new one
 
 A request reads a project's index through many separate lookups. A scan

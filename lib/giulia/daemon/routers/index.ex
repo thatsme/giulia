@@ -156,9 +156,11 @@ defmodule Giulia.Daemon.Routers.Index do
       }
     },
     returns:
-      "JSON confirmation that scanning started. Pass `force: true` to bypass " <>
-        "the L2 warm-cache and cold-extract from disk — needed after editing " <>
-        "the extractor or graph builder.",
+      "JSON {status, path, force}. status \"refreshing\": the project is indexed, " <>
+        "so only changed files are re-indexed in the background while the current " <>
+        "index keeps answering (no 409); \"scanning\": a full scan, 409 until it " <>
+        "completes. Pass `force: true` for a full scan that bypasses the L2 cache — " <>
+        "needed after editing the extractor or graph builder.",
     notes:
       "422 if :path is missing, not a directory, or lacks a project marker " <>
         "(mix.exs / GIULIA.md / package.json / Cargo.toml / go.mod).",
@@ -195,8 +197,13 @@ defmodule Giulia.Daemon.Routers.Index do
         })
 
       true ->
-        Giulia.Context.Indexer.scan(resolved_path, force: force?)
-        send_json(conn, 200, %{status: "scanning", path: resolved_path, force: force?})
+        case Giulia.Context.Indexer.scan_started(resolved_path, force: force?) do
+          {:error, :no_project_root} ->
+            send_json(conn, 422, %{error: "No project root marker found", path: resolved_path})
+
+          started ->
+            send_json(conn, 200, %{status: started, path: resolved_path, force: force?})
+        end
     end
   end
 

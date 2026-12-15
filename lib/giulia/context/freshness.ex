@@ -39,6 +39,7 @@ defmodule Giulia.Context.Freshness do
   @racy_margin_s 2
 
   @type report :: %{
+          optional(:refreshing) => boolean(),
           stale: non_neg_integer(),
           changed: non_neg_integer(),
           added: non_neg_integer(),
@@ -58,8 +59,11 @@ defmodule Giulia.Context.Freshness do
   @spec report(String.t() | nil) :: report() | nil
   def report(project_path) when is_binary(project_path) and project_path != "" do
     case Giulia.Context.Indexer.status(project_path) do
-      %{status: :idle, file_count: n} when n > 0 -> cached_report(project_path)
-      _ -> nil
+      %{status: :idle, file_count: n} = status when n > 0 ->
+        Map.put(cached_report(project_path), :refreshing, Map.get(status, :refreshing) != nil)
+
+      _ ->
+        nil
     end
   end
 
@@ -84,17 +88,8 @@ defmodule Giulia.Context.Freshness do
           (String.t() -> {term(), binary() | nil, integer() | nil})
         ) :: report()
   def check(project_path, indexed, stored) do
-    on_disk = MapSet.new(Giulia.Context.Indexer.source_files(project_path))
-    indexed = MapSet.new(indexed)
-
-    deleted = indexed |> MapSet.difference(on_disk) |> Enum.sort()
-    added = on_disk |> MapSet.difference(indexed) |> Enum.sort()
-
-    changed =
-      indexed
-      |> MapSet.intersection(on_disk)
-      |> Enum.filter(&changed?(&1, stored.(&1)))
-      |> Enum.sort()
+    %{changed: changed, added: added, deleted: deleted} =
+      changes(project_path, indexed, stored)
 
     stale = changed ++ added ++ deleted
 
@@ -105,6 +100,43 @@ defmodule Giulia.Context.Freshness do
       deleted: length(deleted),
       sample: Enum.map(Enum.take(stale, @sample_size), &Path.relative_to(&1, project_path)),
       checked_at: DateTime.utc_now()
+    }
+  end
+
+  @doc """
+  The files of `project_path` whose index entry is behind them, uncached:
+  changed, added and deleted paths, sorted. This is what a refresh
+  re-indexes.
+  """
+  @spec changes(String.t()) :: %{
+          changed: [String.t()],
+          added: [String.t()],
+          deleted: [String.t()]
+        }
+  def changes(project_path) do
+    changes(project_path, indexed_paths(project_path), stored_lookup(project_path))
+  end
+
+  @doc false
+  @spec changes(String.t(), [String.t()], (String.t() -> tuple())) :: %{
+          changed: [String.t()],
+          added: [String.t()],
+          deleted: [String.t()]
+        }
+  def changes(project_path, indexed, stored) do
+    on_disk = MapSet.new(Giulia.Context.Indexer.source_files(project_path))
+    indexed = MapSet.new(indexed)
+
+    changed =
+      indexed
+      |> MapSet.intersection(on_disk)
+      |> Enum.filter(&changed?(&1, stored.(&1)))
+      |> Enum.sort()
+
+    %{
+      changed: changed,
+      added: on_disk |> MapSet.difference(indexed) |> Enum.sort(),
+      deleted: indexed |> MapSet.difference(on_disk) |> Enum.sort()
     }
   end
 

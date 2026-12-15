@@ -58,8 +58,13 @@ defmodule Giulia.Context.Indexer do
           required(:last_scan) => DateTime.t() | nil,
           required(:file_count) => non_neg_integer(),
           optional(:error) => String.t(),
-          optional(:compile) => compile_result()
+          optional(:compile) => compile_result(),
+          optional(:refreshing) => refresh_info() | nil,
+          optional(:last_refresh) => map()
         }
+
+  @typedoc "A refresh in progress: when it started."
+  @type refresh_info :: %{started_at: DateTime.t()}
 
   # Outcome of the last xref compile (`ensure_compiled/1`) of a project in
   # this daemon's lifetime. "failed" means the xref call edges in the graph
@@ -113,6 +118,43 @@ defmodule Giulia.Context.Indexer do
   @spec scan(String.t(), keyword()) :: :ok
   def scan(project_path, opts \\ []) do
     GenServer.cast(__MODULE__, {:scan, project_path, opts})
+  end
+
+  @doc """
+  `scan/2`, synchronously, returning what was started: `:scanning` (a
+  scan; the project answers 409 until it completes), `:refreshing` (a
+  refresh of an indexed project, which keeps answering from its current
+  index meanwhile; see `refresh` below), `:in_progress` (a scan or refresh
+  of the project is already running; the request is ignored) or
+  `:no_project_root`.
+
+  A request without `force` for a project that is indexed and idle is a
+  refresh: the files that changed are parsed aside, the project is
+  compiled and its graph built from the current ASTs plus the staged ones,
+  and only then are the ASTs, the file list and the graph written, as one
+  change of the index generation (`Giulia.Context.Generation`). Until that
+  moment every answer comes from the previous, consistent index. A refresh
+  that fails before writing leaves the previous index in place
+  (`last_refresh` in the status says why); one that dies while writing
+  leaves the project `failed` and starts a forced scan.
+  """
+  @spec request_scan(String.t(), keyword()) ::
+          :scanning | :refreshing | :in_progress | :no_project_root
+  def request_scan(project_path, opts \\ []) do
+    GenServer.call(__MODULE__, {:scan, project_path, opts})
+  end
+
+  @doc """
+  What a scan request for `project_path` reports: the scan or refresh it
+  started, or for an ignored request the one already running.
+  """
+  @spec scan_started(String.t(), keyword()) :: String.t() | {:error, :no_project_root}
+  def scan_started(project_path, opts) do
+    case request_scan(project_path, opts) do
+      :no_project_root -> {:error, :no_project_root}
+      :in_progress -> if status(project_path)[:refreshing], do: "refreshing", else: "scanning"
+      started -> Atom.to_string(started)
+    end
   end
 
   @doc """
@@ -258,7 +300,11 @@ defmodule Giulia.Context.Indexer do
        tasks: %{},
        compiles: %{},
        compiled_since: %{},
-       changes: %{}
+       changes: %{},
+       # refreshes: %{task_ref => project_path}; committing: projects whose
+       # refresh is writing its result (see run_refresh/2).
+       refreshes: %{},
+       committing: MapSet.new()
      }}
   end
 
@@ -317,31 +363,8 @@ defmodule Giulia.Context.Indexer do
   @impl true
   @spec handle_cast(term(), map()) :: {:noreply, map()}
   def handle_cast({:scan, project_path, opts}, state) do
-    force? = Keyword.get(opts, :force, false)
-
-    cond do
-      # One scan per project at a time. Requests arrive one by one through
-      # this mailbox, so check-and-start is atomic; the status is the lock,
-      # released when the scan or post-scan task ends (:DOWN included).
-      scan_in_progress?(state, project_path) ->
-        Logger.info(
-          "Scan of #{project_path} already in progress — request ignored" <>
-            if(force?, do: " (force=true)", else: "")
-        )
-
-        {:noreply, state}
-
-      valid_project_root?(project_path) ->
-        start_scan(state, project_path, force?, Keyword.get(opts, :stale_files))
-
-      true ->
-        Logger.error(
-          "SCAN REFUSED: No project root marker found at #{project_path}. " <>
-            "Expected one of: #{Enum.join(Giulia.Config.DispatchInvariants.project_markers(), ", ")}"
-        )
-
-        {:noreply, state}
-    end
+    {_started, state} = decide_scan(state, project_path, opts)
+    {:noreply, state}
   end
 
   # Backward compat: callers using the old 2-tuple cast pattern.
@@ -472,15 +495,32 @@ defmodule Giulia.Context.Indexer do
   # A scan or post-scan task returned normally: its cast already moved the
   # project on, so only the monitor needs dropping.
   @impl true
-  def handle_info({ref, _result}, state) when is_reference(ref) do
+  def handle_info({ref, result}, state) when is_reference(ref) do
     Process.demonitor(ref, [:flush])
-    {:noreply, %{state | tasks: Map.delete(state.tasks, ref)}}
+
+    case Map.pop(state.refreshes, ref) do
+      {nil, _refreshes} ->
+        {:noreply, %{state | tasks: Map.delete(state.tasks, ref)}}
+
+      {project_path, refreshes} ->
+        {:noreply, finish_refresh(%{state | refreshes: refreshes}, project_path, result)}
+    end
   end
 
   # A task died before replying (raise, exit, kill). If it still owns its
   # project's status, the project would otherwise stay :scanning/:building
   # forever and every scan-gated endpoint would 409 until a daemon restart.
   def handle_info({:DOWN, ref, :process, _pid, reason}, state) do
+    case Map.pop(state.refreshes, ref) do
+      {nil, _refreshes} ->
+        task_down(state, ref, reason)
+
+      {project_path, refreshes} ->
+        refresh_down(%{state | refreshes: refreshes}, project_path, reason)
+    end
+  end
+
+  defp task_down(state, ref, reason) do
     case Map.pop(state.tasks, ref) do
       {nil, _tasks} ->
         # Superseded by a newer task for the same project — not ours to report.
@@ -503,8 +543,199 @@ defmodule Giulia.Context.Indexer do
     end
   end
 
+  defp finish_refresh(state, project_path, result) do
+    last_refresh =
+      case result do
+        {:refreshed, counts} -> Map.merge(%{status: "ok", at: DateTime.utc_now()}, counts)
+        :unchanged -> %{status: "unchanged", at: DateTime.utc_now()}
+      end
+
+    Logger.info("Refresh of #{project_path}: #{inspect(last_refresh)}")
+    put_refresh_result(state, project_path, last_refresh)
+  end
+
+  # Died before writing: the previous index is intact and keeps answering.
+  # Died while writing: the index may be half written, so the project
+  # answers 409 (failed, then scanning) and a forced scan rebuilds it from
+  # the files. The scan opens its change before the refresh's is closed,
+  # so the generation stays odd throughout.
+  defp refresh_down(state, project_path, reason) do
+    error = Exception.format_exit(reason)
+
+    if MapSet.member?(state.committing, project_path) do
+      Logger.error(
+        "[Indexer] Refresh of #{project_path} died while writing: #{error}. " <>
+          "Rebuilding the index with a forced scan."
+      )
+
+      state
+      |> Map.update!(:committing, &MapSet.delete(&1, project_path))
+      |> put_project_status(project_path, %{
+        status: :failed,
+        error: "refresh died while writing: #{error}",
+        last_scan: nil,
+        file_count: 0
+      })
+      |> start_scan(project_path, true, nil)
+      |> close_change(project_path)
+      |> then(&{:noreply, &1})
+    else
+      Logger.error("[Indexer] Refresh of #{project_path} failed: #{error}")
+
+      last_refresh = %{status: "failed", error: error, at: DateTime.utc_now()}
+      {:noreply, put_refresh_result(state, project_path, last_refresh)}
+    end
+  end
+
+  defp put_refresh_result(state, project_path, last_refresh) do
+    project_state =
+      state
+      |> get_project_status(project_path)
+      |> Map.delete(:refreshing)
+      |> Map.put(:last_refresh, last_refresh)
+
+    put_project_status(state, project_path, project_state)
+  end
+
+  # Runs in the refresh task. Nothing is written to the index until the
+  # graph of the new state is built: parse aside, compile, build, then
+  # write everything inside one change of the index generation.
+  defp run_refresh(project_path, files) do
+    files = files || refresh_candidates(project_path)
+
+    {staged, deleted} =
+      files
+      |> Task.async_stream(fn file -> {file, process_file(file)} end,
+        max_concurrency: System.schedulers_online(),
+        timeout: 30_000
+      )
+      |> Enum.reduce({%{}, []}, fn
+        {:ok, {file, {:ok, ast, fingerprint}}}, {staged, deleted} ->
+          {Map.put(staged, file, {ast, fingerprint}), deleted}
+
+        {:ok, {file, {:error, :enoent}}}, {staged, deleted} ->
+          {staged, [file | deleted]}
+
+        {:ok, {file, {:error, reason}}}, acc ->
+          Logger.warning("Refresh: failed to index #{file}: #{inspect(reason)}")
+          acc
+
+        {:exit, reason}, acc ->
+          Logger.error("Refresh: parse task crashed: #{inspect(reason)}")
+          acc
+      end)
+
+    if staged == %{} and deleted == [] do
+      :unchanged
+    else
+      build_and_commit(project_path, staged, deleted)
+    end
+  end
+
+  defp refresh_candidates(project_path) do
+    %{changed: changed, added: added, deleted: deleted} =
+      Giulia.Context.Freshness.changes(project_path)
+
+    changed ++ added ++ deleted
+  end
+
+  defp build_and_commit(project_path, staged, deleted) do
+    started_at = System.os_time(:second)
+    result = compile_result(ensure_compiled(project_path))
+    GenServer.cast(__MODULE__, {:compile_result, project_path, result, started_at})
+
+    asts =
+      project_path
+      |> Giulia.Context.Store.all_asts()
+      |> Map.drop(deleted)
+      |> Map.merge(Map.new(staged, fn {file, {ast, _fingerprint}} -> {file, ast} end))
+
+    graph = Giulia.Knowledge.Builder.build_graph(asts)
+
+    files =
+      project_path
+      |> find_files_across_roots()
+      |> maybe_include_mix_exs(project_path)
+
+    :ok = GenServer.call(__MODULE__, {:refresh_commit, project_path, :open})
+
+    Enum.each(staged, fn {file, {ast, fingerprint}} ->
+      Giulia.Context.Store.put_ast(project_path, file, ast, fingerprint)
+    end)
+
+    Enum.each(deleted, &Giulia.Context.Store.delete_ast(project_path, &1))
+    Giulia.Context.Store.put_project_files(project_path, files)
+    # The freshness check reads fingerprints from L2: they must be there
+    # before the change closes, or the new index looks behind its files.
+    Giulia.Persistence.Writer.flush_now(project_path)
+    :ok = Giulia.Knowledge.Store.publish(project_path, graph)
+    Giulia.Context.Freshness.invalidate(project_path)
+
+    :ok =
+      GenServer.call(__MODULE__, {:refresh_commit, project_path, {:close, map_size(asts)}})
+
+    Giulia.Intelligence.SemanticIndex.embed_project(project_path)
+
+    {:refreshed, %{reindexed: map_size(staged), removed: length(deleted)}}
+  end
+
+  # A refresh counts as in progress too: one scan or refresh per project.
   defp scan_in_progress?(state, project_path) do
-    get_project_status(state, project_path).status in [:scanning, :building]
+    project = get_project_status(state, project_path)
+    project.status in [:scanning, :building] or Map.get(project, :refreshing) != nil
+  end
+
+  defp indexed_and_idle?(state, project_path) do
+    match?(%{status: :idle, file_count: n} when n > 0, get_project_status(state, project_path))
+  end
+
+  defp decide_scan(state, project_path, opts) do
+    force? = Keyword.get(opts, :force, false)
+
+    cond do
+      # One scan per project at a time. Requests arrive one by one through
+      # this mailbox, so check-and-start is atomic; the status is the lock,
+      # released when the scan or post-scan task ends (:DOWN included).
+      scan_in_progress?(state, project_path) ->
+        Logger.info(
+          "Scan of #{project_path} already in progress — request ignored" <>
+            if(force?, do: " (force=true)", else: "")
+        )
+
+        {:in_progress, state}
+
+      not valid_project_root?(project_path) ->
+        Logger.error(
+          "SCAN REFUSED: No project root marker found at #{project_path}. " <>
+            "Expected one of: #{Enum.join(Giulia.Config.DispatchInvariants.project_markers(), ", ")}"
+        )
+
+        {:no_project_root, state}
+
+      not force? and indexed_and_idle?(state, project_path) ->
+        {:refreshing, start_refresh(state, project_path, Keyword.get(opts, :stale_files))}
+
+      true ->
+        {:scanning, start_scan(state, project_path, force?, Keyword.get(opts, :stale_files))}
+    end
+  end
+
+  defp start_refresh(state, project_path, files) do
+    Logger.info("Refreshing #{project_path} (the current index keeps answering)")
+
+    project_state =
+      state
+      |> get_project_status(project_path)
+      |> Map.put(:refreshing, %{started_at: DateTime.utc_now()})
+
+    task =
+      Task.Supervisor.async_nolink(Giulia.TaskSupervisor, fn ->
+        run_refresh(project_path, files)
+      end)
+
+    state
+    |> put_project_status(project_path, project_state)
+    |> Map.update!(:refreshes, &Map.put(&1, task.ref, project_path))
   end
 
   defp start_scan(state, project_path, force?, stale_files) do
@@ -530,7 +761,7 @@ defmodule Giulia.Context.Indexer do
         GenServer.cast(__MODULE__, {:scan_complete, project_path})
       end)
 
-    {:noreply, track_task(new_state, task, project_path)}
+    track_task(new_state, task, project_path)
   end
 
   # A forced scan bypasses the warm cache so extractor changes take effect.
@@ -579,6 +810,33 @@ defmodule Giulia.Context.Indexer do
 
   @impl true
   @spec handle_call(term(), GenServer.from(), map()) :: {:reply, term(), map()}
+  def handle_call({:scan, project_path, opts}, _from, state) do
+    {started, state} = decide_scan(state, project_path, opts)
+    {:reply, started, state}
+  end
+
+  # A refresh writes its result as one change of the index generation,
+  # opened and closed here: the Indexer stays the generation's only writer.
+  def handle_call({:refresh_commit, project_path, :open}, _from, state) do
+    state = open_change(state, project_path)
+    {:reply, :ok, %{state | committing: MapSet.put(state.committing, project_path)}}
+  end
+
+  def handle_call({:refresh_commit, project_path, {:close, file_count}}, _from, state) do
+    project_state =
+      state
+      |> get_project_status(project_path)
+      |> Map.merge(%{file_count: file_count, last_scan: DateTime.utc_now()})
+
+    state =
+      state
+      |> close_change(project_path)
+      |> Map.update!(:committing, &MapSet.delete(&1, project_path))
+      |> put_project_status(project_path, project_state)
+
+    {:reply, :ok, state}
+  end
+
   def handle_call({:status, project_path}, _from, state) do
     {:reply, status_reply(state, project_path), state}
   end

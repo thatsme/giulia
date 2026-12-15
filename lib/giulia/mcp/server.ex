@@ -136,6 +136,9 @@ defmodule Giulia.MCP.Server do
       %{stale: n} = report when n > 0 ->
         Response.meta(response, %{"giulia/index_freshness" => report})
 
+      %{refreshing: true} = report ->
+        Response.meta(response, %{"giulia/index_freshness" => report})
+
       _ ->
         response
     end

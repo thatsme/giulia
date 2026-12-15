@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 212 · v0.3.15 and later unreleased builds · 2026-12-15
+> **Document version**: Build 213 · v0.3.15 and later unreleased builds · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -464,8 +464,23 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
 
   A pipeline that crashes leaves the project `failed` with the reason, never
   `idle` with a missing or empty graph.
+- **Refresh.** A non-forced scan request for a project that is `idle` with an
+  index is a refresh (`Indexer.request_scan/2` reports which one started). It
+  runs in a supervised task while the project stays `idle`, with `refreshing`
+  in its status: the changed, added and deleted files (`Freshness.changes/1`,
+  or the list the warm restore passes) are parsed aside with the same
+  read-once rules; the project is compiled for xref; the graph is built from
+  the current ASTs plus the staged ones minus the deleted ones. Only then is
+  the result written (ASTs and fingerprints to L1 and L2, deletions, file
+  list, L2 flush, graph publish) inside one change of the index generation,
+  opened and closed by the Indexer. A refresh that fails before writing
+  leaves the previous index in place (`last_refresh` says why); one that dies
+  while writing leaves the project `failed` and starts a forced scan, which
+  opens its change before the refresh's closes, so the generation stays odd
+  until the index is rebuilt. A scan or refresh request for a project being
+  refreshed is ignored.
 - **Readiness for requests.** Scan-gated endpoints answer 409 while a project is
-  `scanning` or `building`. A project not in memory but with an L2 cache on disk
+  `scanning` or `building` (not while it is refreshing). A project not in memory but with an L2 cache on disk
   (typically after a code-digest change) is scanned on its first request
   (`Daemon.Helpers.ready_state/1`), which answers 409 "scan in progress".
 
@@ -489,9 +504,10 @@ on a host-mounted folder), so the result is cached per project for 15 seconds
 and dropped when a scan of the project completes. It is reported as
 `freshness` in `GET /api/index/status`, as the `x-giulia-index-stale` header on
 REST responses for the project, and in `_meta` on MCP tool results. The index
-is not refreshed automatically: file events from the host do not reach the
-container on every platform, and an automatic scan would hold the project in
-`scanning`/`building` after every edit.
+is not refreshed automatically yet: `POST /api/index/scan` refreshes an
+indexed project in the background (see Refresh above). While a refresh runs,
+REST responses carry `x-giulia-index-refreshing: true` and the MCP `_meta`
+report `refreshing: true`.
 
 ### Consistent Answers (Index Generation)
 
@@ -503,6 +519,7 @@ index is being changed and even otherwise. `Context.Indexer` is its only
 writer: it counts the changes open on a project (a scan from its start to its
 final status, a single-file update) and advances the counter when the first
 opens and when the last closes, so every way out of a scan closes its change.
+A refresh writes its result inside one such change.
 A generation left odd by an Indexer crash is closed when the Indexer starts.
 
 The counter is the sequence number of a seqlock (`Daemon.Consistency`): the
@@ -1290,6 +1307,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 213 (unreleased after v0.3.15) | 2026-12-15 | Refresh: a non-forced scan of an indexed project re-indexes the changed files in the background and writes the result in one change of the index generation; the project keeps answering (Section 6, Scan Lifecycle and Index Freshness). |
 | Build 212 (unreleased after v0.3.15) | 2026-12-15 | Index generation and the consistency guard: answers that read a project's index come from one consistent index (Section 6, Consistent Answers; Section 12); metric caches carry the version of their graph (Section 4). |
 | Build 211 (unreleased after v0.3.15) | 2026-12-15 | The monitor runs no L3 processes and sends no snapshot notices (Sections 3 and 4); MCP starts only with a non-empty `GIULIA_MCP_KEY`, and the compose file no longer sets one. |
 | Build 210 / v0.3.15 | 2026-12-15 | A file's fingerprint (modification time, content hash, new read time) is taken from the bytes parsed; freshness applies the racily-clean rule; files found deleted leave L1, L2 and the graph on any scan (Sections 4 and 6). L2 schema 11. |

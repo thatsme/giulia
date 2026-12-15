@@ -55,8 +55,10 @@ defmodule Giulia.MCP.Dispatch.Index do
   @spec scan(map()) :: {:ok, map()} | {:error, String.t()}
   def scan(args) do
     with {:ok, path} <- require_path(args) do
-      Indexer.scan(path)
-      {:ok, %{status: "scanning", path: path}}
+      case Indexer.scan_started(path, force: args["force"] in [true, "true"]) do
+        {:error, :no_project_root} -> {:error, "No project root marker found at #{path}"}
+        started -> {:ok, %{status: started, path: path}}
+      end
     end
   end
 

@@ -79,7 +79,16 @@ defmodule Giulia.Knowledge.Store do
   """
   @spec rebuild(project_path()) :: :ok
   def rebuild(project_path) when is_binary(project_path) do
-    graph = Builder.build_graph(Giulia.Context.Store.all_asts(project_path))
+    publish(project_path, Builder.build_graph(Giulia.Context.Store.all_asts(project_path)))
+  end
+
+  @doc """
+  Publish a graph built elsewhere for `project_path` (ETS, persistence,
+  ArcadeDB notice, metric warm-up), synchronously. A refresh builds its
+  graph from the staged files before writing any of them, then publishes it.
+  """
+  @spec publish(project_path(), Graph.t()) :: :ok
+  def publish(project_path, graph) when is_binary(project_path) do
     GenServer.call(__MODULE__, {:publish_graph, project_path, graph}, 30_000)
   end
 

@@ -252,7 +252,9 @@ defmodule Giulia.Integration.ApiAdversarialTest do
       conn = post("/api/index/scan", %{path: @project_path})
       assert conn.status == 200
       body = json_body(conn)
-      assert body["status"] == "scanning"
+      # An indexed project is refreshed (it keeps answering meanwhile); one
+      # not indexed yet, or already being scanned, reports the scan.
+      assert body["status"] in ["refreshing", "scanning"]
     end
 
     test "POST /api/index/scan with nil path" do

@@ -40,18 +40,31 @@ defmodule Giulia.Daemon.Endpoint do
 
   # A response for an indexed project (`path` in the query or JSON body)
   # carries `x-giulia-index-stale`: the number of files changed, added or
-  # deleted since its scan (`Giulia.Context.Freshness`), absent when none.
+  # deleted since its scan (`Giulia.Context.Freshness`), absent when none;
+  # and `x-giulia-index-refreshing: true` while a refresh runs.
   # MCP responses carry the same report in the tool result's `_meta`.
   defp index_freshness_header(%{path_info: ["mcp" | _]} = conn, _opts), do: conn
 
   defp index_freshness_header(conn, _opts) do
     register_before_send(conn, fn conn ->
       case Giulia.Context.Freshness.report(path_param(conn)) do
-        %{stale: n} when n > 0 -> put_resp_header(conn, "x-giulia-index-stale", "#{n}")
-        _ -> conn
+        nil -> conn
+        report -> conn |> stale_header(report) |> refreshing_header(report)
       end
     end)
   end
+
+  defp stale_header(conn, %{stale: n}) when n > 0,
+    do: put_resp_header(conn, "x-giulia-index-stale", "#{n}")
+
+  defp stale_header(conn, _report), do: conn
+
+  # A refresh is bringing the index up to date in the background; until it
+  # completes, answers come from the previous index.
+  defp refreshing_header(conn, %{refreshing: true}),
+    do: put_resp_header(conn, "x-giulia-index-refreshing", "true")
+
+  defp refreshing_header(conn, _report), do: conn
 
   defp path_param(conn) do
     raw =

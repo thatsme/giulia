@@ -316,7 +316,7 @@ Staging buffer for atomic multi-file changes with compile-check gates.
 
 | Intent | Method |
 |--------|--------|
-| Re-index after file changes | `POST /api/index/scan` with `{"path":"P"}` — cache-aware: only re-scans changed files. Returns 422 if the path is missing, not a directory, or lacks a project marker (mix.exs, GIULIA.md, package.json, Cargo.toml, go.mod). |
+| Re-index after file changes | `POST /api/index/scan` with `{"path":"P"}` — for an indexed project a background refresh of the changed files only (`"status":"refreshing"`, no 409 meanwhile); `"force":true` for a full scan. Returns 422 if the path is missing, not a directory, or lacks a project marker (mix.exs, GIULIA.md, package.json, Cargo.toml, go.mod). |
 | Verify cache integrity | `POST /api/index/verify` with `{"path":"P"}` — Merkle tree recomputation |
 | Verify L1↔L2 (graph + AST + metrics) | `GET /api/knowledge/verify_l2?path=P&check=all` — round-trip parity + stratified sample identity per payload. `overall: pass` on a healthy fresh-scanned project; `fail` indicates real cross-store divergence (writer race, partial flush, dropped on serialization). `check` ∈ `graph` \| `ast` \| `metrics` \| `all` (default all) |
 | Verify L1→L3 (CALLS edges) | `GET /api/knowledge/verify_l3?path=P` — stratified MFA sample across resolution-path buckets + count_parity scoped to the most-recent build_id. `overall: pass` on a healthy system regardless of how many prior scans have run. Use after touching extraction / Builder / dispatch-edge passes |
@@ -398,7 +398,7 @@ Response includes `cache_status` (`"warm"`, `"cold"`, or `"no_project"`) and `me
 - Daemon code or config that produces the graph changed (code digest) -> cached graph and metrics dropped; the first request that needs the project rebuilds them (409 meanwhile)
 - Cache absent or corrupted -> full cold scan
 
-**Key point:** a non-forced `POST /api/index/scan` re-parses only the files that changed, but every scan then recompiles the project for xref and rebuilds its graph (20–60 s on a few hundred files), and scan-gated endpoints answer 409 until it is done. Scan when the index is behind, not by reflex.
+**Key point:** a non-forced `POST /api/index/scan` of an indexed project is a refresh: the changed files are re-parsed and the project recompiled for xref and its graph rebuilt in the background (20–60 s on a few hundred files), while every endpoint keeps answering from the previous index (header `x-giulia-index-refreshing: true`). The new index replaces the old one in one step. A forced scan, or the first scan of a project, answers 409 until it is done. Refresh when the index is behind, not by reflex.
 
 ### Critical Rule: Re-index After Direct Edits
 
