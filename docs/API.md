@@ -4446,6 +4446,52 @@ curl "http://localhost:4000/api/discovery/report_rules"
 }
 ```
 
+### GET /api/discovery/docs
+
+The client documentation of the running build: `SKILL.md` (how to use the API) and `REPORT_RULES.md` (how to write an analysis report). Both are embedded in the daemon at compile time, so the text always matches the build that serves it, whatever copy a client keeps locally. Each document carries the SHA-256 of its bytes. A client hashes its local copy and passes the hash: the answer says whether the copy is current and includes the text only when it is not.
+
+**Parameters (query string):**
+
+| Param    | Required | Description |
+|----------|----------|-------------|
+| `name`   | No       | `skill` or `report_rules`. Without it the documents are listed with their hashes, without text |
+| `sha256` | No       | Hex SHA-256 of the local copy (case and surrounding whitespace ignored) |
+
+**Examples:**
+
+```bash
+curl "http://localhost:4000/api/discovery/docs"
+curl "http://localhost:4000/api/discovery/docs?name=skill"
+curl "http://localhost:4000/api/discovery/docs?name=skill&sha256=$(sha256sum SKILL.md | cut -d' ' -f1)"
+```
+
+**Response (list):**
+
+```json
+{
+  "build": 208,
+  "docs": [
+    {"name": "skill", "sha256": "3f2a…", "bytes": 38675, "build": 208},
+    {"name": "report_rules", "sha256": "9c41…", "bytes": 48550, "build": 208}
+  ]
+}
+```
+
+**Response (one document, local copy stale):**
+
+```json
+{
+  "name": "skill",
+  "sha256": "3f2a…",
+  "bytes": 38675,
+  "build": 208,
+  "current": false,
+  "content": "# Giulia …"
+}
+```
+
+`current` appears only when `sha256` is given; when it is `true`, `content` is omitted. An unknown `name` answers **404** with `{"error": "unknown document: <name>", "available": ["skill", "report_rules"]}`. The MCP tool is `discovery_docs`, with the same parameters.
+
 ---
 
 ## Index freshness
@@ -4534,7 +4580,7 @@ The MCP server only starts if `GIULIA_MCP_KEY` is set. Without it, `/mcp` return
 
 ### How It Works
 
-The 82 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus 3 HTML/SSE endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 79 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
+The 83 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus 3 HTML/SSE endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 80 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
 
 **Tool naming convention** — endpoint path maps to tool name:
 
@@ -4590,7 +4636,7 @@ Five resource templates are available via the `giulia://` URI scheme:
 
 HTML pages (`/api/monitor`, `/api/monitor/graph`) and SSE streams (`/api/monitor/stream`) are excluded from MCP — they are not compatible with the tool call/response model.
 
-The gap between the 92 REST endpoints and the 79 MCP tools is the 10 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus these 3 HTML/SSE endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
+The gap between the 93 REST endpoints and the 80 MCP tools is the 10 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus these 3 HTML/SSE endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
 
 ---
 
@@ -4607,8 +4653,8 @@ The gap between the 92 REST endpoints and the 79 MCP tools is the 10 core endpoi
 | Transaction  | 3     | `/api/transaction/*`  |
 | Approval     | 2     | `/api/approval/*`     |
 | Monitor      | 7     | `/api/monitor/*`      |
-| Discovery    | 4     | `/api/discovery/*`    |
-| MCP          | 79    | `/mcp` (tools) + `giulia://` (resources) |
-| **Total**    | **92 REST + 79 MCP tools** |                |
+| Discovery    | 5     | `/api/discovery/*`    |
+| MCP          | 80    | `/mcp` (tools) + `giulia://` (resources) |
+| **Total**    | **93 REST + 80 MCP tools** |                |
 
-Note: The 92 REST total includes 10 core endpoints defined in the Endpoint module. The 9 sub-routers contribute 82 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 79 MCP tools are auto-generated from these same skills (minus 3 HTML/SSE endpoints; core endpoints are not exposed via MCP).
+Note: The 93 REST total includes 10 core endpoints defined in the Endpoint module. The 9 sub-routers contribute 83 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 80 MCP tools are auto-generated from these same skills (minus 3 HTML/SSE endpoints; core endpoints are not exposed via MCP).

@@ -6,6 +6,20 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — client documentation served by the daemon
+
+A client's local copy of `SKILL.md` or `REPORT_RULES.md` can be missing or
+older than the running daemon, with nothing to say so. Both documents are
+now embedded at compile time and served by the daemon, so the text always
+matches the build that serves it.
+
+- `GET /api/discovery/docs` lists the documents (`skill`,
+  `report_rules`) with their SHA-256, size and build.
+- `GET /api/discovery/docs?name=<doc>` returns one document's text.
+  With `&sha256=<hash of the local copy>` the answer says `current`
+  true or false, and includes the text only when the copy is stale.
+- MCP tool `discovery_docs`, same parameters and answers.
+
 ### Fixed — first architect brief, ping or init rescanned an indexed project
 
 The first request that starts a project's context (`GET /api/brief/architect`

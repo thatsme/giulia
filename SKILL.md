@@ -24,7 +24,7 @@ Giulia supports two access methods:
 | **REST API** | `http://localhost:4000/api/*` | None | curl, scripts, direct HTTP clients |
 | **MCP** | `http://localhost:4000/mcp` | Bearer token (`GIULIA_MCP_KEY`) | AI assistants with MCP support |
 
-**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token, and connect from the MCP client. All 79 skill endpoints (the 82 `@skill` routes minus 3 HTML/SSE ones) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
+**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token, and connect from the MCP client. All 80 skill endpoints (the 83 `@skill` routes minus 3 HTML/SSE ones) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
 
 **MCP tool naming:** `GET /api/knowledge/stats` → tool name `knowledge_stats`. Strip method, strip `/api/`, replace `/` with `_`.
 
@@ -36,10 +36,12 @@ Every endpoint carries a `@skill` annotation. Instead of memorizing routes, disc
 
 | Intent | Endpoint | Returns |
 |--------|----------|---------|
-| List all skills | `GET /api/discovery/skills` | All 82 skills with intent, endpoint, params, returns, category |
+| List all skills | `GET /api/discovery/skills` | All 83 skills with intent, endpoint, params, returns, category |
 | Filter by category | `GET /api/discovery/skills?category=knowledge` | Skills in one category |
 | List categories | `GET /api/discovery/categories` | All 9 categories with endpoint counts |
 | Search by keyword | `GET /api/discovery/search?q=blast+radius` | Skills matching keyword in intent |
+| Client documentation | `GET /api/discovery/docs` | `SKILL.md` and `REPORT_RULES.md` of the running build, with their SHA-256 hashes |
+| Check a local copy | `GET /api/discovery/docs?name=skill&sha256=<hash of the local file>` | `current: true`, or `current: false` with the current text |
 
 Each skill returns: `intent`, `endpoint`, `params`, `returns`, `category`, and `notes` where the route has them.
 

@@ -127,6 +127,51 @@ defmodule Giulia.Daemon.Routers.Discovery do
     })
   end
 
+  # -------------------------------------------------------------------
+  # GET /api/discovery/docs — Client documents embedded in this build
+  # -------------------------------------------------------------------
+  @skill %{
+    intent:
+      "Get the client documentation (SKILL.md, REPORT_RULES.md) of the running build, or check whether a local copy is current",
+    endpoint: "GET /api/discovery/docs",
+    params: %{
+      name: %{
+        required: false,
+        in: "query",
+        doc: "Document: skill or report_rules. Omit to list the documents with their hashes"
+      },
+      sha256: %{
+        required: false,
+        in: "query",
+        doc:
+          "SHA-256 (hex) of the local copy; the answer then says current true/false and includes the text only when stale"
+      }
+    },
+    returns:
+      "Without name: {docs: [{name, sha256, bytes, build}], build}. With name: {name, sha256, bytes, build, content} plus current when sha256 is given",
+    category: "discovery"
+  }
+  get "/docs" do
+    alias Giulia.Intelligence.BundledDocs
+
+    case conn.query_params["name"] do
+      name when name in [nil, ""] ->
+        send_json(conn, 200, %{docs: BundledDocs.list(), build: Giulia.Version.build()})
+
+      name ->
+        case BundledDocs.fetch(name, conn.query_params["sha256"]) do
+          {:ok, doc} ->
+            send_json(conn, 200, doc)
+
+          {:error, :unknown_doc} ->
+            send_json(conn, 404, %{
+              error: "unknown document: #{name}",
+              available: BundledDocs.names()
+            })
+        end
+    end
+  end
+
   match _ do
     send_json(conn, 404, %{error: "not found"})
   end

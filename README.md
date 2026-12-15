@@ -103,7 +103,7 @@ Add Giulia as an MCP server in your client config (`.mcp.json`):
 }
 ```
 
-Set `GIULIA_MCP_KEY` in your env / compose before starting; the MCP server only loads if it's set. Once wired, your LLM client sees 79 tools — every read-only Giulia endpoint becomes a tool call without HTTP plumbing.
+Set `GIULIA_MCP_KEY` in your env / compose before starting; the MCP server only loads if it's set. Once wired, your LLM client sees 80 tools — every read-only Giulia endpoint becomes a tool call without HTTP plumbing.
 
 ## Architecture
 
@@ -148,7 +148,7 @@ LLM client / CLI client
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | Prerequisites, setup, configuration, troubleshooting |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, OTP supervision tree, data flow, scan lifecycle, 12 graph-builder passes |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Per-variable reference for `priv/config/*.json` (scoring and enrichment caps, dispatch patterns, scan roots, OTP checks) and the cache-invalidation contract |
-| [docs/API.md](docs/API.md) | REST API and MCP reference (92 endpoints across 10 categories) |
+| [docs/API.md](docs/API.md) | REST API and MCP reference (93 endpoints across 10 categories) |
 | [docs/REPORT_RULES.md](docs/REPORT_RULES.md) | Standard report-generation procedure for AI agents and humans |
 | [docs/TESTING.md](docs/TESTING.md) | Test environment setup, running tests, conventions |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow, build counter rules, PR process |
@@ -195,8 +195,8 @@ Highlights from the Build 146 snapshot:
 
 ### Capabilities
 
-- **API**: 92 endpoints across 10 categories (core, discovery, index, knowledge, intelligence, runtime, search, transaction, approval, monitor)
-- **MCP**: native server exposing 79 tools + 5 resource templates, bearer-token auth
+- **API**: 93 endpoints across 10 categories (core, discovery, index, knowledge, intelligence, runtime, search, transaction, approval, monitor)
+- **MCP**: native server exposing 80 tools + 5 resource templates, bearer-token auth
 - **Storage**: three-tier (ETS L1 + CubDB L2 + ArcadeDB L3) with startup warm-restore from L2 so `/api/projects` stays populated across `docker compose restart`. L2 cache auto-invalidates on code-tier or config-file edits via the CodeDigest envelope.
 - **Containers**: dual-container (worker + monitor)
 - **Visualization**: Logic Monitor (SSE) + Graph Explorer (Cytoscape.js)

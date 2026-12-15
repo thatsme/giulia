@@ -198,7 +198,7 @@ Create `.mcp.json` in your project root (or in the Giulia project root for self-
 
 ### 3. Connect
 
-Connect from the MCP client (most clients connect on start or through an MCP command). Once connected, 79 analysis tools and 5 resource templates are available as native tool calls.
+Connect from the MCP client (most clients connect on start or through an MCP command). Once connected, 80 analysis tools and 5 resource templates are available as native tool calls.
 
 ### 4. Verify
 

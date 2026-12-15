@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 206 · v0.3.14 and later unreleased builds · 2026-12-14
+> **Document version**: Build 208 · v0.3.14 and later unreleased builds · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -29,7 +29,7 @@ memory across invocations.
  +-----------------------------+
  |   giulia-worker  :4000      |
  |   (Bandit + Plug.Router)    |
- |   92 API endpoints          |
+ |   93 API endpoints          |
  |   MCP server (/mcp)         |
  +-----------------------------+
 ```
@@ -60,8 +60,8 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 |  | - Semantic search           |    | - Burst detection         | |
 |  | - EmbeddingServing          |    | - High-frequency runtime  | |
 |  | - Inference engine          |    |   snapshots               | |
-|  | - 92 API endpoints          |    | - Performance profiling   | |
-|  | - MCP server (79 tools)     |    |                           | |
+|  | - 93 API endpoints          |    | - Performance profiling   | |
+|  | - MCP server (80 tools)     |    |                           | |
 |  | - CubDB persistence         |    | Skips:                    | |
 |  | - ArcadeDB L3 snapshots     |    |  EmbeddingServing (~90MB) | |
 |  |                             |    |  Inference pools           | |
@@ -715,7 +715,7 @@ directly as structured tool calls, without constructing HTTP requests.
 | Module | Responsibility |
 |--------|---------------|
 | `MCP.Server` | Anubis MCP server — handles `tools/call`, `tools/list`, `resources/read` |
-| `MCP.ToolSchema` | Auto-generates 79 MCP tool definitions from `@skill` annotations on sub-routers (82 skills minus 3 non-MCP-compatible monitor endpoints: `GET /api/monitor` and `GET /api/monitor/graph` are HTML dashboards, `GET /api/monitor/stream` is an SSE event stream) |
+| `MCP.ToolSchema` | Auto-generates 80 MCP tool definitions from `@skill` annotations on sub-routers (83 skills minus 3 non-MCP-compatible monitor endpoints: `GET /api/monitor` and `GET /api/monitor/graph` are HTML dashboards, `GET /api/monitor/stream` is an SSE event stream) |
 | `MCP.ResourceProvider` | 5 resource templates (`giulia://projects/`, `giulia://modules/`, `giulia://graph/`, `giulia://skills/`, `giulia://status`) |
 | `Daemon.Plugs.McpAuth` | Bearer token authentication via `GIULIA_MCP_KEY` env var (constant-time comparison) |
 | `Daemon.Plugs.McpForward` | Runtime forwarder to Anubis StreamableHTTP transport (defers init to avoid persistent_term race) |
@@ -881,7 +881,7 @@ Sub-routers and their domains:
 | /api/transaction    | Routers.Transaction    | 3      | Transactional file operations       |
 | /api/approval       | Routers.Approval       | 2      | Interactive consent gate            |
 | /api/monitor        | Routers.Monitor        | 7      | Dashboard, Graph Explorer, SSE stream, history, observe start/stop/status |
-| /api/discovery      | Routers.Discovery      | 4      | Skill introspection, search, report rules |
+| /api/discovery      | Routers.Discovery      | 5      | Skill introspection, search, report rules, client documentation |
 | *(core endpoint)*   | Endpoint               | 11     | health, command, ping, status, projects, init, debug, trace, approvals, favicon |
 
 Note: `/api/briefing`, `/api/brief`, and `/api/plan` all forward to
@@ -1235,6 +1235,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 208 (unreleased after v0.3.14) | 2026-12-15 | `GET /api/discovery/docs` and the `discovery_docs` MCP tool serve the client documentation (`SKILL.md`, `REPORT_RULES.md`) embedded at compile time by `Intelligence.BundledDocs`, with SHA-256 hashes for drift checks. Counts: 93 endpoints, 83 skills, 80 MCP tools, discovery router 5 routes. |
 | Build 206 (unreleased after v0.3.14) | 2026-12-14 | Audit against the code. Corrected: endpoint count (92), MCP tool count (79 of 82 skills), knowledge router (31 routes) and core routes (11), builder pass count (12), configuration files (7, adding `enrichment_sources.json` and `otp_checks.json`; `test` is a scan root), L1 metric caches live in ETS, per-role L2 cache folders, Loader staleness (modification time, then content hash), L2 compatibility rule (schema change or downgrade only), Tier 1 children (`EtsKeeper`, `Context.Freshness`), knowledge module table (`Otp`, `Supervision`, `DeadCodeClassifier`, `Facade`), verifier test count, the test-scanning statements in Section 18. Added: Scan Lifecycle and Index Freshness (Section 6); WarmRestore loads ASTs before reporting a project ready, passes changed files to its scan and leaves a running scan alone; a project dropped by a code-digest change is rebuilt on its first request; monitor BOOT waits on its own project and proceeds on `failed`/`empty`; undefined calls: compiled-route freshness by compile start time, dependency modules read from source, dependency-macro arguments unverified; freshness header and MCP `_meta`. |
 | Build 191 / v0.3.14 | 2026-12-14 | MCP library 2.2; xref compile outcome in the index status; per-project, per-node deps and build folders for the xref compile; deterministic Merkle leaf hashes. |
 | Builds 179–187 / v0.3.12–v0.3.13 | 2026-12-11 | `call_sites` matches local and imported calls; `module_details` names behaviours and implementers; `Persistence.Store` returns `{:error, _}` when a cache directory cannot be created; dead code covers functions with arguments. |

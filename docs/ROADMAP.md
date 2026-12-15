@@ -22,13 +22,13 @@ codebase. An answer is worth acting on only if it has four properties:
 | Feature | Build | Notes |
 |---------|-------|--------|
 | Cross-reference index | 94 | Property Graph tracks module and function call edges |
-| Discovery engine | 98 | Self-describing `@skill` routes (82 today) |
+| Discovery engine | 98 | Self-describing `@skill` routes (83 today) |
 | Semantic search | 100 | Bumblebee embeddings, Nx.dot cosine similarity |
 | Incremental indexing | 102 | Changed files detected by modification time, then content hash; only those are re-parsed |
 | CubDB persistence (L2) | 104 | Warm starts, Merkle tree verification |
 | Dual-container architecture | 131 | Worker + monitor via distributed Erlang |
 | ArcadeDB (L3) | 137 | Graph snapshots per build, consolidation queries |
-| MCP server | 155 | 79 tools + 5 resource templates, bearer auth, generated from `@skill` annotations |
+| MCP server | 155 | 80 tools + 5 resource templates, bearer auth, generated from `@skill` annotations |
 | OTP process-architecture analysis | 2026-07 | Builder Pass 12 (supervision topology), `GET /api/knowledge/supervision`, `GET /api/knowledge/otp_risks` |
 | Undefined-call detection | 172–176 | `GET /api/knowledge/undefined_calls`: compiled route (xref) and source route (lexical scope, `use`/`@before_compile` expansion) |
 | Compiled-route freshness | 202 | A source touched but unchanged stays on the compiled route once a compile has run after the touch |

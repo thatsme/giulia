@@ -48,7 +48,8 @@ COPY lib lib
 COPY priv priv
 COPY test test
 COPY scripts scripts
-# Embedded at compile time by Giulia.Intelligence.ReportRules
+# Embedded at compile time by Giulia.Intelligence.ReportRules and BundledDocs
+COPY SKILL.md SKILL.md
 COPY docs/REPORT_RULES.md docs/REPORT_RULES.md
 RUN mix compile
 

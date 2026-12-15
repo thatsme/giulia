@@ -24,7 +24,8 @@ node_modules/
 docs/
 *.md
 !README.md
-# Embedded at compile time by Giulia.Intelligence.ReportRules
+# Embedded at compile time by Giulia.Intelligence.ReportRules and BundledDocs
+!SKILL.md
 !docs/REPORT_RULES.md
 
 # Docker files (we're already in context)

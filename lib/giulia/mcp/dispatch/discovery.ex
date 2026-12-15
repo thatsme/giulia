@@ -13,6 +13,7 @@ defmodule Giulia.MCP.Dispatch.Discovery do
 
   import Giulia.MCP.Dispatch.Helpers
 
+  alias Giulia.Intelligence.BundledDocs
   alias Giulia.MCP.Dispatch.Intelligence
   alias Giulia.MCP.ToolSchema
 
@@ -54,6 +55,24 @@ defmodule Giulia.MCP.Dispatch.Discovery do
         |> Enum.filter(fn skill -> String.contains?(String.downcase(skill.intent), q_lower) end)
 
       {:ok, %{skills: matches, count: length(matches), query: q}}
+    end
+  end
+
+  @spec docs(map()) :: {:ok, map()} | {:error, String.t()}
+  def docs(args) do
+    case args["name"] do
+      name when name in [nil, ""] ->
+        {:ok, %{docs: BundledDocs.list(), build: Giulia.Version.build()}}
+
+      name ->
+        case BundledDocs.fetch(name, args["sha256"]) do
+          {:ok, doc} ->
+            {:ok, doc}
+
+          {:error, :unknown_doc} ->
+            {:error,
+             "unknown document: #{name} (available: #{Enum.join(BundledDocs.names(), ", ")})"}
+        end
     end
   end
 
