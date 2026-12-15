@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 214 · v0.3.15 and later unreleased builds · 2026-12-15
+> **Document version**: Build 219 · v0.3.15 and later unreleased builds · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -454,8 +454,11 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
      removed if `deps.get` created it, once the compile is done, unless
      something else changed it meanwhile. Worker and monitor take turns per
      project for the fetch, compile and restore, through a lock directory on
-     the shared volume (`/tmp/giulia_build/locks/<hash>`; one older than an
-     hour is treated as abandoned). The outcome (`ok`,
+     the shared volume (`/tmp/giulia_build/locks/<hash>`). The holder writes
+     its node name and a token drawn once per boot into the lock: a node that
+     finds a lock held by its own name from an earlier boot (a container
+     restarted mid-compile) takes it over at once; a lock held by another
+     node is treated as abandoned after an hour. The outcome (`ok`,
      `failed` with exit code and the last 500 characters of output, `skipped`,
      `not_run`) is reported in the index status as `compile`, and the start time
      of the last successful compile is kept (`Indexer.compiled_since/1`) for the
@@ -555,7 +558,13 @@ in `SkillRouter` (`call/2` of every sub-router, the check in a `before_send`
 callback); MCP tool calls in `MCP.Server`. Only requests that read are guarded
 (every `GET`, and `POST` `briefing/preflight`, `plan/validate`,
 `knowledge/pre_impact_check`); a request that changes state is never run
-twice, and non-2xx answers carry no index data and pass unchanged. The
+twice, and non-2xx answers carry no index data and pass unchanged. Only a
+ready project (`idle` with an index) is guarded: during a scan the generation
+stays odd for the whole scan, the endpoints that need the index answer their
+own 409, and the others (the index status a client polls, runtime,
+discovery) must answer normally. A refresh keeps the project `idle`, so its
+write is guarded; a request that started before a scan is refused once and
+then answered unguarded. The
 freshness report cache is tagged with the generation in the same way.
 
 ### Runtime Introspection Pipeline
@@ -1331,6 +1340,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 219 (unreleased after v0.3.15) | 2026-12-15 | Compile lock records its owner (node name and boot token): a node restarted mid-compile takes over its own lock at once (Section 6, Scan Lifecycle). The consistency guard applies only to ready projects, so status and other non-gated endpoints answer during a scan (Section 6, Consistent Answers). |
 | Build 214 (unreleased after v0.3.15) | 2026-12-15 | Live re-indexing: `Context.LiveReindex` polls active projects and requests a refresh once their changed files stop changing (Section 3 Tier 1, Section 5, Section 6 Index Freshness); `priv/config/live_reindex.json`. |
 | Build 213 (unreleased after v0.3.15) | 2026-12-15 | Refresh: a non-forced scan of an indexed project re-indexes the changed files in the background and writes the result in one change of the index generation; the project keeps answering (Section 6, Scan Lifecycle and Index Freshness). |
 | Build 212 (unreleased after v0.3.15) | 2026-12-15 | Index generation and the consistency guard: answers that read a project's index come from one consistent index (Section 6, Consistent Answers; Section 12); metric caches carry the version of their graph (Section 4). |

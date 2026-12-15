@@ -20,7 +20,7 @@ defmodule Giulia.Context.IndexerMixLockTest do
       File.rm_rf!(project)
       File.rm_rf!(Indexer.giulia_build_path(project))
       File.rm_rf!(Indexer.giulia_deps_path(project))
-      File.rmdir(Indexer.compile_lock_path(project))
+      File.rm_rf(Indexer.compile_lock_path(project))
     end)
 
     %{project: project, lock: Path.join(project, "mix.lock"), seen: Path.join(project, "seen")}
@@ -115,6 +115,34 @@ defmodule Giulia.Context.IndexerMixLockTest do
     wait_for_compile(ctx.project, "ok")
     refute File.exists?(ctx.lock)
     refute File.exists?(lock_dir)
+  end
+
+  # Protects: a container restarted mid-compile leaves its lock behind; the
+  # restarted node recognises its own earlier run and takes it over at once
+  # instead of waiting for the stale threshold.
+  test "a lock left by an earlier run of this node is taken over at once", ctx do
+    write_mix_exs(ctx.project, "%{rewritten: true}\n")
+    lock_dir = Indexer.compile_lock_path(ctx.project)
+    File.mkdir_p!(lock_dir)
+    File.write!(Path.join(lock_dir, "owner"), "#{node()} an-earlier-boot")
+
+    compile(ctx.project)
+
+    refute File.exists?(lock_dir)
+  end
+
+  test "a lock held by another node is waited for", ctx do
+    write_mix_exs(ctx.project, "%{rewritten: true}\n")
+    lock_dir = Indexer.compile_lock_path(ctx.project)
+    File.mkdir_p!(lock_dir)
+    File.write!(Path.join(lock_dir, "owner"), "other@node some-boot")
+
+    :ok = Indexer.scan(ctx.project, force: true)
+    Process.sleep(1_500)
+    refute File.exists?(ctx.seen)
+
+    File.rm_rf!(lock_dir)
+    wait_for_compile(ctx.project, "ok")
   end
 
   # Protects: a lock left by a node that died holding it does not block

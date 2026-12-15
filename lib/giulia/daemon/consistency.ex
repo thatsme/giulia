@@ -14,7 +14,13 @@ defmodule Giulia.Daemon.Consistency do
 
   Only requests that read are guarded: every `GET`, and the `POST`
   endpoints that read only (`briefing/preflight`, `plan/validate`,
-  `knowledge/pre_impact_check`).
+  `knowledge/pre_impact_check`). And only while the project is ready
+  (`idle` with an index): during a scan, the endpoints that need the index
+  answer their own 409 and the others (the index status a client polls,
+  runtime, discovery) answer normally; holding them back would make a
+  status poll fail for the whole scan. A refresh keeps the project `idle`,
+  so its write is guarded, and a request that started before a scan is
+  run again once, unguarded, after the scan has taken over.
   A request that changes state (a scan, an ingest, a transaction) is never
   run twice. Non-2xx answers (400, 404, the "scan in progress" 409) pass
   unchanged: they carry no index data.
@@ -77,6 +83,12 @@ defmodule Giulia.Daemon.Consistency do
   end
 
   defp attempt_rest(conn, project, handle, attempt) do
+    if ready?(project),
+      do: guarded_rest(conn, project, handle, attempt),
+      else: handle.(conn)
+  end
+
+  defp guarded_rest(conn, project, handle, attempt) do
     generation = Generation.current(project)
     guarded = Plug.Conn.register_before_send(conn, &refuse_if_changed(&1, project, generation))
 
@@ -133,6 +145,10 @@ defmodule Giulia.Daemon.Consistency do
   end
 
   defp attempt_tool(project, fun, attempt) do
+    if ready?(project), do: guarded_tool(project, fun, attempt), else: fun.()
+  end
+
+  defp guarded_tool(project, fun, attempt) do
     generation = Generation.current(project)
 
     case fun.() do
@@ -162,11 +178,16 @@ defmodule Giulia.Daemon.Consistency do
     }
   end
 
+  defp ready?(project) do
+    match?(%{status: :idle, file_count: n} when n > 0, Giulia.Context.Indexer.status(project))
+  end
+
   # A change on the index is short (a refresh writes in milliseconds) or
   # gated (a scan answers 409 until it completes): wait for the generation
-  # to be even again, briefly, then let the next attempt decide.
+  # to be even again, or for a scan to have taken over, briefly, then let
+  # the next attempt decide.
   defp wait_until_stable(project, waited \\ 0) do
-    if rem(Generation.current(project), 2) == 1 and waited < @wait_max_ms do
+    if rem(Generation.current(project), 2) == 1 and waited < @wait_max_ms and ready?(project) do
       Process.sleep(@wait_step_ms)
       wait_until_stable(project, waited + @wait_step_ms)
     else

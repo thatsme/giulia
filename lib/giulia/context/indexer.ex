@@ -1270,10 +1270,15 @@ defmodule Giulia.Context.Indexer do
   # can snapshot the lock the other just rewrote and "restore" that. The
   # fetch, compile and restore of a project are one critical section across
   # both nodes, held as a directory on the shared /tmp/giulia_build volume
-  # (mkdir is atomic). A lock older than @compile_lock_stale_seconds was
-  # left by a node that died holding it.
+  # (mkdir is atomic). The holder writes its identity (node name and a token
+  # drawn once per boot) into the directory: a node that finds a lock held
+  # by its own name from another boot knows its previous run died holding it
+  # (a container restarted mid-compile) and takes it over at once. A lock
+  # held by another node is taken over only after
+  # @compile_lock_stale_seconds, for a node that never came back.
   @compile_lock_stale_seconds 3600
   @compile_lock_poll_ms 500
+  @compile_lock_owner "owner"
 
   defp with_compile_lock(project_path, fun) do
     dir = compile_lock_path(project_path)
@@ -1283,8 +1288,32 @@ defmodule Giulia.Context.Indexer do
     try do
       fun.()
     after
-      if held == :locked, do: File.rmdir(dir)
+      if held == :locked, do: release_compile_lock(dir)
     end
+  end
+
+  defp release_compile_lock(dir) do
+    File.rm(Path.join(dir, @compile_lock_owner))
+    File.rmdir(dir)
+  end
+
+  @doc false
+  # This node's identity in a compile lock: its name and a token drawn once
+  # per boot of the VM.
+  @spec compile_lock_identity() :: String.t()
+  def compile_lock_identity do
+    token =
+      case :persistent_term.get({__MODULE__, :boot_token}, nil) do
+        nil ->
+          token = Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+          :persistent_term.put({__MODULE__, :boot_token}, token)
+          token
+
+        token ->
+          token
+      end
+
+    "#{node()} #{token}"
   end
 
   @doc false
@@ -1296,13 +1325,22 @@ defmodule Giulia.Context.Indexer do
   defp acquire_compile_lock(dir, project_path, waiting?) do
     case File.mkdir(dir) do
       :ok ->
+        File.write(Path.join(dir, @compile_lock_owner), compile_lock_identity())
         :locked
 
       {:error, :eexist} ->
         cond do
+          held_by_earlier_boot?(dir) ->
+            Logger.warning(
+              "Taking over compile lock #{dir} for #{project_path}: " <>
+                "held by an earlier run of this node, which died holding it"
+            )
+
+            File.rm_rf(dir)
+
           compile_lock_stale?(dir) ->
             Logger.warning("Removing abandoned compile lock #{dir} for #{project_path}")
-            File.rmdir(dir)
+            File.rm_rf(dir)
 
           waiting? ->
             Process.sleep(@compile_lock_poll_ms)
@@ -1320,6 +1358,21 @@ defmodule Giulia.Context.Indexer do
         )
 
         :unlocked
+    end
+  end
+
+  # Same node name, different boot token. A lock without an owner (being
+  # created this instant, or left by an older build) is not ours to judge.
+  defp held_by_earlier_boot?(dir) do
+    [name | _] = String.split(compile_lock_identity(), " ")
+
+    case File.read(Path.join(dir, @compile_lock_owner)) do
+      {:ok, owner} ->
+        owner != compile_lock_identity() and
+          match?([^name, _token], String.split(String.trim(owner), " "))
+
+      {:error, _} ->
+        false
     end
   end
 

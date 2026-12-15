@@ -3,25 +3,48 @@ defmodule Giulia.Daemon.ConsistencyTest do
   An answer that reads a project's index comes from one consistent index:
   a request whose index changed while it ran is run again (REST and MCP),
   answers 409 if the index keeps changing, and requests that change state
-  or answer non-2xx are never run twice.
+  or answer non-2xx are never run twice. A project that is not ready (being
+  scanned) is not guarded: its status must answer throughout a scan.
   """
   use ExUnit.Case, async: false
 
   import Plug.Test
 
-  alias Giulia.Context.Generation
+  alias Giulia.Context.{Generation, Indexer}
   alias Giulia.Daemon.Consistency
 
+  # The guard applies to a ready project: an indexed one.
   setup do
-    project = "/tmp/giulia_consistency_#{System.unique_integer([:positive])}"
+    project =
+      Path.join(System.tmp_dir!(), "giulia_consistency_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(Path.join(project, "lib"))
+    File.write!(Path.join(project, "GIULIA.md"), "# fixture\n")
+    File.write!(Path.join(project, "lib/a.ex"), "defmodule Cs.A do\nend\n")
+    :scanning = Indexer.request_scan(project, force: true)
+
+    wait_until(fn ->
+      match?(%{status: :idle, file_count: n} when n > 0, Indexer.status(project))
+    end)
+
     counter = :counters.new(1, [])
 
     on_exit(fn ->
       # Leave the generation even for any later reader of this path.
       if rem(Generation.current(project), 2) == 1, do: Generation.advance(project)
+      wait_until(fn -> Indexer.status(project).status not in [:scanning, :building] end)
+      File.rm_rf!(project)
     end)
 
     %{project: project, counter: counter}
+  end
+
+  defp wait_until(fun, attempts \\ 500) do
+    cond do
+      fun.() -> :ok
+      attempts > 0 -> Process.sleep(20) && wait_until(fun, attempts - 1)
+      true -> flunk("condition never met")
+    end
   end
 
   defp request(method, path, project) do
@@ -116,6 +139,34 @@ defmodule Giulia.Daemon.ConsistencyTest do
     # Protects the wiring: every sub-router goes through the guard. An index
     # left in the middle of a change never yields a 2xx answer.
     @tag timeout: 30_000
+    # Protects the status poll: a project being scanned keeps its
+    # generation odd for the whole scan; its answers are not held back.
+    test "a project that is not ready is not guarded", ctx do
+      never_indexed = Path.join(ctx.project, "never_indexed")
+      Generation.advance(never_indexed)
+      run = handler(ctx.counter, 200, fn _n -> :ok end)
+
+      conn = Consistency.call(request(:get, "/api/index/status", never_indexed), run)
+
+      assert conn.status == 200
+      assert :counters.get(ctx.counter, 1) == 1
+      Generation.advance(never_indexed)
+    end
+
+    # Protects the transition: a request that started at idle and saw a scan
+    # begin is refused once, then answered unguarded as during any scan.
+    test "a request across the start of a scan runs again, unguarded", ctx do
+      run =
+        handler(ctx.counter, 200, fn n ->
+          if n == 1, do: :scanning = Indexer.request_scan(ctx.project, force: true)
+        end)
+
+      conn = Consistency.call(request(:get, "/api/index/status", ctx.project), run)
+
+      assert conn.status == 200
+      assert conn.resp_body == "run 2"
+    end
+
     test "sub-routers are guarded", ctx do
       Generation.advance(ctx.project)
 
@@ -173,6 +224,22 @@ defmodule Giulia.Daemon.ConsistencyTest do
       assert {:ok, 2} = Consistency.run_tool(nil, args, once.({:ok, 2}))
       assert {:ok, 3} = Consistency.run_tool("GET /api/knowledge/stats", %{}, once.({:ok, 3}))
       assert :counters.get(ctx.counter, 1) == 4
+    end
+
+    test "a tool call for a project that is not ready runs once", ctx do
+      never_indexed = Path.join(ctx.project, "never_indexed")
+      Generation.advance(never_indexed)
+
+      fun = fn ->
+        :counters.add(ctx.counter, 1, 1)
+        {:ok, :status}
+      end
+
+      assert {:ok, :status} =
+               Consistency.run_tool("GET /api/index/status", %{"path" => never_indexed}, fun)
+
+      assert :counters.get(ctx.counter, 1) == 1
+      Generation.advance(never_indexed)
     end
 
     test "every MCP tool maps back to its endpoint" do

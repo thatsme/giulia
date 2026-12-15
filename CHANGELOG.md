@@ -6,6 +6,30 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — a container restarted mid-compile blocked that project's compiles for an hour
+
+Worker and monitor take turns compiling a project through a lock directory on
+the shared build volume. A container restarted while it held the lock (a
+`docker compose up -d` during a scan) left the lock behind, and both
+containers then waited an hour before treating it as abandoned, with the
+project answering 409 meanwhile. The lock now records its holder (node name
+and a token drawn once per boot): a restarted node that finds its own earlier
+run's lock takes it over at once. A lock held by the other node still waits
+for it, with the hour as the fallback for a node that never returns.
+
+### Fixed — requests during a scan answered "index changed during the request"
+
+Since build 212, a successful answer for a project whose index generation
+changed while it was computed is held back and the request run again. During
+a scan the generation stays changed for the whole scan, so every request that
+still answers during a scan (`GET /api/index/status`, which clients poll to
+follow the scan, runtime and discovery requests naming the project) ended in
+409 "the index of … changed during the request" after about six seconds. The
+guard now applies only while the project is ready: during a scan, the
+endpoints that need the index answer their own 409 "scan in progress" and the
+others answer normally. A refresh keeps the project ready, so its write is
+still guarded.
+
 ### Added — facade detection in god modules
 
 `GET /api/knowledge/god_modules?include_facades=true` (and the MCP
