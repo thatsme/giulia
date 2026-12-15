@@ -319,14 +319,7 @@ defmodule Giulia.Context.Indexer do
   @impl true
   def handle_cast({:scan_file, file_path, project_path}, state) do
     Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-      case process_file(file_path) do
-        {:ok, ast_data} ->
-          Giulia.Context.Store.put_ast(project_path, file_path, ast_data)
-          Logger.debug("Indexed: #{file_path}")
-
-        {:error, reason} ->
-          Logger.warning("Failed to index #{file_path}: #{inspect(reason)}")
-      end
+      store_result(project_path, file_path, process_file(file_path))
     end)
 
     {:noreply, state}
@@ -338,14 +331,7 @@ defmodule Giulia.Context.Indexer do
     project_path = state.last_project || File.cwd!()
 
     Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-      case process_file(file_path) do
-        {:ok, ast_data} ->
-          Giulia.Context.Store.put_ast(project_path, file_path, ast_data)
-          Logger.debug("Indexed: #{file_path}")
-
-        {:error, reason} ->
-          Logger.warning("Failed to index #{file_path}: #{inspect(reason)}")
-      end
+      store_result(project_path, file_path, process_file(file_path))
     end)
 
     {:noreply, state}
@@ -606,14 +592,8 @@ defmodule Giulia.Context.Indexer do
       timeout: 30_000
     )
     |> Enum.each(fn
-      {:ok, {file, {:ok, ast_data}}} ->
-        Giulia.Context.Store.put_ast(project_path, file, ast_data)
-
-      {:ok, {file, {:error, reason}}} ->
-        Logger.warning("Failed to index #{file}: #{inspect(reason)}")
-
-      {:exit, reason} ->
-        Logger.error("Task crashed: #{inspect(reason)}")
+      {:ok, {file, result}} -> store_result(project_path, file, result)
+      {:exit, reason} -> Logger.error("Task crashed: #{inspect(reason)}")
     end)
 
     # Update project files list (merge cached + stale)
@@ -646,14 +626,8 @@ defmodule Giulia.Context.Indexer do
         timeout: 30_000
       )
       |> Enum.each(fn
-        {:ok, {file, {:ok, ast_data}}} ->
-          Giulia.Context.Store.put_ast(project_path, file, ast_data)
-
-        {:ok, {file, {:error, reason}}} ->
-          Logger.warning("Failed to index #{file}: #{inspect(reason)}")
-
-        {:exit, reason} ->
-          Logger.error("Task crashed: #{inspect(reason)}")
+        {:ok, {file, result}} -> store_result(project_path, file, result)
+        {:exit, reason} -> Logger.error("Task crashed: #{inspect(reason)}")
       end)
 
       # Store the master file list in ETS — SearchCode reads from here, not disk
@@ -746,21 +720,43 @@ defmodule Giulia.Context.Indexer do
   @spec ignored?(String.t()) :: boolean()
   def ignored?(path), do: should_ignore?(path)
 
+  # A file whose read found it gone leaves the index; a file that failed
+  # to parse keeps its previous AST and fingerprint, so it still counts
+  # as changed and is retried by the next scan.
+  defp store_result(project_path, file_path, {:ok, ast_data, fingerprint}) do
+    Giulia.Context.Store.put_ast(project_path, file_path, ast_data, fingerprint)
+  end
+
+  defp store_result(project_path, file_path, {:error, :enoent}) do
+    Logger.info("Removed from the index (file deleted): #{file_path}")
+    Giulia.Context.Store.delete_ast(project_path, file_path)
+  end
+
+  defp store_result(_project_path, file_path, {:error, reason}) do
+    Logger.warning("Failed to index #{file_path}: #{inspect(reason)}")
+  end
+
+  # Stat, then read once, then parse and hash those same bytes: the
+  # fingerprint stored with the AST always describes the version parsed.
+  # Taking the modification time before the read means an edit landing
+  # after it changes the time on disk; the read time lets a check tell an
+  # edit made in the same second as the read (see Context.Freshness).
   defp process_file(file_path) do
-    # Use Sourceror-based processor for accurate AST analysis
     # Wrap in try/rescue to prevent one bad file from crashing the whole scan
     try do
-      result = Giulia.AST.Processor.analyze_file(file_path)
+      with {:ok, %File.Stat{mtime: mtime}} <- File.stat(file_path),
+           read_at = System.os_time(:second),
+           {:ok, source} <- File.read(file_path),
+           {:ok, info} <- Giulia.AST.Processor.analyze_source(source, file_path) do
+        {:ok, info, %{mtime: mtime, hash: :crypto.hash(:sha256, source), read_at: read_at}}
+      else
+        {:error, :enoent} = gone ->
+          gone
 
-      case result do
-        {:error, reason} ->
+        {:error, reason} = error ->
           Logger.warning("EXTRACT FAILED: #{Path.basename(file_path)} -> #{inspect(reason)}")
-
-        _ ->
-          :ok
+          error
       end
-
-      result
     rescue
       e ->
         Logger.warning("AST parse error in #{file_path}: #{Exception.message(e)}")

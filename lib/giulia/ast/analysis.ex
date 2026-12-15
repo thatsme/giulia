@@ -64,6 +64,19 @@ defmodule Giulia.AST.Analysis do
     end
   end
 
+  @doc """
+  Analyze source already read from `path`. The indexer reads each file
+  once and parses exactly the bytes it fingerprints.
+  """
+  @spec analyze_source(binary(), String.t()) ::
+          {:ok, Giulia.AST.Processor.file_info()} | {:error, term()}
+  def analyze_source(source, path) when is_binary(source) do
+    with true <- String.valid?(source) || {:error, :invalid_utf8},
+         {:ok, ast, source} <- Giulia.AST.Parser.parse(source) do
+      {:ok, Map.put(analyze(ast, source), :path, path)}
+    end
+  end
+
   # ============================================================================
   # Summaries
   # ============================================================================

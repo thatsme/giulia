@@ -21,15 +21,35 @@ defmodule Giulia.Persistence.Writer do
     GenServer.start_link(__MODULE__, [], name: __MODULE__)
   end
 
-  @doc "Queue an AST entry for batched write-behind."
-  @spec persist_ast(String.t(), String.t(), map()) :: :ok
-  def persist_ast(project_path, file_path, ast_data) do
-    {content_hash, mtime} = file_content_hash_and_mtime(file_path)
+  @typedoc """
+  What a file looked like when its AST was parsed: modification time
+  (taken before the read), SHA-256 of the bytes parsed, and the posix
+  second of the read. Never re-read here: a second read could see a
+  newer version than the one parsed.
+  """
+  @type fingerprint :: %{
+          mtime: :calendar.datetime(),
+          hash: binary(),
+          read_at: integer()
+        }
 
-    GenServer.cast(
-      __MODULE__,
-      {:persist_ast, project_path, file_path, ast_data, content_hash, mtime}
-    )
+  @doc """
+  Queue an AST entry and its fingerprint for batched write-behind. Without
+  a fingerprint the stored hash, modification time and read time are
+  `nil`, so the file counts as changed until it is indexed again.
+  """
+  @spec persist_ast(String.t(), String.t(), map(), fingerprint() | nil) :: :ok
+  def persist_ast(project_path, file_path, ast_data, fingerprint \\ nil) do
+    GenServer.cast(__MODULE__, {:persist_ast, project_path, file_path, ast_data, fingerprint})
+  end
+
+  @doc """
+  Queue the removal of a deleted file's AST and fingerprint. Ordered with
+  the AST writes: a pending write for the file is replaced by the removal.
+  """
+  @spec delete_ast(String.t(), String.t()) :: :ok
+  def delete_ast(project_path, file_path) do
+    GenServer.cast(__MODULE__, {:delete_ast, project_path, file_path})
   end
 
   @doc """
@@ -108,17 +128,12 @@ defmodule Giulia.Persistence.Writer do
 
   @impl true
   @spec handle_cast(term(), map()) :: {:noreply, map()}
-  def handle_cast({:persist_ast, project_path, file_path, ast_data, content_hash, mtime}, state) do
-    # Accumulate in pending map
-    project_pending = Map.get(state.pending, project_path, %{})
-    project_pending = Map.put(project_pending, file_path, {ast_data, content_hash, mtime})
-    pending = Map.put(state.pending, project_path, project_pending)
+  def handle_cast({:persist_ast, project_path, file_path, ast_data, fingerprint}, state) do
+    {:noreply, queue(state, project_path, file_path, {:put, ast_data, fingerprint})}
+  end
 
-    # Reset debounce timer
-    state = cancel_timer(state)
-    timer_ref = Process.send_after(self(), :flush, @debounce_ms)
-
-    {:noreply, %{state | pending: pending, timer_ref: timer_ref}}
+  def handle_cast({:delete_ast, project_path, file_path}, state) do
+    {:noreply, queue(state, project_path, file_path, :delete)}
   end
 
   @impl true
@@ -300,13 +315,29 @@ defmodule Giulia.Persistence.Writer do
   defp flush_project(project_path, file_map) do
     case Giulia.Persistence.Store.get_db(project_path) do
       {:ok, db} ->
-        # Build batch: AST entries + content hashes
+        {puts, deletes} = Enum.split_with(file_map, fn {_file, op} -> op != :delete end)
+
+        # AST, hash, modification time and read time of a file are written
+        # together, in the same transaction as the removals.
         entries =
-          Enum.flat_map(file_map, fn {file_path, {ast_data, content_hash, mtime}} ->
+          Enum.flat_map(puts, fn {file_path, {:put, ast_data, fingerprint}} ->
+            fingerprint = fingerprint || %{}
+
             [
               {{:ast, file_path}, ast_data},
-              {{:content_hash, file_path}, content_hash},
-              {{:mtime, file_path}, mtime}
+              {{:content_hash, file_path}, Map.get(fingerprint, :hash)},
+              {{:mtime, file_path}, Map.get(fingerprint, :mtime)},
+              {{:read_at, file_path}, Map.get(fingerprint, :read_at)}
+            ]
+          end)
+
+        deleted_keys =
+          Enum.flat_map(deletes, fn {file_path, :delete} ->
+            [
+              {:ast, file_path},
+              {:content_hash, file_path},
+              {:mtime, file_path},
+              {:read_at, file_path}
             ]
           end)
 
@@ -322,7 +353,7 @@ defmodule Giulia.Persistence.Writer do
               {{:meta, :last_scan}, DateTime.utc_now()}
             ]
 
-        CubDB.put_multi(db, entries)
+        CubDB.put_and_delete_multi(db, Map.new(entries), deleted_keys)
 
         # Update Merkle tree with new leaves
         update_merkle_tree(db, file_map)
@@ -348,8 +379,12 @@ defmodule Giulia.Persistence.Writer do
     tree =
       if existing_tree do
         # Update each changed leaf
-        Enum.reduce(file_map, existing_tree, fn {file_path, {ast_data, _hash, _mtime}}, tree ->
-          Giulia.Persistence.Merkle.update_leaf(tree, file_path, ast_data)
+        Enum.reduce(file_map, existing_tree, fn
+          {file_path, :delete}, tree ->
+            Giulia.Persistence.Merkle.remove_leaf(tree, file_path)
+
+          {file_path, {:put, ast_data, _fingerprint}}, tree ->
+            Giulia.Persistence.Merkle.update_leaf(tree, file_path, ast_data)
         end)
       else
         # Build fresh from all cached ASTs
@@ -372,20 +407,21 @@ defmodule Giulia.Persistence.Writer do
       Logger.warning("Merkle tree update failed: #{Exception.message(e)}")
   end
 
-  defp file_content_hash_and_mtime(file_path) do
-    hash =
-      case File.read(file_path) do
-        {:ok, content} -> :crypto.hash(:sha256, content)
-        {:error, _} -> nil
-      end
+  # The last operation queued for a file wins; the debounce restarts.
+  defp queue(state, project_path, file_path, operation) do
+    project_pending =
+      state.pending
+      |> Map.get(project_path, %{})
+      |> Map.put(file_path, operation)
 
-    mtime =
-      case File.stat(file_path) do
-        {:ok, %{mtime: m}} -> m
-        _ -> nil
-      end
+    state = cancel_timer(state)
+    timer_ref = Process.send_after(self(), :flush, @debounce_ms)
 
-    {hash, mtime}
+    %{
+      state
+      | pending: Map.put(state.pending, project_path, project_pending),
+        timer_ref: timer_ref
+    }
   end
 
   # Enrichment keys live under {:enrichment, tool, project, target}. They

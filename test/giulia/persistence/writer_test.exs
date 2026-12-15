@@ -20,19 +20,55 @@ defmodule Giulia.Persistence.WriterTest do
     %{test_file: test_file}
   end
 
-  describe "persist_ast/3" do
-    test "batches writes and flushes to CubDB", %{test_file: test_file} do
+  describe "persist_ast/4" do
+    # Protects: the fingerprint stored is the one the caller took from the
+    # bytes it parsed; the Writer never re-reads the file (a second read
+    # could see a newer version than the AST).
+    test "stores the given fingerprint with the AST", %{test_file: test_file} do
       {:ok, db} = Store.open(@test_dir)
       ast_data = %{modules: [%{name: "Test", line: 1}], functions: []}
+      fingerprint = %{mtime: {{2026, 1, 2}, {3, 4, 5}}, hash: <<7::256>>, read_at: 1_700_000_000}
 
-      Writer.persist_ast(@test_dir, test_file, ast_data)
+      Writer.persist_ast(@test_dir, test_file, ast_data, fingerprint)
       :ok = Writer.flush_now(@test_dir)
 
-      # Verify data landed in CubDB
       assert CubDB.get(db, {:ast, test_file}) == ast_data
-      assert CubDB.get(db, {:content_hash, test_file}) != nil
+      assert CubDB.get(db, {:content_hash, test_file}) == <<7::256>>
+      assert CubDB.get(db, {:mtime, test_file}) == {{2026, 1, 2}, {3, 4, 5}}
+      assert CubDB.get(db, {:read_at, test_file}) == 1_700_000_000
       assert CubDB.get(db, {:meta, :schema_version}) != nil
       assert CubDB.get(db, {:meta, :build}) != nil
+    end
+
+    test "without a fingerprint nothing is read and the hash is nil", %{test_file: test_file} do
+      {:ok, db} = Store.open(@test_dir)
+
+      Writer.persist_ast(@test_dir, test_file, %{modules: [], functions: []})
+      :ok = Writer.flush_now(@test_dir)
+
+      assert CubDB.get(db, {:content_hash, test_file}) == nil
+      assert CubDB.get(db, {:read_at, test_file}) == nil
+    end
+  end
+
+  describe "delete_ast/2" do
+    # Protects: a deleted file's AST and fingerprint leave L2, and a write
+    # for it still pending in the debounce window does not land afterwards.
+    test "removes the entry and replaces a pending write", %{test_file: test_file} do
+      {:ok, db} = Store.open(@test_dir)
+      fingerprint = %{mtime: {{2026, 1, 2}, {3, 4, 5}}, hash: <<7::256>>, read_at: 1}
+
+      Writer.persist_ast(@test_dir, test_file, %{modules: [], functions: []}, fingerprint)
+      :ok = Writer.flush_now(@test_dir)
+      assert CubDB.get(db, {:ast, test_file}) != nil
+
+      Writer.persist_ast(@test_dir, test_file, %{modules: [:pending], functions: []}, fingerprint)
+      Writer.delete_ast(@test_dir, test_file)
+      :ok = Writer.flush_now(@test_dir)
+
+      for key <- [:ast, :content_hash, :mtime, :read_at] do
+        assert CubDB.get(db, {key, test_file}) == nil
+      end
     end
   end
 

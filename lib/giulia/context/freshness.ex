@@ -13,8 +13,16 @@ defmodule Giulia.Context.Freshness do
     * **deleted** — an indexed file that no longer exists.
 
   The file set is the scan's own (`Giulia.Context.Indexer.source_files/1`).
-  The recorded modification time and content hash of each indexed file are
-  read from the project's persistent cache, where the scan stores them.
+  The recorded fingerprint of each indexed file (modification time, content
+  hash, read time) is read from the project's persistent cache, where the
+  scan stores it.
+
+  An unchanged modification time proves nothing for a file modified in
+  the same second it was read, or just before: file times have one-second
+  resolution, so an edit in that second leaves the time as recorded. Such
+  a file is compared by content (the "racily clean" rule). The margin of
+  `@racy_margin_s` seconds also covers a small clock difference between
+  the host that writes the files and the container that reads them.
 
   A check walks the source folders and stats every file (about a quarter
   of a second for 400 files on a host-mounted folder), so its result is
@@ -28,6 +36,7 @@ defmodule Giulia.Context.Freshness do
   @table :giulia_index_freshness
   @ttl_ms 15_000
   @sample_size 5
+  @racy_margin_s 2
 
   @type report :: %{
           stale: non_neg_integer(),
@@ -65,10 +74,15 @@ defmodule Giulia.Context.Freshness do
 
   @doc """
   Compare the index of `project_path` with its files on disk, uncached.
-  `indexed` are the paths in the index; `stored` returns the modification
-  time and content hash recorded for a path when it was indexed.
+  `indexed` are the paths in the index; `stored` returns the fingerprint
+  recorded for a path when it was indexed: `{mtime, content_hash,
+  read_at}`, any of them `nil` when unknown.
   """
-  @spec check(String.t(), [String.t()], (String.t() -> {term(), binary() | nil})) :: report()
+  @spec check(
+          String.t(),
+          [String.t()],
+          (String.t() -> {term(), binary() | nil, integer() | nil})
+        ) :: report()
   def check(project_path, indexed, stored) do
     on_disk = MapSet.new(Giulia.Context.Indexer.source_files(project_path))
     indexed = MapSet.new(indexed)
@@ -120,28 +134,40 @@ defmodule Giulia.Context.Freshness do
   defp stored_lookup(project_path) do
     case Giulia.Persistence.Store.get_db(project_path) do
       {:ok, db} ->
-        fn path -> {CubDB.get(db, {:mtime, path}), CubDB.get(db, {:content_hash, path})} end
+        fn path ->
+          {CubDB.get(db, {:mtime, path}), CubDB.get(db, {:content_hash, path}),
+           CubDB.get(db, {:read_at, path})}
+        end
 
       {:error, _} ->
-        fn _path -> {nil, nil} end
+        fn _path -> {nil, nil, nil} end
     end
   end
 
-  # Unchanged modification time: fresh. Otherwise the content decides; with
-  # no recorded hash the file cannot be shown unchanged.
-  defp changed?(path, {stored_mtime, stored_hash}) do
+  # An unchanged modification time is proof only when it is clearly older
+  # than the read that produced the fingerprint. Otherwise the content
+  # decides; with no recorded hash the file cannot be shown unchanged.
+  defp changed?(path, {stored_mtime, stored_hash, read_at}) do
     case File.stat(path) do
-      {:ok, %{mtime: ^stored_mtime}} when not is_nil(stored_mtime) ->
-        false
+      {:ok, %{mtime: ^stored_mtime}} when not is_nil(stored_mtime) and is_integer(read_at) ->
+        if posix(stored_mtime) <= read_at - @racy_margin_s,
+          do: false,
+          else: content_changed?(path, stored_hash)
 
       {:ok, _} ->
-        case File.read(path) do
-          {:ok, content} -> is_nil(stored_hash) or :crypto.hash(:sha256, content) != stored_hash
-          {:error, _} -> true
-        end
+        content_changed?(path, stored_hash)
 
       {:error, _} ->
         true
     end
   end
+
+  defp content_changed?(path, stored_hash) do
+    case File.read(path) do
+      {:ok, content} -> is_nil(stored_hash) or :crypto.hash(:sha256, content) != stored_hash
+      {:error, _} -> true
+    end
+  end
+
+  defp posix(datetime), do: :calendar.datetime_to_gregorian_seconds(datetime) - 62_167_219_200
 end

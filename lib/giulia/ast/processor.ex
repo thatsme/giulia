@@ -109,6 +109,10 @@ defmodule Giulia.AST.Processor do
   @spec analyze_file(String.t()) :: {:ok, file_info()} | {:error, term()}
   defdelegate analyze_file(path), to: Giulia.AST.Analysis
 
+  @doc "Analyze source already read from `path`."
+  @spec analyze_source(binary(), String.t()) :: {:ok, file_info()} | {:error, term()}
+  defdelegate analyze_source(source, path), to: Giulia.AST.Analysis
+
   @doc "Generate a compact summary for LLM context."
   @spec summarize(file_info()) :: String.t()
   defdelegate summarize(info), to: Giulia.AST.Analysis

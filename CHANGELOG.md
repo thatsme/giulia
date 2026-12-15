@@ -6,6 +6,28 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — the index could claim to be current while holding an old version of a file
+
+Three races between editing and scanning, and one missing cleanup:
+
+- A file's content hash was taken from a second read after the parse. A
+  save between the two stored the old AST with the new file's hash, and
+  the file was then reported up to date, with no stale flag, until it was
+  edited again. Each file is now stat'ed, read once, and parsed and hashed
+  from the same bytes.
+- The modification time was taken after the read, so it could belong to a
+  newer version than the content. It is now taken before the read.
+- An unchanged modification time was taken as proof that a file was
+  unchanged. File times have one-second resolution, so an edit in the same
+  second as the read went unnoticed. The read time is now recorded, and a
+  file modified within two seconds of its read is compared by content.
+- A scan without `force` never removed a deleted file: its AST stayed in
+  memory and in the cache, its modules in the graph, and the index status
+  kept reporting it as deleted. Files found missing are now removed.
+
+Cache compatibility: the L2 schema version is now 11, so every project's
+cache is re-indexed once on its first load.
+
 ### Fixed — the xref compile could change an analysed project's mix.lock
 
 The compile that gives the daemon a project's BEAM files runs

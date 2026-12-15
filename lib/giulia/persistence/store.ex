@@ -7,7 +7,9 @@ defmodule Giulia.Persistence.Store do
 
   Key schema (no project prefix — each project gets its own DB):
   - `{:ast, file_path}`        => ast_data map
-  - `{:content_hash, file_path}` => binary (SHA-256 of raw file bytes)
+  - `{:content_hash, file_path}` => binary (SHA-256 of the bytes the AST was parsed from)
+  - `{:mtime, file_path}`      => modification time taken before that read
+  - `{:read_at, file_path}`    => posix second of that read
   - `{:project_files}`         => [file_path]
   - `{:merkle, :tree}`         => Merkle tree struct
   - `{:graph, :serialized}`    => binary (ETF-compressed graph)
@@ -48,7 +50,11 @@ defmodule Giulia.Persistence.Store do
   # v10: Merkle leaves hash with `term_to_binary(_, [:deterministic])`.
   #      Persisted trees keep leaves hashed the old, atom-order-dependent
   #      way until each file changes; the bump rebuilds them all.
-  @schema_version 10
+  # v11: each file's fingerprint (hash, mtime, new {:read_at, file}) is
+  #      taken from the bytes parsed, not from a later read. Older
+  #      entries may hold a fingerprint of a newer version than their AST
+  #      and have no read time; the bump re-indexes them all.
+  @schema_version 11
 
   # Client API
 

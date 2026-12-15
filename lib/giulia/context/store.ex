@@ -88,13 +88,30 @@ defmodule Giulia.Context.Store do
 
   @doc """
   Store a file's AST metadata, scoped to a project (write path).
-  Writes to ETS and persists to CubDB with content hash update.
-  Used for new or changed files after scanning.
+  Writes to ETS and persists to CubDB with the file's fingerprint: the
+  modification time, content hash and read time of the exact bytes the
+  AST was parsed from (`nil` when unknown, which makes the file count as
+  changed until it is indexed again).
   """
-  @spec put_ast(project_path(), file_path(), ast_data()) :: :ok
-  def put_ast(project_path, path, ast_data) do
+  @spec put_ast(
+          project_path(),
+          file_path(),
+          ast_data(),
+          Giulia.Persistence.Writer.fingerprint() | nil
+        ) :: :ok
+  def put_ast(project_path, path, ast_data, fingerprint \\ nil) do
     :ets.insert(@table, {{:ast, project_path, path}, ast_data})
-    Giulia.Persistence.Writer.persist_ast(project_path, path, ast_data)
+    Giulia.Persistence.Writer.persist_ast(project_path, path, ast_data, fingerprint)
+    :ok
+  end
+
+  @doc """
+  Remove a file that no longer exists from the index (ETS and CubDB).
+  """
+  @spec delete_ast(project_path(), file_path()) :: :ok
+  def delete_ast(project_path, path) do
+    :ets.delete(@table, {:ast, project_path, path})
+    Giulia.Persistence.Writer.delete_ast(project_path, path)
     :ok
   end
 

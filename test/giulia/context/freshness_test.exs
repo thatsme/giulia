@@ -31,16 +31,18 @@ defmodule Giulia.Context.FreshnessTest do
     %{project: project, a: Path.join(project, "lib/a.ex"), b: Path.join(project, "lib/b.ex")}
   end
 
-  # What the scan records for a file: its modification time and hash.
-  defp recorded(paths) do
+  # What the scan records for a file: modification time, hash, read time.
+  defp recorded(paths, read_at \\ System.os_time(:second)) do
     table =
       Map.new(paths, fn path ->
         {:ok, %{mtime: mtime}} = File.stat(path)
-        {path, {mtime, :crypto.hash(:sha256, File.read!(path))}}
+        {path, {mtime, :crypto.hash(:sha256, File.read!(path)), read_at}}
       end)
 
-    fn path -> Map.get(table, path, {nil, nil}) end
+    fn path -> Map.get(table, path, {nil, nil, nil}) end
   end
+
+  defp set_mtime(path, mtime), do: File.touch!(path, mtime)
 
   defp later_mtime(path) do
     {:ok, %{mtime: {{y, mo, d}, {h, mi, s}}}} = File.stat(path)
@@ -84,11 +86,13 @@ defmodule Giulia.Context.FreshnessTest do
     test "missing records: no hash is changed, no mtime falls back to the hash",
          %{project: project, a: a, b: b} do
       later_mtime(a)
-      [{^a, {_mtime, hash_a}}, {^b, {_m, hash_b}}] = Enum.map([a, b], &{&1, recorded([&1]).(&1)})
+
+      [{^a, {_mtime, hash_a, _}}, {^b, {_m, hash_b, _}}] =
+        Enum.map([a, b], &{&1, recorded([&1]).(&1)})
 
       stored = fn
-        ^a -> {{{2000, 1, 1}, {0, 0, 0}}, nil}
-        ^b -> {nil, hash_b}
+        ^a -> {{{2000, 1, 1}, {0, 0, 0}}, nil, nil}
+        ^b -> {nil, hash_b, nil}
       end
 
       assert %{changed: 1, sample: ["lib/a.ex"]} = Freshness.check(project, [a, b], stored)
@@ -96,7 +100,54 @@ defmodule Giulia.Context.FreshnessTest do
     end
 
     test "an empty index reports every file as added", %{project: project} do
-      assert %{stale: 2, added: 2} = Freshness.check(project, [], fn _ -> {nil, nil} end)
+      assert %{stale: 2, added: 2} = Freshness.check(project, [], fn _ -> {nil, nil, nil} end)
+    end
+
+    # Protects: an edit in the same second as the read that produced the
+    # fingerprint leaves the modification time as recorded (one-second
+    # resolution); it must still be reported.
+    test "an edit in the same second as the read is changed", %{project: project, a: a, b: b} do
+      stored = recorded([a, b])
+      {:ok, %{mtime: mtime}} = File.stat(a)
+
+      File.write!(a, "defmodule Fresh.Z do\nend\n")
+      set_mtime(a, mtime)
+
+      assert %{changed: 1, sample: ["lib/a.ex"]} = Freshness.check(project, [a, b], stored)
+    end
+
+    test "a fingerprint without a read time is compared by content", %{
+      project: project,
+      a: a,
+      b: b
+    } do
+      {:ok, %{mtime: mtime}} = File.stat(a)
+      hash_b = :crypto.hash(:sha256, File.read!(b))
+      {:ok, %{mtime: mtime_b}} = File.stat(b)
+
+      stored = fn
+        ^a -> {mtime, :crypto.hash(:sha256, "an older version"), nil}
+        ^b -> {mtime_b, hash_b, nil}
+      end
+
+      assert %{changed: 1, sample: ["lib/a.ex"]} = Freshness.check(project, [a, b], stored)
+    end
+
+    # Protects the cost side of the rule: a file last modified well before
+    # its read is trusted on its modification time and not read (a missing
+    # hash would otherwise make it changed).
+    test "a file modified well before its read is trusted on time", %{
+      project: project,
+      a: a,
+      b: b
+    } do
+      old = {{2020, 1, 1}, {0, 0, 0}}
+      set_mtime(a, old)
+      set_mtime(b, old)
+
+      stored = fn _path -> {old, nil, System.os_time(:second)} end
+
+      assert %{stale: 0} = Freshness.check(project, [a, b], stored)
     end
   end
 
