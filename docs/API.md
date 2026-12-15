@@ -548,6 +548,15 @@ analysis since the daemon started:
 [Index freshness](#index-freshness)); `null` while the project is not
 indexed or a scan of it is running.
 
+`toolchain` compares the Elixir and OTP versions the project declares with
+the daemon's own: `project` (`elixir_requirement` from `mix.exs`, pinned
+`elixir` and `otp` from `.tool-versions` or `mise.toml`, and the `sources`
+read), `daemon` (`elixir`, `otp`), and `mismatches`: the daemon's Elixir does
+not satisfy the requirement, a pinned Elixir differs in major or minor
+version, or a pinned OTP release differs. The files are read as text, never
+executed. A project that only states a requirement the daemon satisfies has
+no mismatch.
+
 `refreshing` is present while a refresh runs (`{"started_at": ...}`); the
 project stays `idle` and answers from its current index meanwhile.
 `last_refresh` describes the last refresh: `status` `ok` (with `reindexed`
@@ -1994,7 +2003,9 @@ causes counts in each group, so the counts can add up to more than
 not a clean result; `notes` says so.
 
 Expansions and Elixir/OTP export lists come from the daemon's Elixir and
-OTP versions, which may differ from the analysed project's.
+OTP versions, which may differ from the analysed project's. When the project
+declares versions the daemon does not run (see `toolchain` in
+`GET /api/index/status`), `notes` says so and names the mismatches.
 
 **Example:**
 

@@ -183,6 +183,9 @@ defmodule Giulia.Knowledge.Facade do
   @spec undefined_calls(String.t(), map()) :: {:ok, map()}
   def undefined_calls(path, _params) do
     result = Giulia.Knowledge.UndefinedCalls.check_project(path)
+    # Expansions and export lists are the daemon's: say so when the project
+    # declares versions the daemon does not run.
+    result = Map.update(result, :notes, [], &(&1 ++ Giulia.Context.Toolchain.notes(path)))
     {:ok, Map.put(result, :schema_version, Giulia.Persistence.Store.schema_version())}
   end
 

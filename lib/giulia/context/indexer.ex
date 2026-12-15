@@ -253,7 +253,8 @@ defmodule Giulia.Context.Indexer do
             cache_status: if(merkle_root, do: "warm", else: "cold"),
             merkle_root: merkle_root,
             compile_coverage: Giulia.Context.ScanConfig.compile_coverage(project_path),
-            freshness: Giulia.Context.Freshness.report(project_path)
+            freshness: Giulia.Context.Freshness.report(project_path),
+            toolchain: Giulia.Context.Toolchain.report(project_path)
           }
       end
 

@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — the project's Elixir and OTP versions compared with the daemon's
+
+`GET /api/index/status` (and the MCP `index_status` tool) for a project
+includes `toolchain`: the Elixir requirement in its `mix.exs`, the Elixir and
+OTP versions pinned in `.tool-versions` or `mise.toml`, the daemon's own
+versions, and the mismatches: the daemon's Elixir does not satisfy the
+requirement, a pinned Elixir differs in major or minor version, or a pinned
+OTP release differs. `GET /api/knowledge/undefined_calls`, whose Elixir/OTP
+export lists and `use` expansions come from the daemon, says so in `notes`
+when there is a mismatch. The files are read as text, never executed.
+
 ### Added — isolated complexity in the heatmap
 
 `GET /api/knowledge/heatmap?risk_type=isolated_complexity` (and the MCP

@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 219 · v0.3.15 and later unreleased builds · 2026-12-15
+> **Document version**: Build 221 · v0.3.15 and later unreleased builds · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -535,6 +535,20 @@ an analysis returns; the test environment turns the poller off. On a project of
 about 400 files an edit reaches the index about 30 seconds after the last save
 (two quiet polls, then the refresh); the project answers from the previous
 index meanwhile.
+
+### Toolchain Alignment
+
+Some answers depend on the daemon's Elixir and OTP versions rather than the
+project's: the Elixir/OTP export lists and `use` expansions behind
+`undefined_calls`, and the xref compile, which runs with the daemon's Elixir.
+`Context.Toolchain` reads what a project declares, as text: the `elixir:`
+requirement in `mix.exs`, and pinned versions in `.tool-versions` or
+`mise.toml` / `.mise.toml` (the OTP release from the `erlang` entry or the
+`-otp-NN` suffix). It reports a mismatch when the daemon's Elixir does not
+satisfy the requirement, when a pinned Elixir differs in major or minor
+version, or when a pinned OTP release differs. The report is `toolchain` in the
+index status; `undefined_calls` adds a note naming the mismatches. Exact
+per-version export tables are out of scope.
 
 ### Consistent Answers (Index Generation)
 
@@ -1340,6 +1354,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 221 (unreleased after v0.3.15) | 2026-12-15 | Toolchain alignment: the project's declared Elixir/OTP versions compared with the daemon's, in the index status and the `undefined_calls` notes (Section 6). |
 | Build 219 (unreleased after v0.3.15) | 2026-12-15 | Compile lock records its owner (node name and boot token): a node restarted mid-compile takes over its own lock at once (Section 6, Scan Lifecycle). The consistency guard applies only to ready projects, so status and other non-gated endpoints answer during a scan (Section 6, Consistent Answers). |
 | Build 214 (unreleased after v0.3.15) | 2026-12-15 | Live re-indexing: `Context.LiveReindex` polls active projects and requests a refresh once their changed files stop changing (Section 3 Tier 1, Section 5, Section 6 Index Freshness); `priv/config/live_reindex.json`. |
 | Build 213 (unreleased after v0.3.15) | 2026-12-15 | Refresh: a non-forced scan of an indexed project re-indexes the changed files in the background and writes the result in one change of the index generation; the project keeps answering (Section 6, Scan Lifecycle and Index Freshness). |

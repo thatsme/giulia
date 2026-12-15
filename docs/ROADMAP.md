@@ -38,6 +38,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | Unused arity variants | 216 | `GET /api/knowledge/dead_code?group_by=mfa`: functions defined at several arities where only some are used, each arity judged on its own (default arguments honoured). `exclude_tests` was dropped: functions referenced only from tests are already `test_only` |
 | Facade detection | 217 | `GET /api/knowledge/god_modules?include_facades=true`: pass-through modules with `delegates_to` and `delegation_depth` (thresholds in `scoring.json`) |
 | Isolated complexity | 220 | `GET /api/knowledge/heatmap?risk_type=isolated_complexity`: modules with own complexity ≥ 10 and fan-in ≤ 1 (thresholds in `scoring.json`) |
+| Toolchain alignment | 221 | The project's declared Elixir/OTP versions (`mix.exs`, `.tool-versions`, `mise.toml`) compared with the daemon's: `toolchain` in the index status, a note in `undefined_calls` on mismatch |
 | Live re-indexing | 210–214 | Race-free change detection (210); answers from one consistent index (212); background refresh of an indexed project, no 409 (213); projects in use refreshed once their files stop changing (214) |
 
 ---
@@ -63,18 +64,6 @@ these projects.
 
 **Revisit** on a project with heavy dependency macro use (Phoenix route bodies,
 Ecto query DSLs).
-
----
-
-### 4. Elixir/OTP Version Alignment
-
-**Problem.** Elixir/OTP export lists and `use` expansions come from the
-daemon's Elixir and OTP versions, which may differ from the analysed project's
-(documented in `docs/API.md` under `undefined_calls`).
-
-**Direction.** Record the project's Elixir and OTP requirements in the index
-status, and flag answers when they differ from the daemon's by a minor version
-or more. Exact per-version export tables are out of scope.
 
 ---
 
