@@ -828,37 +828,62 @@ defmodule Giulia.Context.Indexer do
       {"MIX_DEPS_PATH", giulia_deps_path(project_path)}
     ]
 
+    with_compile_lock(project_path, fn ->
+      fetch_and_compile(project_path, build_path, mix_env)
+    end)
+  end
+
+  defp fetch_and_compile(project_path, build_path, mix_env) do
+    lock_file = Path.join(project_path, "mix.lock")
+    original_lock = read_lock(lock_file)
+
     Logger.info("Compiling #{project_path} for xref analysis (build: #{build_path})")
 
-    try do
-      # Always run `mix deps.get`. Mix considers a dep "not available" if
-      # its tracking state (mix.lock registration, .fetch markers) is out
-      # of sync with the filesystem, even when deps/<name>/ is populated
-      # from a prior partial checkout. The previous `File.dir?("deps")`
-      # guard treated a half-populated deps/ as "done" and skipped the
-      # reconcile, which made `mix compile` fail with "Unchecked
-      # dependencies" and xref quietly never run. deps.get is idempotent
-      # and <1s when up-to-date; always-run costs little and closes the
-      # gap.
-      Logger.info("Fetching deps for #{project_path}...")
-
-      {deps_output, deps_exit} =
-        System.cmd("mix", ["deps.get"], cd: project_path, stderr_to_stdout: true, env: mix_env)
-
-      if deps_exit != 0 do
-        Logger.warning(
-          "mix deps.get failed for #{project_path} (exit #{deps_exit}): " <>
-            String.slice(deps_output, 0, 500)
-        )
+    {outcome, lock_after_deps_get} =
+      try do
+        run_mix(project_path, build_path, mix_env, lock_file)
+      rescue
+        e ->
+          Logger.warning("Failed to compile #{project_path}: #{Exception.message(e)}")
+          {{:error, nil, Exception.message(e)}, original_lock}
       end
 
-      # MIX_ENV=test so test-only elixirc_paths (test/support) get BEAMs too;
-      # paths that only :dev compiles are reported by compile_coverage/1.
-      log_compile_coverage(project_path)
+    restore_lock(lock_file, original_lock, lock_after_deps_get)
+    outcome
+  end
 
-      {output, exit_code} =
-        System.cmd("mix", ["compile"], cd: project_path, stderr_to_stdout: true, env: mix_env)
+  defp run_mix(project_path, build_path, mix_env, lock_file) do
+    # Always run `mix deps.get`. Mix considers a dep "not available" if
+    # its tracking state (mix.lock registration, .fetch markers) is out
+    # of sync with the filesystem, even when deps/<name>/ is populated
+    # from a prior partial checkout. The previous `File.dir?("deps")`
+    # guard treated a half-populated deps/ as "done" and skipped the
+    # reconcile, which made `mix compile` fail with "Unchecked
+    # dependencies" and xref quietly never run. deps.get is idempotent
+    # and <1s when up-to-date; always-run costs little and closes the
+    # gap.
+    Logger.info("Fetching deps for #{project_path}...")
 
+    {deps_output, deps_exit} =
+      System.cmd("mix", ["deps.get"], cd: project_path, stderr_to_stdout: true, env: mix_env)
+
+    if deps_exit != 0 do
+      Logger.warning(
+        "mix deps.get failed for #{project_path} (exit #{deps_exit}): " <>
+          String.slice(deps_output, 0, 500)
+      )
+    end
+
+    lock_after_deps_get = read_lock(lock_file)
+
+    # MIX_ENV=test so test-only elixirc_paths (test/support) get BEAMs too;
+    # paths that only :dev compiles are reported by compile_coverage/1.
+    log_compile_coverage(project_path)
+
+    {output, exit_code} =
+      System.cmd("mix", ["compile"], cd: project_path, stderr_to_stdout: true, env: mix_env)
+
+    outcome =
       if exit_code == 0 do
         app_name = infer_app_name(project_path)
         ebin = Path.join([build_path, "lib", app_name, "ebin"])
@@ -869,6 +894,7 @@ defmodule Giulia.Context.Indexer do
             else: 0
 
         Logger.info("Compiled #{project_path} successfully (#{beam_count} BEAM files in #{ebin})")
+
         :ok
       else
         # Mix prints the error last, after any dependency compile lines.
@@ -876,10 +902,123 @@ defmodule Giulia.Context.Indexer do
         Logger.warning("Compilation failed for #{project_path} (exit #{exit_code}): #{excerpt}")
         {:error, exit_code, excerpt}
       end
-    rescue
-      e ->
-        Logger.warning("Failed to compile #{project_path}: #{Exception.message(e)}")
-        {:error, nil, Exception.message(e)}
+
+    {outcome, lock_after_deps_get}
+  end
+
+  # `mix deps.get` rewrites mix.lock when a dependency is not locked yet or
+  # when the daemon's Hex writes the entries differently. The analysed
+  # project's files are not the daemon's to change: the lock is put back
+  # (or removed, if deps.get created it) once the compile is done. It is
+  # not put back right after deps.get, where the compile would see a lock
+  # that does not match the fetched dependencies. If the lock no longer
+  # holds what deps.get wrote, something else changed it meanwhile (a
+  # `mix deps.get` on the host) and it is left alone.
+  defp read_lock(lock_file) do
+    case File.read(lock_file) do
+      {:ok, content} -> content
+      {:error, :enoent} -> :absent
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp restore_lock(_lock_file, same, same), do: :ok
+
+  defp restore_lock(lock_file, {:error, reason}, _after_deps_get) do
+    Logger.warning("mix.lock at #{lock_file} was unreadable (#{inspect(reason)}); left as is")
+  end
+
+  defp restore_lock(lock_file, original, after_deps_get) do
+    case read_lock(lock_file) do
+      ^after_deps_get ->
+        put_back_lock(lock_file, original)
+
+      ^original ->
+        :ok
+
+      _other ->
+        Logger.warning(
+          "mix.lock at #{lock_file} changed during the xref compile, not by its deps.get; left as is"
+        )
+    end
+  end
+
+  defp put_back_lock(lock_file, :absent) do
+    case File.rm(lock_file) do
+      :ok -> Logger.info("Removed the mix.lock the xref deps.get created at #{lock_file}")
+      {:error, reason} -> Logger.warning("Could not remove #{lock_file}: #{inspect(reason)}")
+    end
+  end
+
+  defp put_back_lock(lock_file, content) do
+    case File.write(lock_file, content) do
+      :ok -> Logger.info("Restored mix.lock at #{lock_file} after the xref deps.get changed it")
+      {:error, reason} -> Logger.warning("Could not restore #{lock_file}: #{inspect(reason)}")
+    end
+  end
+
+  # Worker and monitor compile the same projects, often at the same moment,
+  # and both deps.get runs write the same mix.lock: without turns, one node
+  # can snapshot the lock the other just rewrote and "restore" that. The
+  # fetch, compile and restore of a project are one critical section across
+  # both nodes, held as a directory on the shared /tmp/giulia_build volume
+  # (mkdir is atomic). A lock older than @compile_lock_stale_seconds was
+  # left by a node that died holding it.
+  @compile_lock_stale_seconds 3600
+  @compile_lock_poll_ms 500
+
+  defp with_compile_lock(project_path, fun) do
+    dir = compile_lock_path(project_path)
+    File.mkdir_p(Path.dirname(dir))
+    held = acquire_compile_lock(dir, project_path, false)
+
+    try do
+      fun.()
+    after
+      if held == :locked, do: File.rmdir(dir)
+    end
+  end
+
+  @doc false
+  @spec compile_lock_path(String.t()) :: String.t()
+  def compile_lock_path(project_path) do
+    Path.join(["/tmp/giulia_build", "locks", project_key(project_path)])
+  end
+
+  defp acquire_compile_lock(dir, project_path, waiting?) do
+    case File.mkdir(dir) do
+      :ok ->
+        :locked
+
+      {:error, :eexist} ->
+        cond do
+          compile_lock_stale?(dir) ->
+            Logger.warning("Removing abandoned compile lock #{dir} for #{project_path}")
+            File.rmdir(dir)
+
+          waiting? ->
+            Process.sleep(@compile_lock_poll_ms)
+
+          true ->
+            Logger.info("Waiting for another node's compile of #{project_path} (#{dir})")
+            Process.sleep(@compile_lock_poll_ms)
+        end
+
+        acquire_compile_lock(dir, project_path, true)
+
+      {:error, reason} ->
+        Logger.warning(
+          "Compile lock #{dir} unavailable (#{inspect(reason)}); compiling #{project_path} without it"
+        )
+
+        :unlocked
+    end
+  end
+
+  defp compile_lock_stale?(dir) do
+    case File.stat(dir, time: :posix) do
+      {:ok, %{mtime: mtime}} -> System.os_time(:second) - mtime > @compile_lock_stale_seconds
+      {:error, _} -> false
     end
   end
 

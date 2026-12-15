@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 208 · v0.3.14 and later unreleased builds · 2026-12-15
+> **Document version**: Build 209 · v0.3.14 and later unreleased builds · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -427,7 +427,14 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
      `/tmp/giulia_build/targets/<hash>-test-<role>` (`MIX_BUILD_PATH`) and
      `/tmp/giulia_build/deps/<hash>-<role>` (`MIX_DEPS_PATH`); the role suffix
      is absent on a standalone daemon. Skipped for a project without `mix.exs`
-     and for the source tree the daemon itself runs from. The outcome (`ok`,
+     and for the source tree the daemon itself runs from. `mix deps.get` can
+     rewrite the project's `mix.lock` (a dependency not locked yet, or the
+     daemon's Hex writing entries differently): the lock is put back, or
+     removed if `deps.get` created it, once the compile is done, unless
+     something else changed it meanwhile. Worker and monitor take turns per
+     project for the fetch, compile and restore, through a lock directory on
+     the shared volume (`/tmp/giulia_build/locks/<hash>`; one older than an
+     hour is treated as abandoned). The outcome (`ok`,
      `failed` with exit code and the last 500 characters of output, `skipped`,
      `not_run`) is reported in the index status as `compile`, and the start time
      of the last successful compile is kept (`Indexer.compiled_since/1`) for the
@@ -1235,6 +1242,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 209 (unreleased after v0.3.14) | 2026-12-15 | The xref compile leaves the analysed project's `mix.lock` as it found it; worker and monitor take turns compiling the same project (Section 6). |
 | Build 208 (unreleased after v0.3.14) | 2026-12-15 | `GET /api/discovery/docs` and the `discovery_docs` MCP tool serve the client documentation (`SKILL.md`, `REPORT_RULES.md`) embedded at compile time by `Intelligence.BundledDocs`, with SHA-256 hashes for drift checks. Counts: 93 endpoints, 83 skills, 80 MCP tools, discovery router 5 routes. |
 | Build 206 (unreleased after v0.3.14) | 2026-12-14 | Audit against the code. Corrected: endpoint count (92), MCP tool count (79 of 82 skills), knowledge router (31 routes) and core routes (11), builder pass count (12), configuration files (7, adding `enrichment_sources.json` and `otp_checks.json`; `test` is a scan root), L1 metric caches live in ETS, per-role L2 cache folders, Loader staleness (modification time, then content hash), L2 compatibility rule (schema change or downgrade only), Tier 1 children (`EtsKeeper`, `Context.Freshness`), knowledge module table (`Otp`, `Supervision`, `DeadCodeClassifier`, `Facade`), verifier test count, the test-scanning statements in Section 18. Added: Scan Lifecycle and Index Freshness (Section 6); WarmRestore loads ASTs before reporting a project ready, passes changed files to its scan and leaves a running scan alone; a project dropped by a code-digest change is rebuilt on its first request; monitor BOOT waits on its own project and proceeds on `failed`/`empty`; undefined calls: compiled-route freshness by compile start time, dependency modules read from source, dependency-macro arguments unverified; freshness header and MCP `_meta`. |
 | Build 191 / v0.3.14 | 2026-12-14 | MCP library 2.2; xref compile outcome in the index status; per-project, per-node deps and build folders for the xref compile; deterministic Merkle leaf hashes. |

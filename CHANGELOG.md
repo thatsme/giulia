@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — the xref compile could change an analysed project's mix.lock
+
+The compile that gives the daemon a project's BEAM files runs
+`mix deps.get` in the project folder, and `deps.get` rewrites `mix.lock`
+when a dependency is not locked yet or when the daemon's Hex writes the
+entries differently from the project's. The daemon then left a modified
+(or new) `mix.lock` in the project. The lock is now put back as it was,
+or removed if the compile created it, once the compile is done. A lock
+changed during the compile by something else (a `mix deps.get` on the
+host) is left alone. Worker and monitor no longer compile the same
+project at the same time; the second waits for the first.
+
 ### Added — client documentation served by the daemon
 
 A client's local copy of `SKILL.md` or `REPORT_RULES.md` can be missing or
