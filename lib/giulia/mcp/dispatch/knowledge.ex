@@ -125,7 +125,11 @@ defmodule Giulia.MCP.Dispatch.Knowledge do
   def cycles(args), do: simple_call(args, :find_cycles)
 
   @spec god_modules(map()) :: {:ok, term()} | {:error, String.t()}
-  def god_modules(args), do: simple_call(args, :find_god_modules)
+  def god_modules(args) do
+    with {:ok, path} <- require_path(args) do
+      Store.find_god_modules(path, include_facades: args["include_facades"] in [true, "true"])
+    end
+  end
 
   @spec orphan_specs(map()) :: {:ok, term()} | {:error, String.t()}
   def orphan_specs(args), do: simple_call(args, :find_orphan_specs)

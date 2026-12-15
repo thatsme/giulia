@@ -38,7 +38,12 @@
       "complexity": 2,
       "centrality": 3
     },
-    "top_n": 20
+    "top_n": 20,
+    "facades": {
+      "min_fan_out": 3,
+      "max_complexity": 5,
+      "min_delegation_ratio": 0.75
+    }
   },
 
   "unprotected_hubs": {

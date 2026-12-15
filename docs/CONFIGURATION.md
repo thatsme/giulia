@@ -159,6 +159,17 @@ score =
 |---|---|---|
 | `top_n` | 20 | Number of top-scored modules to return |
 
+#### `god_modules.facades`
+
+Thresholds for `GET /api/knowledge/god_modules?include_facades=true`. A facade
+has no private functions and at least one public one.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `min_fan_out` | 3 | Minimum number of modules the facade depends on |
+| `max_complexity` | 5 | Maximum total complexity of the facade's functions (a pure delegation has 0) |
+| `min_delegation_ratio` | 0.75 | Minimum share of public functions that are delegations: a `defdelegate`, or a body that is a single call to a function of another module |
+
 ### `unprotected_hubs` — hub modules with low protection
 
 A "hub" is a module with sufficient in-degree to make low spec/doc coverage risky.

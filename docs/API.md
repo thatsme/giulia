@@ -1214,11 +1214,27 @@ Detect god modules: high complexity, high centrality, and high function count.
 | Param  | Required | Description            |
 |--------|----------|------------------------|
 | `path` | Yes      | Host-side project path |
+| `include_facades` | No | `true` adds `facades` (see below). Default `false`: the response is as below |
+
+A facade is a shallow pass-through module: no private functions, at least
+`min_fan_out` module dependencies (default 3), a total function complexity of
+at most `max_complexity` (default 5), and at least `min_delegation_ratio`
+(default 0.75) of its public functions being delegations: a `defdelegate`, or
+a function whose every clause is a single call to a function of another module
+(or a single pipe of an argument into one). Thresholds in `scoring.json` under
+`god_modules.facades`. Small modules that build their own data (schemas,
+exceptions, controllers) are not facades. A facade is not a defect in itself (it can simplify a
+public API); a chain of facades is indirection a request passes through before
+reaching real logic. `delegates_to` lists the modules a facade depends on;
+`delegation_depth` counts the facades on the longest facade -> facade chain
+starting at it (1 when it delegates to no facade). Facades are sorted by depth,
+then fan-out.
 
 **Example:**
 
 ```bash
 curl "http://localhost:4000/api/knowledge/god_modules?path=/projects/Giulia"
+curl "http://localhost:4000/api/knowledge/god_modules?path=/projects/Giulia&include_facades=true"
 ```
 
 **Response:**
@@ -1242,6 +1258,26 @@ curl "http://localhost:4000/api/knowledge/god_modules?path=/projects/Giulia"
       "centrality": 13,
       "score": 458,
       "complexity": 184
+    }
+  ]
+}
+```
+
+**Additional field with `include_facades=true`:**
+
+```json
+{
+  "facades": [
+    {
+      "module": "Giulia.Knowledge.Analyzer",
+      "file": "/projects/Giulia/lib/giulia/knowledge/analyzer.ex",
+      "public_functions": 33,
+      "private_functions": 0,
+      "fan_out": 5,
+      "complexity": 0,
+      "delegation_ratio": 1.0,
+      "delegates_to": ["Giulia.Knowledge.Behaviours", "Giulia.Knowledge.Conventions", "Giulia.Knowledge.Insights", "Giulia.Knowledge.Metrics", "Giulia.Knowledge.Topology"],
+      "delegation_depth": 1
     }
   ]
 }

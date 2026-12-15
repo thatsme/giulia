@@ -329,6 +329,199 @@ defmodule Giulia.Knowledge.Metrics do
   end
 
   # ============================================================================
+  # Facade Detection
+  # ============================================================================
+
+  @private_kinds [:defp, :defmacrop, :defguardp]
+
+  @doc """
+  Shallow pass-through modules: no private functions, at least
+  `min_fan_out` module dependencies, a total function complexity of at
+  most `max_complexity`, and at least `min_delegation_ratio` of the public
+  functions being delegations (a `defdelegate`, or a body that is a single
+  call to a function of another module). `delegates_to` lists the modules
+  each depends on; `delegation_depth` is the number of facades in the
+  longest facade -> facade chain starting at it (1 when it delegates to no
+  facade). A facade is not a defect in itself; a chain of them is
+  indirection a request passes through before reaching real logic.
+
+  `delegations` is given the files of the modules that pass the other
+  checks and returns `%{module => %{public: n, delegating: n}}`
+  (`delegations_in_files/1`); only those files are read.
+  """
+  @spec facades(Graph.t(), [map()], map(), ([String.t()] -> map())) :: [map()]
+  def facades(graph, functions, config, delegations \\ &delegations_in_files/1) do
+    shallow =
+      functions
+      |> Enum.group_by(& &1.module)
+      |> Enum.flat_map(fn {module, funs} ->
+        private = Enum.count(funs, &(&1.type in @private_kinds))
+        complexity = Enum.sum_by(funs, &(Map.get(&1, :complexity) || 0))
+        delegates_to = module_dependencies(graph, module)
+
+        if private == 0 and length(funs) > 0 and length(delegates_to) >= config.min_fan_out and
+             complexity <= config.max_complexity do
+          [
+            %{
+              module: module,
+              file: funs |> hd() |> Map.get(:file),
+              private_functions: 0,
+              fan_out: length(delegates_to),
+              complexity: complexity,
+              delegates_to: delegates_to
+            }
+          ]
+        else
+          []
+        end
+      end)
+
+    counts = shallow |> Enum.map(& &1.file) |> Enum.uniq() |> delegations.()
+
+    candidates =
+      Enum.flat_map(shallow, fn facade ->
+        case counts[facade.module] do
+          %{public: public, delegating: delegating} when public > 0 ->
+            ratio = delegating / public
+
+            if ratio >= config.min_delegation_ratio,
+              do: [
+                Map.merge(facade, %{
+                  public_functions: public,
+                  delegation_ratio: Float.round(ratio, 2)
+                })
+              ],
+              else: []
+
+          _ ->
+            []
+        end
+      end)
+
+    by_module = Map.new(candidates, &{&1.module, &1})
+
+    candidates
+    |> Enum.map(
+      &Map.put(&1, :delegation_depth, delegation_depth(&1.module, by_module, MapSet.new()))
+    )
+    |> Enum.sort_by(&{-&1.delegation_depth, -&1.fan_out, &1.module})
+  end
+
+  @doc """
+  For each module defined in `files`: its public functions (distinct
+  name/arity of `def` and `defdelegate`) and how many of them are
+  delegations, every clause being a `defdelegate`, a single call to a
+  function of another module, or a single pipe of an argument into one. A
+  file that cannot be read or parsed contributes nothing.
+  """
+  @spec delegations_in_files([String.t()]) :: %{
+          String.t() => %{public: non_neg_integer(), delegating: non_neg_integer()}
+        }
+  def delegations_in_files(files) do
+    files
+    |> Enum.flat_map(fn file ->
+      with {:ok, source} <- File.read(file),
+           {:ok, ast} <- Code.string_to_quoted(source) do
+        module_definitions(ast, [])
+      else
+        _ -> []
+      end
+    end)
+    |> Map.new(fn {module, defs} ->
+      by_function = Enum.group_by(defs, &elem(&1, 0), &elem(&1, 1))
+      delegating = Enum.count(by_function, fn {_fa, clauses} -> Enum.all?(clauses) end)
+      {module, %{public: map_size(by_function), delegating: delegating}}
+    end)
+  end
+
+  # [{module_name, [{{name, arity}, delegation?}]}] for every defmodule,
+  # nested ones under their full name.
+  defp module_definitions({:defmodule, _, [{:__aliases__, _, parts}, [do: body]]}, prefix) do
+    name = Enum.join(prefix ++ Enum.map(parts, &to_string/1), ".")
+    exprs = block_exprs(body)
+    nested = Enum.flat_map(exprs, &module_definitions(&1, String.split(name, ".")))
+    [{name, Enum.flat_map(exprs, &public_definition/1)} | nested]
+  end
+
+  defp module_definitions({:__block__, _, exprs}, prefix),
+    do: Enum.flat_map(exprs, &module_definitions(&1, prefix))
+
+  defp module_definitions(_other, _prefix), do: []
+
+  defp block_exprs({:__block__, _, exprs}), do: exprs
+  defp block_exprs(expr), do: [expr]
+
+  defp public_definition({:defdelegate, _, [head | _]}) do
+    case call_head(head) do
+      {name, arity} -> [{{name, arity}, true}]
+      nil -> []
+    end
+  end
+
+  defp public_definition({:def, _, [head, [do: body]]}) do
+    case call_head(head) do
+      {name, arity} -> [{{name, arity}, delegation_body?(body)}]
+      nil -> []
+    end
+  end
+
+  defp public_definition({:def, _, [head]}) do
+    case call_head(head) do
+      {name, arity} -> [{{name, arity}, false}]
+      nil -> []
+    end
+  end
+
+  defp public_definition(_other), do: []
+
+  defp call_head({:when, _, [head | _]}), do: call_head(head)
+  defp call_head({name, _, args}) when is_atom(name) and is_list(args), do: {name, length(args)}
+  defp call_head({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: {name, 0}
+  defp call_head(_other), do: nil
+
+  defp delegation_body?({:__block__, _, [expr]}), do: delegation_body?(expr)
+
+  defp delegation_body?({:|>, _, [{var, _, ctx}, call]}) when is_atom(var) and is_atom(ctx),
+    do: remote_call?(call)
+
+  defp delegation_body?(expr), do: remote_call?(expr)
+
+  defp remote_call?({{:., _, [{:__aliases__, _, [:__MODULE__ | _]}, _fun]}, _, args})
+       when is_list(args),
+       do: false
+
+  defp remote_call?({{:., _, [{:__aliases__, _, _}, fun]}, _, args})
+       when is_atom(fun) and is_list(args),
+       do: true
+
+  defp remote_call?({{:., _, [module, fun]}, _, args})
+       when is_atom(module) and is_atom(fun) and is_list(args),
+       do: true
+
+  defp remote_call?(_other), do: false
+
+  defp module_dependencies(graph, module) do
+    if Graph.has_vertex?(graph, module) do
+      graph
+      |> Graph.out_neighbors(module)
+      |> Enum.filter(&(&1 != module and :module in Graph.vertex_labels(graph, &1)))
+      |> Enum.sort()
+    else
+      []
+    end
+  end
+
+  # Facades only; a module already on the chain ends it (cycles).
+  defp delegation_depth(module, facades, seen) do
+    deeper =
+      facades[module].delegates_to
+      |> Enum.filter(&(Map.has_key?(facades, &1) and not MapSet.member?(seen, &1)))
+      |> Enum.map(&delegation_depth(&1, facades, MapSet.put(seen, module)))
+
+    1 + Enum.max(deeper, fn -> 0 end)
+  end
+
+  # ============================================================================
   # Dead Code Detection
   # ============================================================================
 

@@ -163,6 +163,9 @@ defmodule Giulia.Knowledge.Store do
   @spec find_god_modules(project_path()) :: {:ok, map()}
   defdelegate find_god_modules(project_path), to: Reader
 
+  @spec find_god_modules(project_path(), keyword()) :: {:ok, map()}
+  defdelegate find_god_modules(project_path, opts), to: Reader
+
   @spec find_orphan_specs(project_path()) :: {:ok, map()}
   defdelegate find_orphan_specs(project_path), to: Reader
 

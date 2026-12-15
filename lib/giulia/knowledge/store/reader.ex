@@ -11,6 +11,7 @@ defmodule Giulia.Knowledge.Store.Reader do
   """
 
   alias Giulia.Knowledge.Analyzer
+  alias Giulia.Knowledge.Metrics
   alias Giulia.Knowledge.Otp
   alias Giulia.Knowledge.Supervision
 
@@ -174,6 +175,21 @@ defmodule Giulia.Knowledge.Store.Reader do
 
       cached ->
         cached
+    end
+  end
+
+  @spec find_god_modules(String.t(), keyword()) :: {:ok, map()}
+  def find_god_modules(project_path, opts) do
+    {:ok, result} = find_god_modules(project_path)
+
+    if Keyword.get(opts, :include_facades, false) do
+      functions = Giulia.Context.Store.Query.list_functions(project_path, nil)
+      config = Giulia.Knowledge.ScoringConfig.god_modules().facades
+
+      {:ok,
+       Map.put(result, :facades, Metrics.facades(get_graph(project_path), functions, config))}
+    else
+      {:ok, result}
     end
   end
 

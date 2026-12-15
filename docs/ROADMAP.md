@@ -36,6 +36,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | Index freshness | 206 | Answers say when the index is behind the files: `freshness` in the index status, `x-giulia-index-stale` header (REST), `_meta` (MCP) |
 | Single-implementer behaviours | 215 | `GET /api/knowledge/integrity?include_single_impl=true`: implementer count per project behaviour, behaviours with exactly one implementer |
 | Unused arity variants | 216 | `GET /api/knowledge/dead_code?group_by=mfa`: functions defined at several arities where only some are used, each arity judged on its own (default arguments honoured). `exclude_tests` was dropped: functions referenced only from tests are already `test_only` |
+| Facade detection | 217 | `GET /api/knowledge/god_modules?include_facades=true`: pass-through modules with `delegates_to` and `delegation_depth` (thresholds in `scoring.json`) |
 | Live re-indexing | 210–214 | Race-free change detection (210); answers from one consistent index (212); background refresh of an indexed project, no 409 (213); projects in use refreshed once their files stop changing (214) |
 
 ---
@@ -47,36 +48,8 @@ codebase. An answer is worth acting on only if it has four properties:
 Extend existing endpoints with optional parameters to surface deeper metrics.
 No new routes needed — these are filters/views on data already computed. The
 parameters below are proposals not implemented yet (`integrity`
-`include_single_impl` shipped in build 215, `dead_code` `group_by=mfa` in 216).
-
-#### `/api/knowledge/god_modules` — add `facades` detection
-
-**Current:** Returns modules ranked by combined complexity + centrality + function count.
-**Extension:** Add `?include_facades=true` to flag shallow passthrough modules —
-modules with zero private functions, high fan-out, and near-zero complexity.
-
-Facades are not always bad (they simplify the public API), but a chain of facades
-delegating to facades is unnecessary indirection. The `delegation_depth` field helps
-identify when a request passes through 3+ modules before reaching real logic.
-
-```
-GET /api/knowledge/god_modules?path=...&include_facades=true
-
-{
-  "count": 20,
-  "modules": [...],
-  "facades": [
-    {
-      "module": "Giulia.Knowledge.Analyzer",
-      "public_functions": 33,
-      "private_functions": 0,
-      "fan_out": 4,
-      "complexity": 2,
-      "delegates_to": ["Topology", "Metrics", "Behaviours", "Insights"]
-    }
-  ]
-}
-```
+`include_single_impl` shipped in build 215, `dead_code` `group_by=mfa` in 216,
+`god_modules` `include_facades` in 217).
 
 #### `/api/knowledge/heatmap` — add `isolated_complexity` risk type
 

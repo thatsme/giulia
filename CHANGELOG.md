@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — facade detection in god modules
+
+`GET /api/knowledge/god_modules?include_facades=true` (and the MCP
+`knowledge_god_modules` tool with `include_facades`) adds `facades`: shallow
+pass-through modules with no private functions, at least 3 module
+dependencies, a total function complexity of at most 5, and at least 75% of
+their public functions being delegations (a `defdelegate`, or a body that is
+a single call to a function of another module); thresholds in `scoring.json`
+under `god_modules.facades`. Each lists `delegation_ratio`, `delegates_to` and
+`delegation_depth`, the facades on the longest facade -> facade chain starting
+at it. Without the parameter the response is unchanged.
+
 ### Added — unused arity variants in dead code
 
 `GET /api/knowledge/dead_code?group_by=mfa` (and the MCP `knowledge_dead_code`

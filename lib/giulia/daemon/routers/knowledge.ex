@@ -307,8 +307,18 @@ defmodule Giulia.Daemon.Routers.Knowledge do
   @skill %{
     intent: "Detect god modules (high complexity + centrality + function count)",
     endpoint: "GET /api/knowledge/god_modules",
-    params: %{path: %{required: true, in: "query", doc: "Absolute project path"}},
-    returns: "JSON list of god modules with scores",
+    params: %{
+      path: %{required: true, in: "query", doc: "Absolute project path"},
+      include_facades: %{
+        required: false,
+        in: "query",
+        values: ~w(true false),
+        default: "false",
+        doc:
+          "true adds `facades`: shallow pass-through modules (no private functions, high fan-out, near-zero complexity) with delegates_to and delegation_depth"
+      }
+    },
+    returns: "JSON list of god modules with scores; with include_facades, facades",
     category: "knowledge"
   }
   get "/god_modules" do
@@ -318,7 +328,9 @@ defmodule Giulia.Daemon.Routers.Knowledge do
           conn
 
         {:ok, conn, project_path} ->
-          case Giulia.Knowledge.Store.find_god_modules(project_path) do
+          opts = [include_facades: conn.query_params["include_facades"] == "true"]
+
+          case Giulia.Knowledge.Store.find_god_modules(project_path, opts) do
             {:ok, result} ->
               send_json(conn, 200, result)
 
