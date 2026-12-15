@@ -1042,11 +1042,21 @@ Behaviour-implementer integrity check. Detects missing or extra callbacks.
 | Param  | Required | Description            |
 |--------|----------|------------------------|
 | `path` | Yes      | Host-side project path |
+| `include_single_impl` | No | `true` adds `behaviours` (each project behaviour with its `implementer_count` and `callbacks`) and `single_impl` (the behaviours exactly one module implements). Default `false`: the response is as below |
+
+A behaviour with a single implementer is an abstraction without polymorphism:
+the indirection through the behaviour buys nothing until a second
+implementation exists. Only the project's own behaviours (modules declaring
+`@callback`) are listed; external ones such as `GenServer` are not. Only
+implementers in the project count: in a library, a behaviour meant to be
+implemented by other packages (an adapter contract) can show a single
+in-project implementer, typically a test double, by design.
 
 **Example:**
 
 ```bash
 curl "http://localhost:4000/api/knowledge/integrity?path=/projects/Giulia"
+curl "http://localhost:4000/api/knowledge/integrity?path=/projects/Giulia&include_single_impl=true"
 ```
 
 **Response:**
@@ -1064,6 +1074,20 @@ curl "http://localhost:4000/api/knowledge/integrity?path=/projects/Giulia"
   ],
   "behaviours_checked": 3,
   "implementers_checked": 9
+}
+```
+
+**Additional fields with `include_single_impl=true`:**
+
+```json
+{
+  "behaviours": [
+    {"behaviour": "MyApp.Cache", "implementer_count": 1, "callbacks": 3},
+    {"behaviour": "MyApp.Notifier", "implementer_count": 2, "callbacks": 1}
+  ],
+  "single_impl": [
+    {"behaviour": "MyApp.Cache", "implementer": "MyApp.Cache.ETS", "callbacks": 3}
+  ]
 }
 ```
 

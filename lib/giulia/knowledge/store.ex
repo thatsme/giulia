@@ -337,8 +337,12 @@ defmodule Giulia.Knowledge.Store do
   serialization shape for the `consistent` and `fractured` cases, with
   `behaviours_checked` / `implementers_checked` so a `consistent` result
   over nothing is distinguishable from a real check.
+
+  With `include_single_impl: true`, also `behaviours` (each project
+  behaviour with its `implementer_count` and `callbacks`) and
+  `single_impl`: the behaviours exactly one module implements.
   """
-  @spec integrity_report(project_path()) ::
+  @spec integrity_report(project_path(), keyword()) ::
           {:ok,
            %{
              status: String.t(),
@@ -346,7 +350,7 @@ defmodule Giulia.Knowledge.Store do
              behaviours_checked: non_neg_integer(),
              implementers_checked: non_neg_integer()
            }}
-  def integrity_report(project_path) do
+  def integrity_report(project_path, opts \\ []) do
     report =
       case check_all_behaviours(project_path) do
         {:ok, :consistent} ->
@@ -356,7 +360,30 @@ defmodule Giulia.Knowledge.Store do
           %{status: "fractured", fractures: format_fracture_map(fractures)}
       end
 
-    {:ok, Map.merge(report, behaviour_coverage(project_path))}
+    report = Map.merge(report, behaviour_coverage(project_path))
+
+    if Keyword.get(opts, :include_single_impl, false),
+      do: {:ok, Map.merge(report, single_impl_report(project_path))},
+      else: {:ok, report}
+  end
+
+  defp single_impl_report(project_path) do
+    behaviours = Reader.behaviour_implementers(project_path)
+
+    %{
+      behaviours:
+        Enum.map(behaviours, fn b ->
+          %{
+            behaviour: b.behaviour,
+            implementer_count: length(b.implementers),
+            callbacks: b.callbacks
+          }
+        end),
+      single_impl:
+        for %{implementers: [implementer]} = b <- behaviours do
+          %{behaviour: b.behaviour, implementer: implementer, callbacks: b.callbacks}
+        end
+    }
   end
 
   @doc """

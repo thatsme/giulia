@@ -367,6 +367,13 @@ defmodule Giulia.Knowledge.Store.Reader do
     project_path |> get_graph() |> Giulia.Knowledge.Behaviours.coverage(project_path)
   end
 
+  @spec behaviour_implementers(String.t()) :: [
+          %{behaviour: String.t(), implementers: [String.t()], callbacks: non_neg_integer()}
+        ]
+  def behaviour_implementers(project_path) do
+    project_path |> get_graph() |> Giulia.Knowledge.Behaviours.implementers(project_path)
+  end
+
   @spec logic_flow(String.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def logic_flow(project_path, from_mfa, to_mfa) do
     graph = get_graph(project_path)

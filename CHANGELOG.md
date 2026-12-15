@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — behaviours with a single implementer
+
+`GET /api/knowledge/integrity?include_single_impl=true` (and the MCP
+`knowledge_integrity` tool with `include_single_impl`) adds `behaviours`, each
+project behaviour with its `implementer_count` and `callbacks`, and
+`single_impl`, the behaviours exactly one module implements: abstractions
+without polymorphism. Only the project's own behaviours (modules declaring
+`@callback`) are listed. Without the parameter the response is unchanged.
+
 ### Added — live re-indexing
 
 Projects in use are now brought up to date without a manual scan. A project

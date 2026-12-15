@@ -179,6 +179,33 @@ defmodule Giulia.Knowledge.Behaviours do
     %{behaviours_checked: length(behaviours), implementers_checked: implementers}
   end
 
+  @doc """
+  Each project behaviour (a module declaring `@callback`) with its
+  implementers (`:implements` edges into it) and its callback count.
+  A behaviour with a single implementer is an abstraction without
+  polymorphism: indirection that one concrete module would avoid.
+  """
+  @spec implementers(Graph.t(), String.t()) :: [
+          %{behaviour: String.t(), implementers: [String.t()], callbacks: non_neg_integer()}
+        ]
+  def implementers(graph, project_path) do
+    graph
+    |> behaviour_modules(project_path)
+    |> Enum.sort()
+    |> Enum.map(fn behaviour ->
+      implementers =
+        graph
+        |> Graph.in_edges(behaviour)
+        |> Enum.filter(&(&1.label == :implements))
+        |> Enum.map(& &1.v1)
+        |> Enum.uniq()
+        |> Enum.sort()
+
+      callbacks = Giulia.Context.Store.Query.list_callbacks(project_path, behaviour)
+      %{behaviour: behaviour, implementers: implementers, callbacks: length(callbacks)}
+    end)
+  end
+
   # Modules that declare @callback and are graph vertices.
   defp behaviour_modules(graph, project_path) do
     Giulia.Context.Store.Query.list_callbacks(project_path, nil)

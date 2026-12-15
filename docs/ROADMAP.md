@@ -34,6 +34,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | Compiled-route freshness | 202 | A source touched but unchanged stays on the compiled route once a compile has run after the touch |
 | Dependency modules read from source | 204 | `use`/`import` of a dependency resolved from the project's own dependency source; calls inside a dependency macro's arguments are unverified, never findings. On Giulia, unverified calls fell from 238 to 31 |
 | Index freshness | 206 | Answers say when the index is behind the files: `freshness` in the index status, `x-giulia-index-stale` header (REST), `_meta` (MCP) |
+| Single-implementer behaviours | 215 | `GET /api/knowledge/integrity?include_single_impl=true`: implementer count per project behaviour, behaviours with exactly one implementer |
 | Live re-indexing | 210–214 | Race-free change detection (210); answers from one consistent index (212); background refresh of an indexed project, no 409 (213); projects in use refreshed once their files stop changing (214) |
 
 ---
@@ -44,28 +45,8 @@ codebase. An answer is worth acting on only if it has four properties:
 
 Extend existing endpoints with optional parameters to surface deeper metrics.
 No new routes needed — these are filters/views on data already computed. The
-parameters below are proposals; none exists yet.
-
-#### `/api/knowledge/integrity` — add `single_impl` detection
-
-**Current:** Returns behaviour/implementer consistency (fractures).
-**Extension:** Add `implementer_count` to each behaviour entry. When called with
-`?include_single_impl=true`, flag behaviours with exactly one implementing module.
-
-Single-implementation interfaces are a code smell — the abstraction exists but only
-one module uses it, meaning the interface adds indirection without actual polymorphism.
-
-```
-GET /api/knowledge/integrity?path=...&include_single_impl=true
-
-{
-  "status": "consistent",
-  "fractures": [],
-  "single_impl": [
-    {"behaviour": "MyApp.Cache", "implementer": "MyApp.Cache.ETS", "callbacks": 3}
-  ]
-}
-```
+parameters below are proposals not implemented yet (`integrity`
+`include_single_impl` shipped in build 215).
 
 #### `/api/knowledge/dead_code` — add `unused_generalization` filter
 

@@ -189,8 +189,19 @@ defmodule Giulia.Daemon.Routers.Knowledge do
   @skill %{
     intent: "Check behaviour-implementer integrity (missing/extra callbacks)",
     endpoint: "GET /api/knowledge/integrity",
-    params: %{path: %{required: true, in: "query", doc: "Absolute project path"}},
-    returns: "JSON with consistent/fractured status and fracture details",
+    params: %{
+      path: %{required: true, in: "query", doc: "Absolute project path"},
+      include_single_impl: %{
+        required: false,
+        in: "query",
+        values: ~w(true false),
+        default: "false",
+        doc:
+          "true adds `behaviours` (implementer_count per project behaviour) and `single_impl` (behaviours with exactly one implementer)"
+      }
+    },
+    returns:
+      "JSON with consistent/fractured status, fracture details and what was checked; with include_single_impl, behaviours and single_impl",
     category: "knowledge"
   }
   get "/integrity" do
@@ -199,7 +210,8 @@ defmodule Giulia.Daemon.Routers.Knowledge do
         conn
 
       {:ok, conn, project_path} ->
-        {:ok, report} = Giulia.Knowledge.Store.integrity_report(project_path)
+        opts = [include_single_impl: conn.query_params["include_single_impl"] == "true"]
+        {:ok, report} = Giulia.Knowledge.Store.integrity_report(project_path, opts)
         send_json(conn, 200, report)
     end
   end

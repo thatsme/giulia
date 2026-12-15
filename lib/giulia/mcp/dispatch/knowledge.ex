@@ -105,7 +105,9 @@ defmodule Giulia.MCP.Dispatch.Knowledge do
   @spec integrity(map()) :: {:ok, map()} | {:error, String.t()}
   def integrity(args) do
     with {:ok, path} <- require_path(args) do
-      Store.integrity_report(path)
+      Store.integrity_report(path,
+        include_single_impl: args["include_single_impl"] in [true, "true"]
+      )
     end
   end
 
