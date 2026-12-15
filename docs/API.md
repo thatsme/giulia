@@ -4537,7 +4537,10 @@ project for 15 seconds and dropped when a scan of the project completes.
 
 `POST /api/index/scan` brings the index up to date; for an indexed project
 it is a refresh, which re-indexes only the files that changed and keeps the
-project answering meanwhile.
+project answering meanwhile. Projects in use are also refreshed
+automatically: a project named by a request in the last 30 minutes is checked
+every 5 seconds and refreshed once its changed files have stopped changing for
+two checks (`priv/config/live_reindex.json`).
 
 ---
 

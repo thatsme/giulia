@@ -1,0 +1,8 @@
+{
+  "$schema_version": 1,
+  "$description": "Live re-indexing: each node polls the projects that received a request recently and refreshes one (as POST /api/index/scan without force does) once its changed files have stopped changing. enabled: turn the poller on or off. poll_seconds: interval between checks of each active project (a check stats every source file of the project). quiet_polls: how many consecutive checks must find the same changed files, with the same modification times and sizes, before a refresh starts (a save burst, a checkout or a formatter run is one refresh). active_minutes: a project is checked only while it has received a REST request or MCP tool call naming it within this many minutes. Not part of the code digest: these values change when the index is refreshed, never what an analysis returns. Read at startup; restart the daemon after editing.",
+  "enabled": true,
+  "poll_seconds": 5,
+  "quiet_polls": 2,
+  "active_minutes": 30
+}

@@ -102,7 +102,11 @@ defmodule Giulia.Application do
       # L1↔L2 warm-restore on boot (must come after Knowledge.Store +
       # Persistence.Store + Context.Store — calls restore_graph/restore_metrics
       # which write into their ETS tables).
-      Giulia.Persistence.WarmRestore
+      Giulia.Persistence.WarmRestore,
+
+      # Refreshes active projects once their files stop changing
+      # (priv/config/live_reindex.json)
+      Giulia.Context.LiveReindex
     ]
 
     # ArcadeDB (L3): snapshot indexer (listens for {:graph_ready} from

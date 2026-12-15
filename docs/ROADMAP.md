@@ -34,6 +34,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | Compiled-route freshness | 202 | A source touched but unchanged stays on the compiled route once a compile has run after the touch |
 | Dependency modules read from source | 204 | `use`/`import` of a dependency resolved from the project's own dependency source; calls inside a dependency macro's arguments are unverified, never findings. On Giulia, unverified calls fell from 238 to 31 |
 | Index freshness | 206 | Answers say when the index is behind the files: `freshness` in the index status, `x-giulia-index-stale` header (REST), `_meta` (MCP) |
+| Live re-indexing | 210–214 | Race-free change detection (210); answers from one consistent index (212); background refresh of an indexed project, no 409 (213); projects in use refreshed once their files stop changing (214) |
 
 ---
 
@@ -142,24 +143,6 @@ GET /api/knowledge/heatmap?path=...&risk_type=isolated_complexity
   ]
 }
 ```
-
----
-
-### 2. Live Re-indexing
-
-**Problem.** The index changes only when a project is scanned. Since build 206
-every answer says when the index is behind the files, but bringing it up to
-date still takes `POST /api/index/scan`.
-
-**Direction.** Trigger the incremental scan (`Indexer.scan/2` with
-`:stale_files`) from the freshness check. File events from the host do not
-reach the container on every platform, so the trigger has to poll. The cost to
-weigh: a scan puts the project in `scanning`/`building` (answering 409) until
-its graph is rebuilt — 20–60 s on a few hundred files — so re-indexing after
-every edit would make a project being edited unavailable most of the time.
-
-**Done when.** An edit is reflected within a stated delay without a manual
-scan, and without the project spending most of an editing session in 409.
 
 ---
 

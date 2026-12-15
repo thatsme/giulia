@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 213 · v0.3.15 and later unreleased builds · 2026-12-15
+> **Document version**: Build 214 · v0.3.15 and later unreleased builds · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -120,6 +120,7 @@ Giulia.Supervisor (:one_for_one)
 |   |-- Context.Indexer (background AST scanner, Task.async_stream)
 |   |-- Knowledge.Store (libgraph in-memory directed graph)
 |   |-- Persistence.WarmRestore (boot-time L2→L1 restore, non-blocking)
+|   |-- Context.LiveReindex (polls active projects, requests refreshes; owns its ETS table)
 |   |-- Storage.Arcade.Indexer (L3 graph sync on {:graph_ready}; not on the monitor)
 |   +-- Storage.Arcade.Consolidator (periodic cross-build analysis; not on the monitor)
 |
@@ -344,6 +345,10 @@ Tunable behaviour lives in JSON, not in module attributes. The contract:
   that decides whether L2 caches survive a restart. Edit a config file,
   the next warm-start invalidates derived metrics so they're recomputed
   against the new values.
+- **Exception: `live_reindex.json`.** The live re-indexing settings decide
+  when a project is refreshed, never what an analysis returns, so they are
+  read once by `Context.LiveReindex` at startup and are not in the digest:
+  tuning them does not drop any cache.
 - **Universal defaults.** The shipped values must produce correct output
   on every codebase, no per-project opt-in. Tightening a default that's
   wrong somewhere is a release-gating bug, not a "user can override" out.
@@ -504,10 +509,29 @@ on a host-mounted folder), so the result is cached per project for 15 seconds
 and dropped when a scan of the project completes. It is reported as
 `freshness` in `GET /api/index/status`, as the `x-giulia-index-stale` header on
 REST responses for the project, and in `_meta` on MCP tool results. The index
-is not refreshed automatically yet: `POST /api/index/scan` refreshes an
-indexed project in the background (see Refresh above). While a refresh runs,
-REST responses carry `x-giulia-index-refreshing: true` and the MCP `_meta`
-report `refreshing: true`.
+is refreshed in the background (see Refresh above): on request
+(`POST /api/index/scan`), and by `Context.LiveReindex` for the projects in use.
+While a refresh runs, REST responses carry `x-giulia-index-refreshing: true`
+and the MCP `_meta` report `refreshing: true`.
+
+**Live re-indexing.** File events from the host do not reach the container on
+every platform, so `Context.LiveReindex` polls. A project is *active* while it
+has been named by a REST request or MCP tool call within `active_minutes`
+(recorded in an ETS table on every such request). Every `poll_seconds`, for
+each active project that is indexed, idle and not being refreshed, it computes
+the files behind the index with the uncached `Freshness.changes/1` (never the
+15-second report cache) and a signature of them (path, modification time,
+size). When the signature is non-empty and identical over `quiet_polls`
+consecutive polls, it asks the Indexer for a refresh, so a save burst, a
+checkout or a formatter run is one refresh. It never asks twice for the same
+signature: a file that fails to parse is retried only after it changes. The
+Indexer decides, so a project already being scanned or refreshed is left
+alone. Settings: `priv/config/live_reindex.json` (defaults 5 s, 2 polls, 30
+minutes; `enabled`), not part of the code digest since they never change what
+an analysis returns; the test environment turns the poller off. On a project of
+about 400 files an edit reaches the index about 30 seconds after the last save
+(two quiet polls, then the refresh); the project answers from the previous
+index meanwhile.
 
 ### Consistent Answers (Index Generation)
 
@@ -1307,6 +1331,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 214 (unreleased after v0.3.15) | 2026-12-15 | Live re-indexing: `Context.LiveReindex` polls active projects and requests a refresh once their changed files stop changing (Section 3 Tier 1, Section 5, Section 6 Index Freshness); `priv/config/live_reindex.json`. |
 | Build 213 (unreleased after v0.3.15) | 2026-12-15 | Refresh: a non-forced scan of an indexed project re-indexes the changed files in the background and writes the result in one change of the index generation; the project keeps answering (Section 6, Scan Lifecycle and Index Freshness). |
 | Build 212 (unreleased after v0.3.15) | 2026-12-15 | Index generation and the consistency guard: answers that read a project's index come from one consistent index (Section 6, Consistent Answers; Section 12); metric caches carry the version of their graph (Section 4). |
 | Build 211 (unreleased after v0.3.15) | 2026-12-15 | The monitor runs no L3 processes and sends no snapshot notices (Sections 3 and 4); MCP starts only with a non-empty `GIULIA_MCP_KEY`, and the compose file no longer sets one. |

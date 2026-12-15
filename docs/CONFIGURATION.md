@@ -26,12 +26,13 @@ Each config file has a dedicated loader module that mirrors the same pattern:
 | `scan_defaults.json` | `Giulia.Context.ScanConfig` |
 | `enrichment_sources.json` | `Giulia.Enrichment.Registry` |
 | `otp_checks.json` | `Giulia.Config.OtpChecks` |
+| `live_reindex.json` | `Giulia.Context.LiveReindex` |
 
 On first call, the loader reads and parses the JSON (with atom keys for `scoring.json`, string keys for the others) and caches the result in `:persistent_term`. Subsequent reads are free. None of the loaders watch the file for changes — pick up edits with a daemon restart.
 
 ### Cache invalidation contract
 
-`Knowledge.CodeDigest` hashes the **content** of every config file in the table above **except `relevance.json`** — six files: the three documented here plus `enrichment_sources.json`, `dispatch_invariants.json` and `otp_checks.json` — alongside the BEAM md5s of eleven code-tier modules. The persisted L2 caches (graph + metrics) are tagged with the digest at write time. On daemon startup, warm-restore compares stored vs current digest:
+`Knowledge.CodeDigest` hashes the **content** of every config file in the table above **except `relevance.json` and `live_reindex.json`** — six files: the three documented here plus `enrichment_sources.json`, `dispatch_invariants.json` and `otp_checks.json` — alongside the BEAM md5s of eleven code-tier modules. The persisted L2 caches (graph + metrics) are tagged with the digest at write time. On daemon startup, warm-restore compares stored vs current digest:
 
 - Match → load cache as-is
 - Mismatch → log `"Code digest changed (X -> Y) — invalidating … cache"` and drop the cached graph and metrics. The project stays out of memory until a request needs it; that request starts a non-forced scan, which restores the cached ASTs and rebuilds the graph and metrics
@@ -417,3 +418,26 @@ tunable threshold: the check is precise by construction, firing only when
 Per the universal-defaults principle these must produce sane output on any
 Elixir codebase with zero tuning — a default that is wrong somewhere is
 release-gating, not something to push onto the user.
+
+---
+
+## `live_reindex.json`
+
+Live re-indexing: each node polls the projects in use and refreshes one (as
+`POST /api/index/scan` without `force` does: the changed files are re-indexed
+in the background while the project keeps answering) once its changed files
+have stopped changing. Read once at startup by `Giulia.Context.LiveReindex`;
+restart the daemon after editing. Not part of the code digest: these values
+decide when a project is refreshed, never what an analysis returns, so editing
+them drops no cache.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Turns the poller on or off. Off, the index is brought up to date only by `POST /api/index/scan`. |
+| `poll_seconds` | `5` | Interval between checks of each active project. A check stats every source file of the project (about 250 ms for 400 files on a host-mounted folder). |
+| `quiet_polls` | `2` | Consecutive checks that must find the same changed files, with the same modification times and sizes, before a refresh starts. A save burst, a checkout or a formatter run is one refresh. |
+| `active_minutes` | `30` | A project is checked only while it has received a REST request or MCP tool call naming it within this many minutes. |
+
+With the defaults, an edit reaches the index about `poll_seconds × quiet_polls`
+seconds after the last save, plus the refresh itself (about 18 seconds on a
+project of 400 files, a few seconds on a small one).

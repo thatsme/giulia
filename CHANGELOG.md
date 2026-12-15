@@ -6,6 +6,22 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — live re-indexing
+
+Projects in use are now brought up to date without a manual scan. A project
+named by a REST request or MCP tool call within the last 30 minutes is
+checked every 5 seconds; once its changed, added or deleted files have stayed
+the same (same modification times and sizes) for two consecutive checks, it
+is refreshed in the background, as `POST /api/index/scan` does: the project
+keeps answering from its previous index meanwhile. A save burst, a checkout or
+a formatter run is one refresh, and files that did not change since their last
+refresh (one that fails to parse, for example) are not refreshed again until
+they change. On a project of about 400 files an edit reaches the index about
+30 seconds after the last save. Settings in the new
+`priv/config/live_reindex.json` (`enabled`, `poll_seconds`, `quiet_polls`,
+`active_minutes`); it is not part of the code digest, so editing it drops no
+cache.
+
 ### Changed — re-indexing an indexed project no longer takes it offline
 
 `POST /api/index/scan` without `force` for a project that is already indexed

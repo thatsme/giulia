@@ -51,3 +51,12 @@ config :logger,
 # =============================================================================
 
 config :nx, :default_backend, EXLA.Backend
+
+# =============================================================================
+# Live re-indexing (priv/config/live_reindex.json)
+# =============================================================================
+
+# The poller refreshes recently requested projects in the background. Off in
+# tests, where it would refresh test projects under other tests; the tests of
+# Giulia.Context.LiveReindex start their own instance.
+config :giulia, live_reindex: [enabled: config_env() != :test]

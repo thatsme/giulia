@@ -398,7 +398,7 @@ Response includes `cache_status` (`"warm"`, `"cold"`, or `"no_project"`) and `me
 - Daemon code or config that produces the graph changed (code digest) -> cached graph and metrics dropped; the first request that needs the project rebuilds them (409 meanwhile)
 - Cache absent or corrupted -> full cold scan
 
-**Key point:** a non-forced `POST /api/index/scan` of an indexed project is a refresh: the changed files are re-parsed and the project recompiled for xref and its graph rebuilt in the background (20–60 s on a few hundred files), while every endpoint keeps answering from the previous index (header `x-giulia-index-refreshing: true`). The new index replaces the old one in one step. A forced scan, or the first scan of a project, answers 409 until it is done. Refresh when the index is behind, not by reflex.
+**Key point:** projects in use are re-indexed automatically: a project named by a request in the last 30 minutes is refreshed in the background about 10 s after its files stop changing (`x-giulia-index-refreshing: true` while it runs). A non-forced `POST /api/index/scan` of an indexed project is the same refresh, on demand: the changed files are re-parsed and the project recompiled for xref and its graph rebuilt in the background (20–60 s on a few hundred files), while every endpoint keeps answering from the previous index (header `x-giulia-index-refreshing: true`). The new index replaces the old one in one step. A forced scan, or the first scan of a project, answers 409 until it is done. Refresh when the index is behind, not by reflex.
 
 ### Critical Rule: Re-index After Direct Edits
 

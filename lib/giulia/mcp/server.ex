@@ -132,7 +132,11 @@ defmodule Giulia.MCP.Server do
   # the MCP counterpart of the REST `x-giulia-index-stale` header. The
   # result content itself is unchanged.
   defp with_freshness(response, %{"path" => raw}) when is_binary(raw) and raw != "" do
-    case Giulia.Context.Freshness.report(Giulia.Core.PathMapper.resolve_path(raw)) do
+    project_path = Giulia.Core.PathMapper.resolve_path(raw)
+    # A tool call naming a project makes it active for live re-indexing.
+    Giulia.Context.LiveReindex.touch(project_path)
+
+    case Giulia.Context.Freshness.report(project_path) do
       %{stale: n} = report when n > 0 ->
         Response.meta(response, %{"giulia/index_freshness" => report})
 

@@ -56,7 +56,9 @@ defmodule Giulia.Knowledge.CodeDigestTest do
   # added to priv/config/ without being added to the digest: any file whose
   # values are baked into cached graph/metric output must shift the digest,
   # or an operator edit leaves stale caches validating.
-  @untracked_by_design ["relevance.json"]
+  # live_reindex.json decides when a project is refreshed, never what an
+  # analysis returns.
+  @untracked_by_design ["relevance.json", "live_reindex.json"]
 
   test "every config file that feeds cached output is tracked by the digest" do
     priv_config = Path.join(:code.priv_dir(:giulia), "config")
@@ -82,6 +84,14 @@ defmodule Giulia.Knowledge.CodeDigestTest do
     refute digest_shifts?(path),
            "relevance.json is a read-time response filter, never baked into " <>
              "cached output — tracking it would invalidate L2 caches for nothing"
+  end
+
+  test "live_reindex.json is excluded from the digest by design" do
+    path = Path.join(:code.priv_dir(:giulia), "config/live_reindex.json")
+
+    refute digest_shifts?(path),
+           "live_reindex.json only schedules refreshes — tracking it would " <>
+             "invalidate L2 caches whenever the poller is tuned"
   end
 
   # Appends a byte to `path`, recomputes, restores, and reports whether the

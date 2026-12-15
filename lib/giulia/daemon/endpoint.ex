@@ -46,6 +46,9 @@ defmodule Giulia.Daemon.Endpoint do
   defp index_freshness_header(%{path_info: ["mcp" | _]} = conn, _opts), do: conn
 
   defp index_freshness_header(conn, _opts) do
+    # A request naming a project makes it active for live re-indexing.
+    Giulia.Context.LiveReindex.touch(path_param(conn))
+
     register_before_send(conn, fn conn ->
       case Giulia.Context.Freshness.report(path_param(conn)) do
         nil -> conn
