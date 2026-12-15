@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — isolated complexity in the heatmap
+
+`GET /api/knowledge/heatmap?risk_type=isolated_complexity` (and the MCP
+`knowledge_heatmap` tool with `risk_type`) returns the modules with high
+complexity and low fan-in: a complexity of their own functions of at least 10
+and at most one module depending on them (thresholds in `scoring.json` under
+`heatmap.isolated_complexity`), with the thresholds used. Each module's own
+complexity is used, not the heatmap's file-level figure, which every module of
+a file shares. Modules in test files are left out. An unknown `risk_type`
+answers 400. Without the parameter the response is unchanged.
+
 ### Fixed — a container restarted mid-compile blocked that project's compiles for an hour
 
 Worker and monitor take turns compiling a project through a lock directory on

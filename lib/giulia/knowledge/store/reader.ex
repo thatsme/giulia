@@ -163,6 +163,57 @@ defmodule Giulia.Knowledge.Store.Reader do
     end
   end
 
+  @doc """
+  The heatmap, or with `risk_type: "isolated_complexity"` only the modules
+  with high complexity and low fan-in (`Metrics.isolated_complexity/2`,
+  thresholds in `scoring.json` under `heatmap.isolated_complexity`).
+  """
+  @spec heatmap(String.t(), keyword()) ::
+          {:ok, map()} | {:error, {:unknown_risk_type, String.t()}}
+  def heatmap(project_path, opts) do
+    case Keyword.get(opts, :risk_type) do
+      nil ->
+        heatmap(project_path)
+
+      "isolated_complexity" ->
+        {:ok, %{modules: modules}} = heatmap(project_path)
+        config = Giulia.Knowledge.ScoringConfig.heatmap_isolated_complexity()
+        functions = Giulia.Context.Store.Query.list_functions(project_path, nil)
+
+        module_complexity =
+          Enum.reduce(functions, %{}, fn f, acc ->
+            Map.update(acc, f.module, f.complexity || 0, &(&1 + (f.complexity || 0)))
+          end)
+
+        test_files =
+          functions
+          |> Enum.map(& &1.file)
+          |> Enum.filter(&test_file?(project_path, &1))
+          |> MapSet.new()
+
+        isolated = Metrics.isolated_complexity(modules, module_complexity, config, test_files)
+
+        {:ok,
+         %{
+           risk_type: "isolated_complexity",
+           thresholds: config,
+           modules: isolated,
+           count: length(isolated)
+         }}
+
+      other ->
+        {:error, {:unknown_risk_type, other}}
+    end
+  end
+
+  defp test_file?(project_path, file) do
+    file |> Path.relative_to(project_path) |> String.starts_with?("test/")
+  end
+
+  @doc "The message for a heatmap `risk_type` that is not supported."
+  @spec unknown_risk_type(String.t()) :: String.t()
+  def unknown_risk_type(type), do: "unknown risk_type: #{type} (supported: isolated_complexity)"
+
   @spec change_risk_score(String.t()) :: {:ok, map()}
   def change_risk_score(project_path) do
     case get_cached(project_path, :change_risk) do

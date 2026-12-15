@@ -97,6 +97,15 @@ Score thresholds for the red/yellow/green classification.
 
 Below `yellow_min` is green.
 
+#### `heatmap.isolated_complexity`
+
+Thresholds for `GET /api/knowledge/heatmap?risk_type=isolated_complexity`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `min_complexity` | 10 | Minimum complexity of the module's own functions (summed) |
+| `max_fan_in` | 1 | Maximum number of modules depending on it |
+
 ### `change_risk` — modify-blast-radius score
 
 Multiplicative composite score. The base captures intrinsic complexity + outward dependency surface; the multiplier amplifies by inward dependency count.

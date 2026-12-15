@@ -178,6 +178,10 @@ defmodule Giulia.Knowledge.Store do
   @spec heatmap(project_path()) :: {:ok, map()}
   defdelegate heatmap(project_path), to: Reader
 
+  @spec heatmap(project_path(), keyword()) ::
+          {:ok, map()} | {:error, {:unknown_risk_type, String.t()}}
+  defdelegate heatmap(project_path, opts), to: Reader
+
   @spec change_risk_score(project_path()) :: {:ok, map()}
   defdelegate change_risk_score(project_path), to: Reader
 

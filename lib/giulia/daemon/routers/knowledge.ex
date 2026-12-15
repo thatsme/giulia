@@ -688,8 +688,19 @@ defmodule Giulia.Daemon.Routers.Knowledge do
   @skill %{
     intent: "Get module heatmap (composite health scores 0-100, red/yellow/green zones)",
     endpoint: "GET /api/knowledge/heatmap",
-    params: %{path: %{required: true, in: "query", doc: "Absolute project path"}},
-    returns: "JSON heatmap with per-module health scores",
+    params: %{
+      path: %{required: true, in: "query", doc: "Absolute project path"},
+      risk_type: %{
+        required: false,
+        in: "query",
+        values: ~w(isolated_complexity),
+        doc:
+          "isolated_complexity: only modules with high complexity and low fan-in (complex code few modules rely on)"
+      }
+    },
+    returns:
+      "JSON heatmap with per-module health scores; with risk_type, the matching modules and the thresholds used",
+    notes: "400 for an unknown risk_type.",
     category: "knowledge"
   }
   get "/heatmap" do
@@ -698,9 +709,20 @@ defmodule Giulia.Daemon.Routers.Knowledge do
         conn
 
       {:ok, conn, project_path} ->
-        case Giulia.Knowledge.Store.heatmap(project_path) do
+        risk_type =
+          case conn.query_params["risk_type"] do
+            "" -> nil
+            value -> value
+          end
+
+        case Giulia.Knowledge.Store.heatmap(project_path, risk_type: risk_type) do
           {:ok, result} ->
             send_json(conn, 200, result)
+
+          {:error, {:unknown_risk_type, type}} ->
+            send_json(conn, 400, %{
+              error: Giulia.Knowledge.Store.Reader.unknown_risk_type(type)
+            })
 
           {:error, reason} ->
             send_json(conn, 500, %{error: inspect(reason)})

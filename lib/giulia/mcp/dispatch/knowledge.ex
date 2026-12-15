@@ -17,6 +17,7 @@ defmodule Giulia.MCP.Dispatch.Knowledge do
   import Giulia.MCP.Dispatch.Helpers
 
   alias Giulia.Knowledge.Store
+  alias Giulia.Knowledge.Store.Reader
   alias Giulia.Persistence.Verifier, as: L2Verifier
   alias Giulia.Storage.Arcade.Verifier, as: ArcadeVerifier
 
@@ -147,7 +148,17 @@ defmodule Giulia.MCP.Dispatch.Knowledge do
   def change_risk(args), do: simple_call(args, :change_risk_score)
 
   @spec heatmap(map()) :: {:ok, term()} | {:error, String.t()}
-  def heatmap(args), do: simple_call(args, :heatmap)
+  def heatmap(args) do
+    with {:ok, path} <- require_path(args) do
+      case Store.heatmap(path, risk_type: blank_to_nil(args["risk_type"])) do
+        {:ok, result} -> {:ok, result}
+        {:error, {:unknown_risk_type, type}} -> {:error, Reader.unknown_risk_type(type)}
+      end
+    end
+  end
+
+  defp blank_to_nil(value) when value in [nil, ""], do: nil
+  defp blank_to_nil(value), do: value
 
   @spec path(map()) :: {:ok, map()} | {:error, String.t()}
   def path(args) do

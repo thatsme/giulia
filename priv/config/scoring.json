@@ -18,6 +18,10 @@
     "zones": {
       "red_min": 60,
       "yellow_min": 30
+    },
+    "isolated_complexity": {
+      "min_complexity": 10,
+      "max_fan_in": 1
     }
   },
 

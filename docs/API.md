@@ -1703,11 +1703,26 @@ Composite module health scores on a 0-100 scale with red/yellow/green zone class
 | Param  | Required | Description            |
 |--------|----------|------------------------|
 | `path` | Yes      | Host-side project path |
+| `risk_type` | No | `isolated_complexity`: only the modules with high complexity and low fan-in (see below). Any other value answers 400 |
+
+**`risk_type=isolated_complexity`** keeps the modules whose own complexity
+(the sum of their functions' complexity) is at least `min_complexity` (default
+10) and whose fan-in (modules depending on them) is at most `max_fan_in`
+(default 1); thresholds in `scoring.json` under `heatmap.isolated_complexity`.
+Complex code few modules rely on is a candidate for simplification, removal or
+inlining into its one caller. Modules in test files are left out. Entry points
+(an `Application`, a LiveView, a controller) naturally have a low fan-in and
+can appear. The heatmap's own `complexity` is its file's, shared by every
+module the file defines; this filter uses each module's own instead. The
+response carries `risk_type`, the `thresholds` used, `modules` (each with
+`module`, `file`, `score`, `zone`, `complexity`, `fan_in`, `has_test`) sorted
+by complexity, and `count`.
 
 **Example:**
 
 ```bash
 curl "http://localhost:4000/api/knowledge/heatmap?path=/projects/Giulia"
+curl "http://localhost:4000/api/knowledge/heatmap?path=/projects/Giulia&risk_type=isolated_complexity"
 ```
 
 **Response:**

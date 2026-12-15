@@ -69,6 +69,12 @@ defmodule Giulia.Knowledge.ScoringConfig do
   @spec heatmap_zones() :: map()
   def heatmap_zones, do: current().heatmap.zones
 
+  @spec heatmap_isolated_complexity() :: %{
+          min_complexity: non_neg_integer(),
+          max_fan_in: non_neg_integer()
+        }
+  def heatmap_isolated_complexity, do: current().heatmap.isolated_complexity
+
   @doc "Change-risk component weights + centrality divisor + top_n."
   @spec change_risk() :: map()
   def change_risk, do: current().change_risk

@@ -37,48 +37,12 @@ codebase. An answer is worth acting on only if it has four properties:
 | Single-implementer behaviours | 215 | `GET /api/knowledge/integrity?include_single_impl=true`: implementer count per project behaviour, behaviours with exactly one implementer |
 | Unused arity variants | 216 | `GET /api/knowledge/dead_code?group_by=mfa`: functions defined at several arities where only some are used, each arity judged on its own (default arguments honoured). `exclude_tests` was dropped: functions referenced only from tests are already `test_only` |
 | Facade detection | 217 | `GET /api/knowledge/god_modules?include_facades=true`: pass-through modules with `delegates_to` and `delegation_depth` (thresholds in `scoring.json`) |
+| Isolated complexity | 220 | `GET /api/knowledge/heatmap?risk_type=isolated_complexity`: modules with own complexity ≥ 10 and fan-in ≤ 1 (thresholds in `scoring.json`) |
 | Live re-indexing | 210–214 | Race-free change detection (210); answers from one consistent index (212); background refresh of an indexed project, no 409 (213); projects in use refreshed once their files stop changing (214) |
 
 ---
 
 ## Active Roadmap
-
-### 1. Knowledge Endpoint Extensions
-
-Extend existing endpoints with optional parameters to surface deeper metrics.
-No new routes needed — these are filters/views on data already computed. The
-parameters below are proposals not implemented yet (`integrity`
-`include_single_impl` shipped in build 215, `dead_code` `group_by=mfa` in 216,
-`god_modules` `include_facades` in 217).
-
-#### `/api/knowledge/heatmap` — add `isolated_complexity` risk type
-
-**Current:** Returns per-module health scores (0-100) with red/yellow/green zones,
-factoring centrality, complexity, test coverage, and coupling.
-**Extension:** Add `?risk_type=isolated_complexity` to filter for modules with
-high cyclomatic complexity but low fan-in (few callers).
-
-These modules are complex but not depended upon — potential candidates for
-simplification or removal. The inverse (high fan-in, low complexity) would be
-a healthy utility module.
-
-```
-GET /api/knowledge/heatmap?path=...&risk_type=isolated_complexity
-
-{
-  "modules": [
-    {
-      "module": "Giulia.Client.Renderer",
-      "complexity": 66,
-      "centrality": 2,
-      "fan_in": 2,
-      "risk": "high complexity, low dependency — simplify or inline"
-    }
-  ]
-}
-```
-
----
 
 ### 3. Graph Answers That State Their Own Gaps (parked)
 

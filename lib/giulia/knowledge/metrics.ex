@@ -329,6 +329,47 @@ defmodule Giulia.Knowledge.Metrics do
   end
 
   # ============================================================================
+  # Isolated Complexity
+  # ============================================================================
+
+  @doc """
+  Heatmap modules with high complexity but few callers: a complexity of at
+  least `min_complexity` and a fan-in (modules depending on them) of at
+  most `max_fan_in`. Complex code nothing much relies on is a candidate for
+  simplification or removal; the inverse, simple code many modules use, is
+  a healthy utility.
+
+  `complexity` is the module's own: the sum over its functions
+  (`module_complexity`, `%{module => complexity}`). The heatmap's
+  complexity is its file's, shared by every module the file defines, so a
+  small module next to a large one would inherit the large one's.
+  Modules in `excluded_files` (test files) are left out. Sorted by
+  complexity, highest first.
+  """
+  @spec isolated_complexity([map()], %{String.t() => non_neg_integer()}, map(), MapSet.t()) ::
+          [map()]
+  def isolated_complexity(heatmap_modules, module_complexity, config, excluded_files) do
+    heatmap_modules
+    |> Enum.reject(&MapSet.member?(excluded_files, &1.file))
+    |> Enum.map(&Map.put(&1, :own_complexity, Map.get(module_complexity, &1.module, 0)))
+    |> Enum.filter(fn m ->
+      m.own_complexity >= config.min_complexity and m.breakdown.centrality <= config.max_fan_in
+    end)
+    |> Enum.map(fn m ->
+      %{
+        module: m.module,
+        file: m.file,
+        score: m.score,
+        zone: m.zone,
+        complexity: m.own_complexity,
+        fan_in: m.breakdown.centrality,
+        has_test: m.breakdown.has_test
+      }
+    end)
+    |> Enum.sort_by(&{-&1.complexity, &1.module})
+  end
+
+  # ============================================================================
   # Facade Detection
   # ============================================================================
 
