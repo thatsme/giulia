@@ -6,6 +6,20 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — unused arity variants in dead code
+
+`GET /api/knowledge/dead_code?group_by=mfa` (and the MCP `knowledge_dead_code`
+tool with `group_by`) adds `unused_variants`: functions defined at several
+arities where some arities are used and others are not. Dead-code detection
+counts a function as called when it is called at any arity, since a definition
+with default arguments accepts several, so these never appeared as dead. Each
+arity is now judged on its own: a call reaches an arity when it falls within
+that definition's default-argument range; callbacks, router actions, dispatch
+patterns and references count as uses, as in dead-code detection. A call
+written with `|>` now counts the piped value as its first argument; it used to
+be recorded one argument short, which dead-code detection's any-arity rule had
+hidden. Without the parameter the response is unchanged.
+
 ### Added — behaviours with a single implementer
 
 `GET /api/knowledge/integrity?include_single_impl=true` (and the MCP

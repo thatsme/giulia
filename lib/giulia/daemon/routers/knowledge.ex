@@ -231,9 +231,16 @@ defmodule Giulia.Daemon.Routers.Knowledge do
         default: "all",
         doc:
           "high -> :genuine only; medium -> :genuine + :uncategorized (= :actionable); all/absent -> unfiltered"
+      },
+      group_by: %{
+        required: false,
+        in: "query",
+        values: ~w(mfa),
+        doc:
+          "mfa adds `unused_variants`: functions defined at several arities where some arities are called and others are dead"
       }
     },
-    returns: "JSON list of unused functions",
+    returns: "JSON list of unused functions; with group_by=mfa also unused_variants",
     notes:
       "Excludes OTP callbacks, behaviour implementations, framework entry points. " <>
         ":enrichments appear per entry only when external-tool findings are ingested (POST /api/index/enrichment).",
@@ -246,7 +253,10 @@ defmodule Giulia.Daemon.Routers.Knowledge do
           conn
 
         {:ok, conn, project_path} ->
-          opts = [relevance: conn.query_params["relevance"]]
+          opts = [
+            relevance: conn.query_params["relevance"],
+            group_by: conn.query_params["group_by"]
+          ]
 
           case Giulia.Knowledge.Store.find_dead_code(project_path, opts) do
             {:ok, result} ->

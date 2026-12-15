@@ -35,6 +35,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | Dependency modules read from source | 204 | `use`/`import` of a dependency resolved from the project's own dependency source; calls inside a dependency macro's arguments are unverified, never findings. On Giulia, unverified calls fell from 238 to 31 |
 | Index freshness | 206 | Answers say when the index is behind the files: `freshness` in the index status, `x-giulia-index-stale` header (REST), `_meta` (MCP) |
 | Single-implementer behaviours | 215 | `GET /api/knowledge/integrity?include_single_impl=true`: implementer count per project behaviour, behaviours with exactly one implementer |
+| Unused arity variants | 216 | `GET /api/knowledge/dead_code?group_by=mfa`: functions defined at several arities where only some are used, each arity judged on its own (default arguments honoured). `exclude_tests` was dropped: functions referenced only from tests are already `test_only` |
 | Live re-indexing | 210–214 | Race-free change detection (210); answers from one consistent index (212); background refresh of an indexed project, no 409 (213); projects in use refreshed once their files stop changing (214) |
 
 ---
@@ -46,28 +47,7 @@ codebase. An answer is worth acting on only if it has four properties:
 Extend existing endpoints with optional parameters to surface deeper metrics.
 No new routes needed — these are filters/views on data already computed. The
 parameters below are proposals not implemented yet (`integrity`
-`include_single_impl` shipped in build 215).
-
-#### `/api/knowledge/dead_code` — add `unused_generalization` filter
-
-**Current:** Returns functions defined but never called (static analysis).
-**Extension:** Add `?group_by=mfa` to group arity variants together, and
-`?exclude_tests=true` to ignore callsites from test files.
-
-Unused generalizations are function arity variants (e.g., `foo/1`, `foo/2`, `foo/3`)
-where only one variant has real callers — the others exist "just in case."
-
-```
-GET /api/knowledge/dead_code?path=...&group_by=mfa&exclude_tests=true
-
-{
-  "count": 3,
-  "dead": [...],
-  "unused_variants": [
-    {"module": "Foo", "function": "bar", "arities": [1, 2, 3], "called_arities": [2]}
-  ]
-}
-```
+`include_single_impl` shipped in build 215, `dead_code` `group_by=mfa` in 216).
 
 #### `/api/knowledge/god_modules` — add `facades` detection
 

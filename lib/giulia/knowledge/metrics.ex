@@ -332,6 +332,36 @@ defmodule Giulia.Knowledge.Metrics do
   # Dead Code Detection
   # ============================================================================
 
+  @doc """
+  Functions defined at several arities where some arities are used and
+  others are not: generalizations nobody uses. Each entry is one
+  definition (`module`, `name`, `arity`) judged `used?` on its own arity.
+  A function whose arities are all unused (plain dead code) or all used is
+  not listed.
+  """
+  @spec unused_variants([map()]) :: [
+          %{
+            module: String.t(),
+            function: String.t(),
+            arities: [non_neg_integer()],
+            called_arities: [non_neg_integer()]
+          }
+        ]
+  def unused_variants(entries) do
+    entries
+    |> Enum.group_by(&{&1.module, &1.name})
+    |> Enum.flat_map(fn {{module, name}, definitions} ->
+      by_arity = Enum.group_by(definitions, & &1.arity, & &1.used?)
+      arities = by_arity |> Map.keys() |> Enum.sort()
+      called = Enum.filter(arities, fn arity -> Enum.any?(by_arity[arity]) end)
+
+      if length(arities) > 1 and called != [] and called != arities,
+        do: [%{module: module, function: name, arities: arities, called_arities: called}],
+        else: []
+    end)
+    |> Enum.sort_by(&{&1.module, &1.function})
+  end
+
   @spec dead_code(Graph.t(), String.t()) :: {:ok, map()}
   def dead_code(graph, project_path) do
     all_asts = Giulia.Context.Store.all_asts(project_path)
@@ -462,22 +492,30 @@ defmodule Giulia.Knowledge.Metrics do
         end
       end)
 
-    # Step 5: Find dead functions
+    # Reached without a direct call: generated, ignored, protocol
+    # implementation, router action, dispatch pattern, implicit function,
+    # behaviour callback, function reference, template reference.
+    reached_otherwise? = fn func ->
+      name_arity = {to_string(func.name), func.arity}
+
+      Map.has_key?(func, :generated) or
+        MapSet.member?(ignored_modules, func.module) or
+        MapSet.member?(protocol_impl_modules, func.module) or
+        MapSet.member?(router_actions, {func.module, to_string(func.name), func.arity}) or
+        MapSet.member?(dispatch_entries, {func.module, to_string(func.name), func.arity}) or
+        MapSet.member?(Giulia.Config.DispatchInvariants.implicit_functions(), name_arity) or
+        MapSet.member?(impl_callbacks, {func.module, to_string(func.name), func.arity}) or
+        MapSet.member?(reference_targets, "#{func.module}.#{func.name}/#{func.arity}") or
+        MapSet.member?(template_refs.qualified, "#{func.module}.#{func.name}") or
+        template_local_match?(template_locals_per_module, func)
+    end
+
+    # Step 5: Find dead functions. A call at any arity counts (function
+    # entries do not carry their default-argument range).
     dead =
       all_functions
       |> Enum.reject(fn func ->
-        name_arity = {to_string(func.name), func.arity}
-
-        Map.has_key?(func, :generated) or
-          MapSet.member?(ignored_modules, func.module) or
-          MapSet.member?(protocol_impl_modules, func.module) or
-          MapSet.member?(router_actions, {func.module, to_string(func.name), func.arity}) or
-          MapSet.member?(dispatch_entries, {func.module, to_string(func.name), func.arity}) or
-          MapSet.member?(Giulia.Config.DispatchInvariants.implicit_functions(), name_arity) or
-          MapSet.member?(impl_callbacks, {func.module, to_string(func.name), func.arity}) or
-          MapSet.member?(reference_targets, "#{func.module}.#{func.name}/#{func.arity}") or
-          MapSet.member?(template_refs.qualified, "#{func.module}.#{func.name}") or
-          template_local_match?(template_locals_per_module, func) or
+        reached_otherwise?.(func) or
           MapSet.member?(called_functions, {func.module, to_string(func.name), func.arity}) or
           MapSet.member?(
             called_functions,
@@ -518,13 +556,62 @@ defmodule Giulia.Knowledge.Metrics do
 
     summary = Giulia.Knowledge.DeadCodeClassifier.summarize(enriched)
 
+    # Arity variants are judged per arity: a call reaches an arity only
+    # when its own arity falls within that definition's default-argument
+    # range. Exposed by `Store.find_dead_code(path, group_by: "mfa")`.
+    min_arities = min_arities(all_asts)
+
+    variants =
+      all_functions
+      |> Enum.map(fn func ->
+        %{
+          module: func.module,
+          name: to_string(func.name),
+          arity: func.arity,
+          used?:
+            reached_otherwise?.(func) or
+              called_in_arity_range?(called_functions, func, min_arities) or
+              called_by_unresolved_alias?(called_functions, func)
+        }
+      end)
+      |> unused_variants()
+
     {:ok,
      %{
        dead: enriched,
        count: length(enriched),
        total: length(all_functions),
-       summary: summary
+       summary: summary,
+       unused_variants: variants
      }}
+  end
+
+  # {module, name, arity} => the lowest arity the definition accepts
+  # (default arguments); the arity itself when it has none.
+  defp min_arities(all_asts) do
+    for {_path, data} <- all_asts,
+        func <- data[:functions] || [],
+        into: %{} do
+      {{Map.get(func, :module), to_string(func.name), func.arity},
+       Map.get(func, :min_arity, func.arity)}
+    end
+  end
+
+  defp called_in_arity_range?(called_functions, func, min_arities) do
+    module = func.module
+    name = to_string(func.name)
+    min = Map.get(min_arities, {module, name, func.arity}, func.arity)
+
+    Enum.any?(called_functions, fn
+      {^module, ^name, arity} when is_integer(arity) ->
+        arity >= min and arity <= func.arity
+
+      {^module, :local, ^name, arity} when is_integer(arity) ->
+        arity >= min and arity <= func.arity
+
+      _ ->
+        false
+    end)
   end
 
   # ============================================================================
@@ -970,6 +1057,10 @@ defmodule Giulia.Knowledge.Metrics do
     end
   end
 
+  # `value |> f(a)` calls f/2: the piped value is the first argument. Walked
+  # as written, the call on the right counted one argument short.
+  defp strip_non_calls({:|>, meta, [left, right]}), do: {:|>, meta, [left, piped_call(right)]}
+
   defp strip_non_calls({kind, meta, [head | rest]}) when kind in @definition_kinds do
     {kind, meta, head_calls(head) ++ rest}
   end
@@ -979,6 +1070,18 @@ defmodule Giulia.Knowledge.Metrics do
   end
 
   defp strip_non_calls(node), do: node
+
+  defp piped_call({{:., _, _} = target, meta, args}) when is_list(args),
+    do: {target, meta, [:__piped__ | args]}
+
+  defp piped_call({name, meta, args}) when is_atom(name) and is_list(args),
+    do: {name, meta, [:__piped__ | args]}
+
+  # `value |> f` without parentheses.
+  defp piped_call({name, meta, ctx}) when is_atom(name) and is_atom(ctx),
+    do: {name, meta, [:__piped__]}
+
+  defp piped_call(other), do: other
 
   defp head_calls({:when, _, [head | guards]}), do: head_calls(head) ++ guards
 

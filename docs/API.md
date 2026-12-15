@@ -1103,11 +1103,22 @@ Detect functions that are defined but never called anywhere in the project.
 |--------|----------|------------------------|
 | `path` | Yes      | Host-side project path |
 | `relevance` | No  | `high`: `genuine` entries only; `medium`: `genuine` + `uncategorized`; `all` (default): unfiltered |
+| `group_by` | No  | `mfa` adds `unused_variants` (see below). Absent: the response is as below |
+
+A function is not dead while it is called at any arity, since a definition
+with default arguments accepts several. `unused_variants` judges each arity on
+its own: a function defined at several arities where some are used (called
+within that definition's default-argument range, or reached as a callback,
+router action, dispatch pattern or reference) and others are not. These are
+generalizations nobody uses. A function whose arities are all unused is plain
+dead code and appears in `dead` instead. Functions referenced only from tests
+are already reported in `dead` with the category `test_only`.
 
 **Example:**
 
 ```bash
 curl "http://localhost:4000/api/knowledge/dead_code?path=/projects/Giulia"
+curl "http://localhost:4000/api/knowledge/dead_code?path=/projects/Giulia&group_by=mfa"
 ```
 
 **Response:**
@@ -1150,6 +1161,16 @@ curl "http://localhost:4000/api/knowledge/dead_code?path=/projects/Giulia"
     },
     "irreducible": 2
   }
+}
+```
+
+**Additional field with `group_by=mfa`:**
+
+```json
+{
+  "unused_variants": [
+    {"module": "MyApp.Repo", "function": "fetch", "arities": [1, 2, 3], "called_arities": [1, 2]}
+  ]
 }
 ```
 

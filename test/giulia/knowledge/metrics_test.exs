@@ -57,19 +57,18 @@ defmodule Giulia.Knowledge.MetricsTest do
       assert {"Fixtures.Second", :local, "helper", 1} in calls,
              "helper/1 local call should be under Fixtures.Second"
 
-      # Piped calls are recorded with their written arity (0 here); the
-      # pipe supplies the first argument. dead_code matches them by name
-      # at any arity.
-      assert {"Fixtures.Second", :local, "transform", 0} in calls,
+      # Piped calls are recorded with their full arity: the pipe supplies
+      # the first argument, so `x |> transform()` calls transform/1.
+      assert {"Fixtures.Second", :local, "transform", 1} in calls,
              "transform should be under Fixtures.Second, not First"
 
-      assert {"Fixtures.Second", :local, "finalize", 0} in calls,
+      assert {"Fixtures.Second", :local, "finalize", 1} in calls,
              "finalize should be under Fixtures.Second, not First"
 
       # And must NOT be attributed to Fixtures.First (which was the
       # pre-fix behavior — file-first module grabbed every local call).
       refute {"Fixtures.First", :local, "helper", 1} in calls
-      refute {"Fixtures.First", :local, "transform", 0} in calls
+      refute {"Fixtures.First", :local, "transform", 1} in calls
     end
 
     test "multi-segment aliases resolve through the first segment" do

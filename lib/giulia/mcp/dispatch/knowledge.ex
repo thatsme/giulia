@@ -114,7 +114,7 @@ defmodule Giulia.MCP.Dispatch.Knowledge do
   @spec dead_code(map()) :: {:ok, term()} | {:error, String.t()}
   def dead_code(args) do
     with {:ok, path} <- require_path(args) do
-      case Store.find_dead_code(path, relevance: args["relevance"]) do
+      case Store.find_dead_code(path, relevance: args["relevance"], group_by: args["group_by"]) do
         {:ok, result} -> {:ok, result}
         {:error, reason} -> {:error, "find_dead_code failed: #{inspect(reason)}"}
       end

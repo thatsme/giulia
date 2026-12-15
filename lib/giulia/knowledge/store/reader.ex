@@ -193,7 +193,9 @@ defmodule Giulia.Knowledge.Store.Reader do
   end
 
   @spec find_dead_code(String.t()) :: {:ok, map()}
-  def find_dead_code(project_path) do
+  def find_dead_code(project_path), do: find_dead_code(project_path, [])
+
+  defp cached_dead_code(project_path) do
     case get_cached(project_path, :dead_code) do
       nil ->
         version = Giulia.Knowledge.Store.graph_version(project_path)
@@ -209,8 +211,15 @@ defmodule Giulia.Knowledge.Store.Reader do
 
   @spec find_dead_code(String.t(), keyword()) :: {:ok, map()}
   def find_dead_code(project_path, opts) do
-    {:ok, full} = find_dead_code(project_path)
-    {:ok, apply_dead_code_relevance(full, Keyword.get(opts, :relevance))}
+    {:ok, full} = cached_dead_code(project_path)
+    result = apply_dead_code_relevance(full, Keyword.get(opts, :relevance))
+
+    # The analysis always computes the arity variants; they are part of the
+    # answer only when asked for.
+    case Keyword.get(opts, :group_by) do
+      "mfa" -> {:ok, Map.put_new(result, :unused_variants, [])}
+      _ -> {:ok, Map.delete(result, :unused_variants)}
+    end
   end
 
   defp apply_dead_code_relevance(result, bucket)
