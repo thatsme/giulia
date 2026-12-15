@@ -6,6 +6,8 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+## [0.3.15 – Build 210] — 2026-12-15 — Race-free change detection and index freshness; mix.lock left untouched; client documentation served by the daemon; scan, monitor and report-rules fixes
+
 ### Fixed — the index could claim to be current while holding an old version of a file
 
 Three races between editing and scanning, and one missing cleanup:

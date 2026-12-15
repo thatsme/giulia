@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 210 · v0.3.14 and later unreleased builds · 2026-12-15
+> **Document version**: Build 210 · v0.3.15 · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1252,7 +1252,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
-| Build 210 (unreleased after v0.3.14) | 2026-12-15 | A file's fingerprint (modification time, content hash, new read time) is taken from the bytes parsed; freshness applies the racily-clean rule; files found deleted leave L1, L2 and the graph on any scan (Sections 4 and 6). L2 schema 11. |
+| Build 210 / v0.3.15 | 2026-12-15 | A file's fingerprint (modification time, content hash, new read time) is taken from the bytes parsed; freshness applies the racily-clean rule; files found deleted leave L1, L2 and the graph on any scan (Sections 4 and 6). L2 schema 11. |
 | Build 209 (unreleased after v0.3.14) | 2026-12-15 | The xref compile leaves the analysed project's `mix.lock` as it found it; worker and monitor take turns compiling the same project (Section 6). |
 | Build 208 (unreleased after v0.3.14) | 2026-12-15 | `GET /api/discovery/docs` and the `discovery_docs` MCP tool serve the client documentation (`SKILL.md`, `REPORT_RULES.md`) embedded at compile time by `Intelligence.BundledDocs`, with SHA-256 hashes for drift checks. Counts: 93 endpoints, 83 skills, 80 MCP tools, discovery router 5 routes. |
 | Build 206 (unreleased after v0.3.14) | 2026-12-14 | Audit against the code. Corrected: endpoint count (92), MCP tool count (79 of 82 skills), knowledge router (31 routes) and core routes (11), builder pass count (12), configuration files (7, adding `enrichment_sources.json` and `otp_checks.json`; `test` is a scan root), L1 metric caches live in ETS, per-role L2 cache folders, Loader staleness (modification time, then content hash), L2 compatibility rule (schema change or downgrade only), Tier 1 children (`EtsKeeper`, `Context.Freshness`), knowledge module table (`Otp`, `Supervision`, `DeadCodeClassifier`, `Facade`), verifier test count, the test-scanning statements in Section 18. Added: Scan Lifecycle and Index Freshness (Section 6); WarmRestore loads ASTs before reporting a project ready, passes changed files to its scan and leaves a running scan alone; a project dropped by a code-digest change is rebuilt on its first request; monitor BOOT waits on its own project and proceeds on `failed`/`empty`; undefined calls: compiled-route freshness by compile start time, dependency modules read from source, dependency-macro arguments unverified; freshness header and MCP `_meta`. |

@@ -1,6 +1,6 @@
 # Giulia
 
-> **Build 206** · v0.3.14 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-14 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
+> **Build 210** · v0.3.15 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-15 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
 ![Giulia Logic Monitor](docs/screenshot/giulia_monitor.jpg)
 
@@ -189,7 +189,7 @@ Highlights from the Build 146 snapshot:
 
 ### Status
 
-- **Version**: v0.3.14; later builds are listed under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md), and `GET /health` reports the running build
+- **Version**: v0.3.15; later builds are listed under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md), and `GET /health` reports the running build
 - **Stability**: pre-1.0 — API contracts may break between minor releases until v1.0.
 - **Tests**: an ExUnit suite of unit, adversarial and integration tests, StreamData properties, and golden fixtures that freeze extraction output; the summary line of a test run gives the current counts ([docs/TESTING.md](docs/TESTING.md)).
 
