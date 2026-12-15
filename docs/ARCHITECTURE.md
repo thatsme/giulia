@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 210 · v0.3.15 · 2026-12-15
+> **Document version**: Build 211 · v0.3.15 and later unreleased builds · 2026-12-15
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -120,8 +120,8 @@ Giulia.Supervisor (:one_for_one)
 |   |-- Context.Indexer (background AST scanner, Task.async_stream)
 |   |-- Knowledge.Store (libgraph in-memory directed graph)
 |   |-- Persistence.WarmRestore (boot-time L2→L1 restore, non-blocking)
-|   |-- Storage.Arcade.Indexer (L3 graph sync on {:graph_ready})
-|   +-- Storage.Arcade.Consolidator (periodic cross-build analysis)
+|   |-- Storage.Arcade.Indexer (L3 graph sync on {:graph_ready}; not on the monitor)
+|   +-- Storage.Arcade.Consolidator (periodic cross-build analysis; not on the monitor)
 |
 |-- TIER 2: Heavy (skipped when GIULIA_ROLE=monitor)
 |   |-- Intelligence.EmbeddingServing (Bumblebee + all-MiniLM-L6-v2)
@@ -144,7 +144,7 @@ Giulia.Supervisor (:one_for_one)
 |   |-- Runtime.AutoConnect (returns :ignore if GIULIA_CONNECT_NODE unset)
 |   +-- Runtime.Monitor (returns :ignore unless GIULIA_ROLE=monitor)
 |
-|-- TIER 5: MCP (only started if GIULIA_MCP_KEY is set)
+|-- TIER 5: MCP (only started if GIULIA_MCP_KEY is set and not empty)
 |   +-- Giulia.MCP.Server (Anubis StreamableHTTP transport)
 |
 +-- Bandit (HTTP endpoint, skipped in MIX_ENV=test)
@@ -291,8 +291,13 @@ External multi-model graph database for cross-build analysis. Not on the hot pat
 
 - **Deployment**: Standalone container on port 2480. Not managed by the Giulia
   docker-compose file, which documents the `docker run` command
-  (`arcadedata/arcadedb:26.12.1`). Worker reaches it via
-  `ARCADEDB_URL` (default: `http://host.docker.internal:2480`).
+  (`arcadedata/arcadedb:26.12.1`). The worker reaches it via `ARCADEDB_URL`,
+  which `docker-compose.yml` sets to `http://host.docker.internal:2480`
+  (without it: `http://arcadedb:2480` in a container, `http://localhost:2480`
+  outside). The L3 history belongs to the node that analyses projects: the
+  monitor starts neither the snapshot indexer nor the consolidator and
+  sends no snapshot notices, so two nodes
+  never write and prune the same project's history.
 
 - **Query languages**: Cypher, SQL, and sqlscript. The Req-based HTTP client
   (`Giulia.Storage.Arcade.Client`) supports all three.
@@ -1252,6 +1257,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 211 (unreleased after v0.3.15) | 2026-12-15 | The monitor runs no L3 processes and sends no snapshot notices (Sections 3 and 4); MCP starts only with a non-empty `GIULIA_MCP_KEY`, and the compose file no longer sets one. |
 | Build 210 / v0.3.15 | 2026-12-15 | A file's fingerprint (modification time, content hash, new read time) is taken from the bytes parsed; freshness applies the racily-clean rule; files found deleted leave L1, L2 and the graph on any scan (Sections 4 and 6). L2 schema 11. |
 | Build 209 (unreleased after v0.3.14) | 2026-12-15 | The xref compile leaves the analysed project's `mix.lock` as it found it; worker and monitor take turns compiling the same project (Section 6). |
 | Build 208 (unreleased after v0.3.14) | 2026-12-15 | `GET /api/discovery/docs` and the `discovery_docs` MCP tool serve the client documentation (`SKILL.md`, `REPORT_RULES.md`) embedded at compile time by `Intelligence.BundledDocs`, with SHA-256 hashes for drift checks. Counts: 93 endpoints, 83 skills, 80 MCP tools, discovery router 5 routes. |

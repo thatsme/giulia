@@ -71,7 +71,7 @@ All external credentials are resolved through environment variables:
 | Gemini API key | `GEMINI_API_KEY` | For Gemini provider |
 | Erlang cookie | `GIULIA_COOKIE` | For distributed Erlang auth |
 | ArcadeDB password | `ARCADEDB_PASSWORD` | Giulia's HTTP auth to ArcadeDB. Must match `rootPassword` in ArcadeDB's `JAVA_OPTS`. |
-| MCP key | `GIULIA_MCP_KEY` | For MCP bearer token auth. If unset or empty, MCP is disabled. `docker-compose.yml` sets a default value, so MCP is enabled out of the box — replace it (see Deployment Hardening). |
+| MCP key | `GIULIA_MCP_KEY` | For MCP bearer token auth. If unset or empty, MCP is disabled. `docker-compose.yml` sets no default, so MCP is off until a key is set. |
 
 The Erlang distribution cookie authenticates inter-node communication.
 Both worker and monitor must share the same cookie. Default is `giulia_dev` —
@@ -158,7 +158,7 @@ use a VPN or SSH tunnel. Never expose EPMD (4369) or distribution ports
 - Bind to localhost only — do not expose port 4000 to untrusted networks
 - Change `GIULIA_COOKIE` from the default `giulia_dev`
 - Change the ArcadeDB root password from the default `playwithdata` — set it in both places: ArcadeDB's `JAVA_OPTS` (`-Darcadedb.server.rootPassword=...`) and Giulia's `ARCADEDB_PASSWORD` env var
-- Set `GIULIA_MCP_KEY` to a strong random value (e.g., `openssl rand -hex 24`) — do not use the default from docker-compose.yml in shared environments
+- Set `GIULIA_MCP_KEY` to a strong random value (e.g., `openssl rand -hex 24`) when MCP is wanted; leave it empty to keep MCP off
 - Do not expose EPMD (4369) or distribution ports (19100-19105, 19110-19115) publicly
 - Review which LLM providers are enabled before processing sensitive code
 - ArcadeDB REST API (port 2480) has its own auth — do not expose without password

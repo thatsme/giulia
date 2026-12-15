@@ -4554,13 +4554,13 @@ Giulia exposes a native Model Context Protocol (MCP) server at `/mcp`. MCP allow
 
 ### Setup
 
-**1. Set the MCP key** in `docker-compose.yml` (or your environment):
+**1. Set the MCP key** in `.env` next to `docker-compose.yml` (or in the environment); the compose file passes it through and has no default:
 
-```yaml
-GIULIA_MCP_KEY: "your-secret-key-here"
+```bash
+GIULIA_MCP_KEY=your-secret-key-here
 ```
 
-The MCP server only starts if `GIULIA_MCP_KEY` is set. Without it, `/mcp` returns 401.
+The MCP server only starts if `GIULIA_MCP_KEY` is set to a non-empty value. Without it, `/mcp` returns 401.
 
 **2. Configure the client** by creating `.mcp.json` in your project root:
 

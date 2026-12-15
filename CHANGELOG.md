@@ -6,6 +6,26 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Changed — MCP is off until a key is set
+
+`docker-compose.yml` set a fixed default for `GIULIA_MCP_KEY`, so every
+installation from the stock compose file had `/mcp` enabled with a token
+published in the repository. The compose file now passes the variable
+through with no default: MCP stays off (and `/mcp` answers 401) until a
+key is set, for example in `.env`. An empty `GIULIA_MCP_KEY` no longer
+starts the MCP server. An installation that relied on the old default
+sets a key of its own and updates its MCP client configuration.
+
+### Fixed — monitor logged "ArcadeDB unreachable" every five minutes
+
+The monitor container started the ArcadeDB snapshot indexer and
+consolidator like the worker, but the compose file gives only the worker
+an `ARCADEDB_URL`, so every reconcile pass failed with
+`ArcadeDB unreachable: :nxdomain`. The cross-build history belongs to
+the worker, which analyses the projects: the monitor no longer starts
+either process or sends snapshot notices, so two nodes never write and
+prune the same project's history.
+
 ## [0.3.15 – Build 210] — 2026-12-15 — Race-free change detection and index freshness; mix.lock left untouched; client documentation served by the daemon; scan, monitor and report-rules fixes
 
 ### Fixed — the index could claim to be current while holding an old version of a file

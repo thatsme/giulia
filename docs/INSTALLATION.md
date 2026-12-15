@@ -80,7 +80,7 @@ docker compose logs -f giulia-monitor
 | `GIULIA_PATH_MAPPING` | (empty) | Additional host→container prefixes beyond `/projects`, written `host=container` and separated by `;`. Example: `/opt/vendor=/vendor;/srv/code=/projects`. The longest matching prefix wins |
 | `GIULIA_HOST_HOME` | (empty) | Host home folder, used to report the host path of `REPORT_RULES.md` |
 | `GIULIA_COOKIE` | `giulia_dev` | Erlang distribution cookie for node authentication. **Change this before connecting to non-trivial nodes or exposing over a network.** |
-| `GIULIA_MCP_KEY` | a fixed value in `docker-compose.yml` | Bearer token for `/mcp`. The MCP server starts only when it is set, and the compose file sets a default, so MCP is enabled out of the box. **Set your own key** (for example `openssl rand -hex 24`); an empty value disables MCP |
+| `GIULIA_MCP_KEY` | (empty) | Bearer token for `/mcp`. The MCP server starts only when it is set to a non-empty value, so MCP is off until a key is set (for example `openssl rand -hex 24`, in `.env` or the environment) |
 | `GIULIA_ROLE` | `worker` or `monitor` | Container role. Determines which OTP children start |
 | `GIULIA_PORT` | `4000` (worker), `4001` (monitor) | HTTP API port |
 | `GIULIA_CONNECT_NODE` | `worker@giulia-worker.local` | Target node for auto-connect (monitor only) |
@@ -88,7 +88,7 @@ docker compose logs -f giulia-monitor
 | `GIULIA_MONITOR_NODE_NAME` | `monitor` | Name part of the monitor's long node name (`<name>@giulia-monitor.local`) |
 | `GIULIA_IN_CONTAINER` | `true` | Signals that Giulia is running inside Docker |
 | `GIULIA_LOG_LEVEL` | (Logger default) | Logger level |
-| `ARCADEDB_URL` | `http://host.docker.internal:2480` | ArcadeDB REST API endpoint (worker only) |
+| `ARCADEDB_URL` | `http://host.docker.internal:2480` (worker, set by the compose file) | ArcadeDB REST API endpoint. Only the worker uses ArcadeDB; the monitor does not connect to it |
 | `MIX_ENV` | `dev` | Elixir environment of the daemon |
 | `MIX_BUILD_PATH`, `MIX_DEPS_PATH` | `/tmp/giulia_build`, `/tmp/giulia_deps` | The daemon's own build and deps folders (volumes `giulia_build`, `giulia_deps`). Analysed projects are compiled in separate per-project folders |
 | `XLA_TARGET` | `cpu` | EXLA compilation target |
@@ -170,13 +170,13 @@ Giulia exposes a native MCP (Model Context Protocol) server that allows AI assis
 
 ### 1. Enable MCP
 
-Set your own `GIULIA_MCP_KEY` in your environment or `docker-compose.yml` (the compose file ships a default value; replace it):
+MCP is off until a key is set: the compose file passes `GIULIA_MCP_KEY` through from the environment and has no default. Generate a key and put it in `.env` next to `docker-compose.yml` (or in the environment):
 
-```yaml
-GIULIA_MCP_KEY: "glx-your-secret-key-here"
+```bash
+echo "GIULIA_MCP_KEY=$(openssl rand -hex 24)" >> .env
 ```
 
-Restart the worker after setting the key. The MCP server starts automatically when the key is present.
+Restart the containers after setting the key (`docker compose up -d`). The MCP server starts automatically when the key is present and not empty.
 
 ### 2. Configure the Client
 

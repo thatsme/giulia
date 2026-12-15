@@ -102,14 +102,19 @@ defmodule Giulia.Application do
       # L1↔L2 warm-restore on boot (must come after Knowledge.Store +
       # Persistence.Store + Context.Store — calls restore_graph/restore_metrics
       # which write into their ETS tables).
-      Giulia.Persistence.WarmRestore,
-
-      # ArcadeDB L2: Indexer (listens for {:graph_ready} from Knowledge.Store)
-      Giulia.Storage.Arcade.Indexer,
-
-      # ArcadeDB consolidation (periodic cross-build analysis)
-      Giulia.Storage.Arcade.Consolidator
+      Giulia.Persistence.WarmRestore
     ]
+
+    # ArcadeDB (L3): snapshot indexer (listens for {:graph_ready} from
+    # Knowledge.Store) and periodic consolidator. The cross-build history
+    # belongs to the node that analyses projects; the monitor keeps none,
+    # so two nodes never write and prune the same project's history.
+    l3_children =
+      if role == :monitor do
+        []
+      else
+        [Giulia.Storage.Arcade.Indexer, Giulia.Storage.Arcade.Consolidator]
+      end
 
     # Heavy children — skipped in monitor mode to save ~200MB RAM
     # (EmbeddingServing loads a ~90MB transformer model the monitor never uses)
@@ -174,16 +179,19 @@ defmodule Giulia.Application do
       {Giulia.Runtime.Monitor, []}
     ]
 
-    # MCP Server (Model Context Protocol) — only starts if GIULIA_MCP_KEY is set
+    # MCP Server (Model Context Protocol) — only starts if GIULIA_MCP_KEY is
+    # set to a non-empty value (compose passes an empty one by default)
     mcp_children =
-      if System.get_env("GIULIA_MCP_KEY") do
+      if System.get_env("GIULIA_MCP_KEY") not in [nil, ""] do
         [{Giulia.MCP.Server, transport: {:streamable_http, start: true}}]
       else
         []
       end
 
     all_children =
-      base_children ++ heavy_children ++ inference_children ++ tail_children ++ mcp_children
+      base_children ++
+        l3_children ++
+        heavy_children ++ inference_children ++ tail_children ++ mcp_children
 
     # Skip HTTP endpoint in test env (port already in use by the running daemon)
     children =

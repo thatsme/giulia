@@ -510,7 +510,12 @@ defmodule Giulia.Knowledge.Store do
     # reconcile tick.
     build_id = Giulia.Version.build()
 
-    case GenServer.whereis(Giulia.Storage.Arcade.Indexer) do
+    # The monitor runs no L3 processes (see Giulia.Application): there is
+    # nothing to notify and nothing missed.
+    case Giulia.Role.monitor?() || GenServer.whereis(Giulia.Storage.Arcade.Indexer) do
+      true ->
+        :ok
+
       nil ->
         Logger.warning(
           "[Knowledge.Store] Arcade.Indexer not registered — snapshot for " <>
