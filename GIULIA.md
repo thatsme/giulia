@@ -56,24 +56,6 @@ processes (`send/2` to a `whereis` lookup): unacknowledged delivery
 without a reconciliation path is silent state loss. Either log every
 miss *and* reconcile periodically, or use a durable queue.
 
-### Agent-driven architectural review
-
-Every flagged finding from an agent-produced architectural audit
-(supervision tree, restart semantics, concurrency, etc.) must be
-verified against the actual code before acting on it. Across three
-audit rounds on this codebase, roughly **one third of agent findings
-turned out to be misreads on inspection** — citing functions that
-existed differently than described, severities scaled up from
-plausible to alarming, or "leaks" that were already bounded.
-
-Agents are good at pattern-matching architectural smells, but the
-smell-to-bug ratio is around 60–70%. Skipping verification to "just
-ship the fix" produces real regressions and wastes review cycles
-on imaginary problems. The audit is the cheap part; verification is
-the part that earns the audit.
-
-When in doubt: open the file, read the function, then act.
-
 ## Preferred Patterns
 
 <!-- Examples:
@@ -116,8 +98,7 @@ Step 4 is the non-negotiable one — it exists because on 2026-04-23
 three separate walkers were found to share a "first-module-wins" bug
 that would have stayed hidden if the residual after the `defimpl`
 slice had been filed as "future dispatch slices" without a sanity
-check. See `memory:feedback_slice_methodology` in `.claude/` for the
-full retrospective.
+check.
 
 ## Feature-level pre-flight discipline
 
