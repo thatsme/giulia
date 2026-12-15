@@ -31,11 +31,20 @@ defmodule Giulia.MCP.RestMcpParityTest do
   @opts Endpoint.init([])
   @project_path "/projects/Giulia"
 
-  setup do
+  # The project is prepared once, before any test: a cold scan of the whole
+  # checkout and its embeddings take about a minute, which inside one test's
+  # setup ran into the per-test timeout under load, and tests that started
+  # while embeddings were still being computed compared moving results.
+  # setup_all has no per-test timeout; every test then runs on a complete,
+  # stable index with embeddings settled.
+  setup_all do
     unless ready?(@project_path) do
-      Giulia.Context.Indexer.scan(@project_path)
-      wait_for_scan_completion(@project_path, 60_000)
+      Giulia.Context.Indexer.request_scan(@project_path)
+      wait_for_scan_completion(@project_path, 300_000)
     end
+
+    if wait_for_embeddings(@project_path, 300_000) == :timeout,
+      do: raise("embeddings of #{@project_path} did not settle within 300 s")
 
     :ok
   end
@@ -523,11 +532,15 @@ defmodule Giulia.MCP.RestMcpParityTest do
     |> Map.fetch!(:status)
   end
 
+  # Ready: idle with an index, no refresh running, a graph published. A
+  # project `building` still has the previous graph, if any.
   defp ready?(path) do
     case Giulia.Context.Indexer.status(path) do
-      %{status: :scanning} -> false
-      %{file_count: n} when n > 0 -> graph_ready?(path)
-      _ -> false
+      %{status: :idle, file_count: n} = status when n > 0 ->
+        Map.get(status, :refreshing) == nil and graph_ready?(path)
+
+      _ ->
+        false
     end
   catch
     :exit, _ -> false
@@ -543,8 +556,9 @@ defmodule Giulia.MCP.RestMcpParityTest do
   end
 
   # Settled: embeddings unavailable (the test's error branch applies), or
-  # vectors present with no embedding in progress. Gives up at the deadline
-  # and lets the test's own branches report what it sees.
+  # vectors present with no embedding in progress. At the deadline it
+  # returns :timeout; callers in a test let the test's own branches report
+  # what it sees.
   defp wait_for_embeddings(path, timeout_ms) do
     deadline = System.monotonic_time(:millisecond) + timeout_ms
     do_wait_for_embeddings(path, deadline)
@@ -562,7 +576,7 @@ defmodule Giulia.MCP.RestMcpParityTest do
         :ok
 
       System.monotonic_time(:millisecond) >= deadline ->
-        :ok
+        :timeout
 
       true ->
         Process.sleep(250)

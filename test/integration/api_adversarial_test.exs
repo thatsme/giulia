@@ -92,11 +92,16 @@ defmodule Giulia.Integration.ApiAdversarialTest do
   end
 
   # :idle, not merely file_count > 0: a rescan keeps the previous file_count
-  # while it runs, and scan-gated endpoints answer 409 until it is done.
+  # while it runs, and scan-gated endpoints answer 409 until it is done. No
+  # refresh running either: `POST /api/index/scan` on this indexed fixture
+  # refreshes it, and the next test should start on the settled index.
   defp ready?(path) do
     case Giulia.Context.Indexer.status(path) do
-      %{status: :idle, file_count: n} when n > 0 -> graph_ready?(path)
-      _ -> false
+      %{status: :idle, file_count: n} = status when n > 0 ->
+        Map.get(status, :refreshing) == nil and graph_ready?(path)
+
+      _ ->
+        false
     end
   end
 
