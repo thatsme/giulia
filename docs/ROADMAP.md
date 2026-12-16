@@ -73,19 +73,58 @@ Ecto query DSLs).
 `priv/static/monitor.html` and `priv/static/graph.html`, served by the Plug
 router and fed by the SSE stream (`GET /api/monitor/stream`) and REST calls.
 The graph view loads Cytoscape.js from a CDN, fetches the whole project
-topology (`GET /api/knowledge/topology`, about 3,200 vertices and 4,100 edges
-for Giulia) and renders it at once; expansion filters what the browser already
-holds. Every new view adds hand-written JavaScript to one page, which does not
+topology (`GET /api/knowledge/topology`; for Giulia about 3,460 vertices, of
+which 432 are modules and about 3,000 functions, and 4,490 edges) and renders
+it at once; expansion filters what the browser already holds. Every new view adds hand-written JavaScript to one page, which does not
 scale to the panels the monitor is meant to show: runtime pulse, burst
 profiles, supervision tree, graph metrics, scan and compile status, unresolved
 calls.
 
+**Panel inventory (agreed).**
+
+| Id | Panel | Content | Source | Refresh |
+|---|---|---|---|---|
+| A | Project status | Scan state, freshness, compile outcome, toolchain mismatches, cache status, Merkle root, graph counts | `GET /api/index/status`, `GET /api/knowledge/stats` | On a graph-ready notice; freshness periodic |
+| B | Event feed | Request events filtered by project, category and excluded endpoints (filters applied on the server); response body on selection | `Monitor.Store` | Live |
+| C | Scan history | Warm, cold and incremental scans with durations | Telemetry events | Live |
+| D | Graph canvas | Focus module and its neighbours, expanded on click | `Knowledge.Store` | On click; on a graph-ready notice |
+| E | Module details | Heatmap score and zone, change risk, fan-in/out, complexity, callbacks, unresolved calls, runtime hot spots | `module_details`, `heatmap`, `change_risk`, `undefined_calls`, `hot_spots` | On selection |
+| F | Analysis lists | Cycles, god modules and facades, dead code, unprotected hubs, OTP risks, single-implementer behaviours, isolated complexity, orphan specs, duplicates; each row can focus the graph on its module | The matching `GET /api/knowledge/*` analyses | On opening; on a graph-ready notice |
+| G | Supervision tree | Static supervision topology | `GET /api/knowledge/supervision` | On a graph-ready notice |
+| H | Runtime | Pulse, top processes, alerts, trend | `Runtime.Collector`, `GET /api/runtime/*` | Periodic |
+| I | Burst profiles | Profile list and detail | `GET /api/runtime/profiles`, `GET /api/runtime/profile/:id` | On a runtime burst |
+| J | Connection and observation | Monitor-to-worker connection; observation start and stop | `GET /api/runtime/monitor/status`, `/api/monitor/observe/*` | Live |
+| K | Storage | Verify and compact; L1↔L2↔L3 verification | `POST /api/index/verify`, `POST /api/index/compact`, `verify_l2`, `verify_l3` | On demand |
+| L | Configuration | View and edit the `priv/config/*.json` files, then reload them | Config loaders | On save |
+
+The OODA and LLM event categories and the think stream of the current page are
+not carried over: they belong to the deprecated local-chat subsystem.
+
+**Graph filters (panel D).**
+
+1. Node kind: modules only by default; a module's functions only when that
+   module is opened.
+2. Entry point: a focus module and its neighbours to depth k (default 1,
+   at most 3). The whole topology is never sent.
+3. Namespace grouping: modules collapsed by name prefix to a chosen depth,
+   expanded on click.
+4. Exclusions, each on by default: test and fixture modules, the deprecated
+   subsystem (`inference/`, `provider/`, `tools/`), modules outside the project
+   (Elixir, OTP and dependencies).
+5. Edge kinds: calls, alias, import, use, xref, behaviour implementation.
+6. One analysis overlay at a time: heatmap zone, cycles, god modules and
+   facades, single implementer, isolated complexity, unprotected hubs, runtime
+   hot spots.
+7. Minimum fan-in and fan-out.
+8. A cap on the nodes sent per push; above it, the view reports how many were
+   left out.
+
 **Direction.**
 
-1. **Panel inventory first.** List the panels, the data source of each (store
-   function or endpoint) and its refresh model (on demand, on a graph-ready
-   notice, on a runtime burst, periodic). The technology choice follows from
-   this list, not the other way round.
+1. **Data from the worker's store.** The LiveView reads the worker's
+   `Knowledge.Store` (and the other stores behind the panels) over the Erlang
+   distribution connection the monitor already holds. The monitor does not
+   index the projects it displays; there is one index per project.
 2. **Phoenix LiveView in the monitor container only.** The worker does not
    start an interface and does not need the dependency set.
 3. **The graph canvas as a client hook.** The element is `phx-update="ignore"`
@@ -105,16 +144,25 @@ calls.
 5. **Live updates pushed by the server.** On a graph-ready notice after a scan,
    or a runtime burst, the LiveView pushes the difference: nodes and edges
    added or removed, hot spots recoloured.
+6. **Configuration saved to the files.** An edit in panel L is written to the
+   `priv/config/*.json` file and the loaders on the worker reload it into
+   `:persistent_term`. Six of the eight files are part of the code digest:
+   the panel states that an edit to one of them invalidates cached graphs and
+   metrics. `relevance.json` and `live_reindex.json` are not.
 
-**Lighter alternative.** Keep the static pages and add an expansion endpoint
-(`neighbours?module=…&depth=…`) for click-to-expand. This gives incremental
-expansion without Phoenix, but panels, details and live updates stay
-hand-written JavaScript.
+**Lighter alternative (not chosen).** Keep the static pages and add an
+expansion endpoint (`neighbours?module=…&depth=…`) for click-to-expand. This
+gives incremental expansion without Phoenix, but panels, details and live
+updates stay hand-written JavaScript.
 
-**Done when.** The panel inventory is agreed; the graph view opens on a focus
-module, expands on click without reloading, and updates after a rescan without
-a page reload; the existing monitor views are reproduced before the static
-pages are removed.
+**Phases.**
+
+1. Panels A, B, D, E and F; graph filters 1–4 and 6.
+2. Panels G, H, I, J, K and L; graph filters 5, 7 and 8.
+
+**Done when.** The graph view opens on a focus module, expands on click
+without reloading, and updates after a rescan without a page reload; the
+existing monitor views are reproduced before the static pages are removed.
 
 ---
 
