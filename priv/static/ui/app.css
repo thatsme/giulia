@@ -39,10 +39,25 @@ a { color: #8ab4f8; }
   min-width: 0;
 }
 
-.panel h2 { margin: 0 0 8px; font-size: 14px; }
+.panel h2 { margin: 0 0 8px; font-size: 14px; cursor: pointer; user-select: none; }
+.panel h2::before { content: "▾ "; color: #6b6e76; }
+
+/* A folded panel shows its title only. */
+.panel.collapsed > :not(h2) { display: none; }
+.panel.collapsed h2 { margin: 0; }
+.panel.collapsed h2::before { content: "▸ "; }
 .panel h3 { margin: 4px 0; font-size: 13px; word-break: break-all; }
 
 .status { grid-area: status; }
+
+/* Status pairs side by side, three per row (two on narrow screens), to
+   leave the height to the graph. */
+.status dl { grid-template-columns: repeat(3, max-content minmax(0, 1fr)); }
+.status dd { overflow-wrap: anywhere; }
+
+@media (max-width: 1400px) {
+  .status dl { grid-template-columns: repeat(2, max-content minmax(0, 1fr)); }
+}
 .graph { grid-area: graph; }
 .details { grid-area: details; }
 .analysis { grid-area: analysis; }

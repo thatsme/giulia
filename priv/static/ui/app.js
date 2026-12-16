@@ -44,6 +44,9 @@ const STYLE = [
 const Graph = {
   mounted() {
     this.cy = cytoscape({ container: this.el, style: STYLE, wheelSensitivity: 0.2 });
+    // The canvas changes size when its panel or a neighbour is folded.
+    this.resizer = new ResizeObserver(() => this.cy.resize());
+    this.resizer.observe(this.el);
     this.cy.on("tap", "node", (e) => this.tap(e.target));
     this.cy.on("tap", (e) => {
       if (e.target === this.cy) this.release();
@@ -98,6 +101,10 @@ const Graph = {
       idealEdgeLength: () => 80,
     }).run();
     placed.unlock();
+  },
+
+  destroyed() {
+    this.resizer.disconnect();
   },
 
   // A click on a module spreads its neighbours around it and dims the

@@ -6,6 +6,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
 
   use Phoenix.Component
 
+  alias Phoenix.LiveView.JS
+
   @doc "Page header: project choice and the node the data comes from."
   attr(:projects, :list, required: true)
   attr(:project, :string, default: nil)
@@ -37,8 +39,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   @spec status_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def status_panel(assigns) do
     ~H"""
-    <section class="panel status">
-      <h2>Project status</h2>
+    <section id="panel-status" class="panel status">
+      <h2 phx-click={toggle("status")} title="Fold or unfold">Project status</h2>
       <dl :if={@status}>
         <dt>Index</dt>
         <dd>{@status.status[:status]} · {@status.status[:file_count]} files</dd>
@@ -75,8 +77,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   @spec graph_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def graph_panel(assigns) do
     ~H"""
-    <section class="panel graph">
-      <h2>Graph</h2>
+    <section id="panel-graph" class="panel graph">
+      <h2 phx-click={toggle("graph")} title="Fold or unfold">Graph</h2>
       <form id="focus-form" phx-submit="focus" class="row">
         <input name="module" list="modules" value={@focus} placeholder="focus module" />
         <datalist id="modules"><option :for={m <- @modules} value={m} /></datalist>
@@ -120,8 +122,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   @spec details_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def details_panel(assigns) do
     ~H"""
-    <section class="panel details">
-      <h2>Module</h2>
+    <section id="panel-details" class="panel details">
+      <h2 phx-click={toggle("details")} title="Fold or unfold">Module</h2>
       <p :if={@details == nil} class="muted">Click a module in the graph.</p>
       <p :if={match?({:error, _}, @details) or match?({:not_ready, _}, @details)} class="error">
         {format_error(@details)}
@@ -171,8 +173,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   @spec analysis_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def analysis_panel(assigns) do
     ~H"""
-    <section class="panel analysis">
-      <h2>Analysis</h2>
+    <section id="panel-analysis" class="panel analysis">
+      <h2 phx-click={toggle("analysis")} title="Fold or unfold">Analysis</h2>
       <form id="analysis-form" phx-change="analysis" class="row">
         <select name="kind">
           <option value="" selected={@kind == nil}>— choose —</option>
@@ -212,8 +214,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   @spec events_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def events_panel(assigns) do
     ~H"""
-    <section class="panel events">
-      <h2>Requests</h2>
+    <section id="panel-events" class="panel events">
+      <h2 phx-click={toggle("events")} title="Fold or unfold">Requests</h2>
       <form id="events-filter" phx-change="events_filter" class="row">
         <input type="hidden" name="only_project" value="false" />
         <label>
@@ -241,6 +243,9 @@ defmodule Giulia.MonitorWeb.PanelComponents do
     </section>
     """
   end
+
+  # Folding is done in the browser; LiveView keeps the class across updates.
+  defp toggle(panel), do: JS.toggle_class("collapsed", to: "#panel-" <> panel)
 
   # ---------------------------------------------------------------------------
   # Formatting

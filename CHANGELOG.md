@@ -25,7 +25,7 @@ lists its modules and highlights them in the graph. After a scan of the
 project the page updates without a reload, sending the browser only what
 changed. The page reads the worker over Erlang distribution; the monitor does
 not index the projects it shows. `?project=` and `?focus=` select the project
-and the focus module.
+and the focus module. Each panel folds to its title on a click of the title.
 
 The monitor's `/api/...` routes and the existing `/api/monitor` and
 `/api/monitor/graph` pages are unchanged; the worker serves no interface.
