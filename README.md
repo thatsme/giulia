@@ -4,7 +4,7 @@
 
 ![Giulia monitor interface: page menu, project status with recent scans, dependency graph with edge-kind and fan-in/fan-out filters, and module details](docs/screenshot/new_monitor_03.png)
 
-> **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM in production, never edits your source, never runs autonomously. In your project folders it writes its own cache (`.giulia/cache/`); the only other file it can touch is `mix.lock`, which the `mix deps.get` of its xref compile updates when the lock is out of date.
+> **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM in production, never edits your source, never runs autonomously. In your project folders it writes only its own cache (`.giulia/cache/`); the `mix deps.get` of its xref compile can rewrite `mix.lock`, and the lock is put back as it was once the compile is done.
 >
 > *Legacy note*: a self-hosted local-chat inference layer (`POST /api/command`, internal LLM-provider tree) shipped in early v0.x and still loads, but is **deprecated as of v0.3.8** and will be removed in v0.4.0. The shipped product is the read-only data surface — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) Section 18.
 
@@ -116,7 +116,7 @@ LLM client / CLI client
 | Static analysis  |  ^  | Runtime profiling |
 | Scans, graphs,   |  |  | Burst detection   |
 | embeddings       |  |  | Performance data  |
-| MCP server       |  |  |                   |
+| MCP server       |  |  | Monitor UI (/ui)  |
 +------------------+  |  +-------------------+
   |          |        |
   v          v        | Distributed Erlang
