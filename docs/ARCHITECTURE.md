@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 224 · v0.3.15 and later unreleased builds · 2026-12-16
+> **Document version**: Build 227 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1175,8 +1175,10 @@ node and shows the worker's index. Two modules on the worker side serve it:
 
 - `Monitor.Notices` publishes on `Phoenix.PubSub` (`Giulia.PubSub`, started
   on both nodes; its process groups span the connected nodes).
-  `Knowledge.Store` publishes `{:graph_ready, project_path}` after it builds
-  or restores a project's graph, and `Monitor.Store` publishes
+  `Knowledge.Store` publishes `{:graph_ready, project_path}` once the metric
+  cache of a rebuilt graph is filled (so a reader reacting to it does not
+  compute the metrics itself while the warm-up runs) and after it restores a
+  graph from the L2 cache, and `Monitor.Store` publishes
   `{:monitor_event, event}` for each event it records. Topics carry the
   publishing node (`graph_ready:<node>`, `monitor_events:<node>`): both
   nodes index projects and record their own events, and a subscriber on
@@ -1215,7 +1217,11 @@ standalone); every read is one `:erpc` call to `Monitor.Panels`, and an
 unreachable worker is shown as an error in the panel. The page subscribes
 to the worker's notices: a recorded event is added to the request feed
 (filtered by project and path prefixes), and a graph-ready notice for the
-project shown reads status, graph and the current analysis again.
+project shown reads status, graph and the current analysis again; a page
+opened before the project was ready chooses its focus then. A project not
+ready is shown as a passing state, not an error, and a completed scan as
+such. Calls to the worker wait up to 60 s: a page opened right after a
+rebuild may find the worker still computing the metrics it reads.
 
 Phase 1 panels: project status, request feed, graph canvas, module details
 and analysis lists. The canvas is a client hook (`phx-update="ignore"`) that
@@ -1423,6 +1429,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 227 (unreleased after v0.3.15) | 2026-12-16 | Graph-ready notice after a rebuild sent once the metric cache is filled; monitor interface waits up to 60 s for the worker and recovers a page opened before the scan (Section 16). |
 | Build 224 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: a click on a module spreads its neighbours and dims the rest (Section 16). |
 | Build 223 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface (`/ui`, Phoenix LiveView) on the monitor node: `MonitorWeb.Endpoint` replaces the monitor's plain Bandit endpoint and passes the REST API through (Sections 2, 3, 16). |
 | Build 222 (unreleased after v0.3.15) | 2026-12-16 | `Phoenix.PubSub` (`Giulia.PubSub`) in Tier 1 (Section 3). Graph-ready and monitor-event notices across worker and monitor (`Monitor.Notices`), and the panel data of the monitor interface (`Monitor.Panels`) (Section 16). |

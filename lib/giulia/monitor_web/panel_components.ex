@@ -43,7 +43,10 @@ defmodule Giulia.MonitorWeb.PanelComponents do
       <h2 phx-click={toggle("status")} title="Fold or unfold">Project status</h2>
       <dl :if={@status}>
         <dt>Index</dt>
-        <dd>{@status.status[:status]} · {@status.status[:file_count]} files</dd>
+        <dd>
+          <span class={index_class(@status.status[:status])}>{@status.status[:status]}</span>
+          · {@status.status[:file_count]} files
+        </dd>
         <dt>Last scan</dt>
         <dd>{@status.status[:last_scan] || "never"}</dd>
         <dt>Cache</dt>
@@ -73,6 +76,7 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   attr(:group_depth, :integer, default: nil)
   attr(:modules, :list, required: true)
   attr(:error, :any, default: nil)
+  attr(:ready_at, :any, default: nil)
 
   @spec graph_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def graph_panel(assigns) do
@@ -108,7 +112,10 @@ defmodule Giulia.MonitorWeb.PanelComponents do
           </select>
         </label>
       </form>
-      <p :if={@error} class="error">{format_error(@error)}</p>
+      <p :if={@error} class={message_class(@error)}>{format_error(@error)}</p>
+      <p :if={!@error and @ready_at} class="ok">
+        Scan completed at {time(@ready_at)}, graph updated.
+      </p>
       <p class="muted">Click: details (a group opens). Double-click: add its neighbours.</p>
       <div id="graph" class="canvas" phx-hook="Graph" phx-update="ignore"></div>
     </section>
@@ -254,7 +261,11 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   @doc "One line for each failure a panel can show."
   @spec format_error(term()) :: String.t()
   def format_error({:error, :missing_path}), do: "No project chosen."
-  def format_error({:not_ready, %{reason: reason}}), do: "Not ready: #{reason}"
+
+  def format_error({:not_ready, %{state: :scan_in_progress}}),
+    do: "Scan in progress — the graph appears when it completes."
+
+  def format_error({:not_ready, %{reason: reason}}), do: "Not indexed: #{reason}"
   def format_error({:error, {:not_found, module}}), do: "#{module} is not in the graph."
 
   def format_error({:error, {:invalid_depth, depth}}),
@@ -270,6 +281,14 @@ defmodule Giulia.MonitorWeb.PanelComponents do
 
   def format_error({:error, message}) when is_binary(message), do: message
   def format_error(other), do: inspect(other)
+
+  # Not ready is a passing state, not a failure.
+  defp message_class({:not_ready, _info}), do: "warn"
+  defp message_class(_error), do: "error"
+
+  defp index_class(:idle), do: "ok"
+  defp index_class(status) when status in [:scanning, :building], do: "warn"
+  defp index_class(_status), do: "error"
 
   defp freshness(nil), do: "–"
 

@@ -527,6 +527,10 @@ defmodule Giulia.Knowledge.Store do
 
       # Persist metrics to CubDB (Build 102-104)
       Giulia.Persistence.Writer.persist_metrics(project_path, metrics)
+
+      # Announced once the metrics most readers need are cached: a reader
+      # reacting to the notice gets them without computing them itself.
+      Giulia.Monitor.Notices.graph_ready(project_path)
     else
       Logger.info("Metric cache for #{project_path} discarded: a newer graph was published")
     end
@@ -581,8 +585,6 @@ defmodule Giulia.Knowledge.Store do
       metrics = Analyzer.compute_cached_metrics(graph, project_path)
       GenServer.cast(store_pid, {:metrics_ready, project_path, metrics, version})
     end)
-
-    Giulia.Monitor.Notices.graph_ready(project_path)
 
     {:reply, :ok, state}
   end

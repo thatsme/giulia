@@ -124,7 +124,8 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     path = "/projects/never_indexed_live_#{System.unique_integer([:positive])}"
     {:ok, _view, html} = live(conn, ui(path, nil))
 
-    assert html =~ "Not ready"
+    assert html =~ ~r/Not indexed|Scan in progress/
+    assert html =~ "class=\"warn\""
   end
 
   test "depth 0 shows the focus alone; an out-of-range depth is ignored", ctx do
@@ -166,6 +167,41 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     render_change(view, "graph_options", Map.put(options, "external", "false"))
     assert_push_event(view, "graph:patch", %{remove: removed})
     assert "GenServer" in removed
+  end
+
+  # Protects: a page opened before the project is ready (no focus could be
+  # chosen) draws the graph once the scan completes, without a reload.
+  test "a page opened before the scan shows the graph when it completes", %{conn: conn} do
+    project =
+      Path.join(System.tmp_dir!(), "giulia_live_late_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(Path.join(project, "lib"))
+    File.write!(Path.join(project, "GIULIA.md"), "# fixture\n")
+
+    File.write!(
+      Path.join(project, "lib/late.ex"),
+      "defmodule LateFx.A do\n  def run, do: LateFx.B.run()\nend\n"
+    )
+
+    File.write!(
+      Path.join(project, "lib/b.ex"),
+      "defmodule LateFx.B do\n  def run, do: :ok\nend\n"
+    )
+
+    on_exit(fn -> File.rm_rf!(project) end)
+
+    {:ok, view, html} = live(conn, ui(project, nil))
+    assert html =~ "class=\"warn\""
+    refute html =~ "Scan completed"
+
+    :ok = Indexer.scan(project)
+
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _] = nodes}, 30_000)
+    assert node_ids(nodes) == ["LateFx.A", "LateFx.B"]
+
+    html = render(view)
+    assert html =~ "Scan completed"
+    refute html =~ ~r/Not indexed|Scan in progress/
   end
 
   test "a graph-ready notice for the project reads the graph again", ctx do

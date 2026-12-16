@@ -25,7 +25,9 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   alias Giulia.Monitor.{Notices, Panels}
   alias Giulia.MonitorWeb.{GraphView, PanelComponents}
 
-  @timeout 15_000
+  # A page opened right after a rebuild may find the worker computing the
+  # metrics it reads (tens of seconds on a large project under load).
+  @timeout 60_000
   @analysis_timeout 120_000
   @status_every_ms 10_000
   @event_limit 100
@@ -59,7 +61,8 @@ defmodule Giulia.MonitorWeb.MonitorLive do
        modules: [],
        events_only_project: true,
        events_hidden: "",
-       sent: %{}
+       sent: %{},
+       ready_at: nil
      )
      |> reset_graph(nil)
      |> reset_analysis()
@@ -107,6 +110,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
         group_depth={@group_depth}
         modules={@modules}
         error={@error}
+        ready_at={@ready_at}
       />
       <PanelComponents.details_panel details={@details} unresolved={@unresolved} />
       <PanelComponents.analysis_panel
@@ -190,8 +194,10 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   def handle_info({:graph_ready, project}, %{assigns: %{project: project}} = socket) do
     socket =
       socket
+      |> assign(error: nil, ready_at: DateTime.utc_now())
       |> load_status()
       |> load_modules()
+      |> choose_focus()
       |> load_graph()
       |> start_unresolved()
 
@@ -254,7 +260,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   defp open_project(socket, project, focus) do
     socket =
       socket
-      |> assign(project: project, error: nil)
+      |> assign(project: project, error: nil, ready_at: nil)
       |> reset_analysis()
       |> load_status()
       |> load_modules()
@@ -279,6 +285,12 @@ defmodule Giulia.MonitorWeb.MonitorLive do
       error -> assign(socket, modules: [], error: error)
     end
   end
+
+  # A page opened before the project was ready has no focus yet.
+  defp choose_focus(%{assigns: %{focus: nil}} = socket),
+    do: reset_graph(socket, default_focus(socket.assigns))
+
+  defp choose_focus(socket), do: socket
 
   # The most connected module of the project, else its first module.
   defp default_focus(%{status: %{stats: %{hubs: hubs}}, modules: modules}) do
