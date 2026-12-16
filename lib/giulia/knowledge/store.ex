@@ -582,6 +582,8 @@ defmodule Giulia.Knowledge.Store do
       GenServer.cast(store_pid, {:metrics_ready, project_path, metrics, version})
     end)
 
+    Giulia.Monitor.Notices.graph_ready(project_path)
+
     {:reply, :ok, state}
   end
 
@@ -595,6 +597,7 @@ defmodule Giulia.Knowledge.Store do
     )
 
     ets_put_graph(project_path, graph)
+    Giulia.Monitor.Notices.graph_ready(project_path)
 
     {:reply, :ok, state}
   end

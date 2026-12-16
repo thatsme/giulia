@@ -78,6 +78,9 @@ defmodule Giulia.Monitor.Store do
       send(pid, {:monitor_event, event})
     end
 
+    # The monitor interface, possibly on the other node
+    Giulia.Monitor.Notices.event(event)
+
     {:noreply, %{state | buffer: buffer, buffer_size: size}}
   end
 

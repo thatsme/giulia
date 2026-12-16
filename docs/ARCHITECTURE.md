@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 221 · v0.3.15 and later unreleased builds · 2026-12-15
+> **Document version**: Build 222 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -111,6 +111,7 @@ Giulia.Supervisor (:one_for_one)
 |-- TIER 1: Base (always started)
 |   |-- Registry (Elixir.Registry, :unique, name: Giulia.Registry)
 |   |-- Task.Supervisor (name: Giulia.TaskSupervisor)
+|   |-- Phoenix.PubSub (name: Giulia.PubSub; notices across worker and monitor)
 |   |-- EtsKeeper (heir of the Context.Store / Knowledge.Store ETS tables)
 |   |-- Context.Store (ETS tables for AST data)
 |   |-- Persistence.Store (CubDB lifecycle, one instance per project)
@@ -1164,6 +1165,33 @@ The topology endpoint combines data from three sources in a single call:
 Both dashboards share a navigation bar for switching between Monitor and Graph
 Explorer views.
 
+### Notices and panel data for the monitor interface (Build 222)
+
+The monitor interface planned in the roadmap (item 5) runs on the monitor
+node and shows the worker's index. Two modules on the worker side serve it:
+
+- `Monitor.Notices` publishes on `Phoenix.PubSub` (`Giulia.PubSub`, started
+  on both nodes; its process groups span the connected nodes).
+  `Knowledge.Store` publishes `{:graph_ready, project_path}` after it builds
+  or restores a project's graph, and `Monitor.Store` publishes
+  `{:monitor_event, event}` for each event it records. Topics carry the
+  publishing node (`graph_ready:<node>`, `monitor_events:<node>`): both
+  nodes index projects and record their own events, and a subscriber on
+  the monitor chooses the worker's.
+- `Monitor.Panels` returns the data of one panel per call, for the monitor
+  to call on the worker with `:erpc`: `status/1` (index status and graph
+  counts), `neighbourhood/3` (a focus module and the modules within a
+  depth of 0 to 3 edges, in either direction, leaving out modules whose
+  project-relative file starts with an excluded prefix), `module_details/2`
+  (details text, heatmap and change-risk entries, this node's runtime hot
+  spots for the module) and `analysis/2` (the result of one analysis and
+  the modules it names). It reads through `Daemon.Edge` and the
+  facades or `Knowledge.Store`, like the REST and MCP surfaces, and each
+  read is guarded by `Daemon.Consistency` under the matching endpoint.
+  Failures are returned as values (missing path, project not ready,
+  module not found, depth out of range, unknown analysis), never raised
+  across `:erpc`.
+
 
 ## 17. Correctness-Floor Invariants
 
@@ -1354,6 +1382,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 222 (unreleased after v0.3.15) | 2026-12-16 | `Phoenix.PubSub` (`Giulia.PubSub`) in Tier 1 (Section 3). Graph-ready and monitor-event notices across worker and monitor (`Monitor.Notices`), and the panel data of the monitor interface (`Monitor.Panels`) (Section 16). |
 | Build 221 (unreleased after v0.3.15) | 2026-12-15 | Toolchain alignment: the project's declared Elixir/OTP versions compared with the daemon's, in the index status and the `undefined_calls` notes (Section 6). |
 | Build 219 (unreleased after v0.3.15) | 2026-12-15 | Compile lock records its owner (node name and boot token): a node restarted mid-compile takes over its own lock at once (Section 6, Scan Lifecycle). The consistency guard applies only to ready projects, so status and other non-gated endpoints answer during a scan (Section 6, Consistent Answers). |
 | Build 214 (unreleased after v0.3.15) | 2026-12-15 | Live re-indexing: `Context.LiveReindex` polls active projects and requests a refresh once their changed files stop changing (Section 3 Tier 1, Section 5, Section 6 Index Freshness); `priv/config/live_reindex.json`. |

@@ -9,7 +9,7 @@ defmodule Giulia.MixProject do
 
   @version "0.3.15"
   # Build number - increment on each release
-  @build 221
+  @build 222
 
   def project do
     [
@@ -90,6 +90,9 @@ defmodule Giulia.MixProject do
     [
       # HTTP client
       {:req, "~> 0.5"},
+
+      # Cross-node notices (graph ready, monitor events)
+      {:phoenix_pubsub, "~> 2.1"},
 
       # HTTP server (daemon API)
       {:bandit, "~> 1.0"},

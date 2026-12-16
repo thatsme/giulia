@@ -73,6 +73,10 @@ defmodule Giulia.Application do
       # Task supervisor for supervised async tasks
       {Task.Supervisor, name: Giulia.TaskSupervisor},
 
+      # Notices across worker and monitor (Giulia.Monitor.Notices). Before
+      # Knowledge.Store and Monitor.Store, which publish on it.
+      {Phoenix.PubSub, name: Giulia.PubSub},
+
       # ETS heir for tables whose owners can crash. Must start before
       # Context.Store / Knowledge.Store so they can register it as :heir
       # at creation time. See GIULIA.md "Restart-time state recovery".
