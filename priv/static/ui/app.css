@@ -1,0 +1,94 @@
+/* Monitor interface */
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: #14161a;
+  color: #d4d4d8;
+  font: 13px/1.4 system-ui, sans-serif;
+}
+
+a { color: #8ab4f8; }
+
+.top {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid #2a2d33;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-areas:
+    "status details"
+    "graph details"
+    "graph analysis"
+    "events events";
+  gap: 12px;
+  padding: 12px;
+}
+
+.panel {
+  background: #1b1e23;
+  border: 1px solid #2a2d33;
+  border-radius: 4px;
+  padding: 8px 12px;
+  min-width: 0;
+}
+
+.panel h2 { margin: 0 0 8px; font-size: 14px; }
+.panel h3 { margin: 4px 0; font-size: 13px; word-break: break-all; }
+
+.status { grid-area: status; }
+.graph { grid-area: graph; }
+.details { grid-area: details; }
+.analysis { grid-area: analysis; }
+.events { grid-area: events; }
+
+.canvas { height: 640px; background: #101215; border-radius: 4px; }
+
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+
+input, select, button {
+  background: #101215;
+  color: #d4d4d8;
+  border: 1px solid #3a3d44;
+  border-radius: 3px;
+  padding: 3px 6px;
+  font: inherit;
+}
+
+button { cursor: pointer; }
+
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+dt { color: #8b8e96; }
+dd { margin: 0; display: flex; flex-direction: column; }
+
+pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+  background: #101215;
+  padding: 6px;
+}
+
+.modules { max-height: 260px; overflow: auto; margin: 0; padding-left: 18px; }
+
+.feed { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow: auto; }
+.feed li { border-bottom: 1px solid #23262c; padding: 2px 0; }
+.feed summary { display: flex; gap: 10px; cursor: pointer; }
+
+.zone { padding: 0 6px; border-radius: 3px; color: #111; }
+.zone.red { background: #e5484d; }
+.zone.yellow { background: #f5a623; }
+.zone.green { background: #46a758; }
+
+.muted { color: #6b6e76; }
+.error { color: #ff6b6b; }
+.warn { color: #f5a623; }
+.ok { color: #46a758; }
+.hint { padding: 16px; }

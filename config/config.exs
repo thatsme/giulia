@@ -40,6 +40,20 @@ config :giulia,
   arcadedb_password: System.get_env("ARCADEDB_PASSWORD", "playwithdata")
 
 # =============================================================================
+# Monitor interface (served by the monitor node only)
+# =============================================================================
+
+# Secrets (secret_key_base, signing salts) are drawn at each boot by
+# Giulia.MonitorWeb.Endpoint.start_options/1, never configured.
+config :giulia, Giulia.MonitorWeb.Endpoint,
+  adapter: Bandit.PhoenixAdapter,
+  pubsub_server: Giulia.PubSub,
+  check_origin: :conn,
+  render_errors: [formats: [html: Giulia.MonitorWeb.ErrorHTML], layout: false]
+
+config :phoenix, :json_library, Jason
+
+# =============================================================================
 # Logging
 # =============================================================================
 

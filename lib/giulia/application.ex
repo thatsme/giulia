@@ -201,12 +201,24 @@ defmodule Giulia.Application do
         l3_children ++
         heavy_children ++ inference_children ++ tail_children ++ mcp_children
 
+    # The monitor serves the daemon API and its interface (/ui) through the
+    # Phoenix endpoint; the worker and a standalone daemon serve the API only.
+    http_children =
+      if role == :monitor do
+        [
+          {Giulia.MonitorWeb.Endpoint,
+           Giulia.MonitorWeb.Endpoint.start_options(http: [port: port], server: true)}
+        ]
+      else
+        [{Bandit, plug: Giulia.Daemon.Endpoint, port: port}]
+      end
+
     # Skip HTTP endpoint in test env (port already in use by the running daemon)
     children =
       if Mix.env() == :test do
         all_children
       else
-        all_children ++ [{Bandit, plug: Giulia.Daemon.Endpoint, port: port}]
+        all_children ++ http_children
       end
 
     opts = [strategy: :one_for_one, name: Giulia.Supervisor]

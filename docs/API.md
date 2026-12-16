@@ -4208,6 +4208,39 @@ curl http://localhost:4000/api/approval/abc123
 
 Logic Monitor dashboard and telemetry streaming. Managed by `Giulia.Daemon.Routers.Monitor`.
 
+### GET /ui (monitor node, port 4001)
+
+The monitor interface, a Phoenix LiveView page served by the monitor node only
+(`Giulia.MonitorWeb.Endpoint`, which passes every other path to the daemon API,
+so the monitor's `/api/...` routes are unchanged). The worker does not serve it.
+
+It shows one project of the worker: index status, the worker's request feed,
+a dependency graph that opens on a focus module and grows on double-click,
+the selected module's details (heatmap, change risk, unresolved calls, runtime
+hot spots) and one analysis at a time (cycles, god modules, facades, dead code,
+unprotected hubs, OTP risks, single-implementer behaviours, isolated
+complexity, orphan specs, duplicates, unresolved calls), whose modules are
+highlighted in the graph. The page reads the worker over Erlang distribution
+and updates after each scan of the project without a reload.
+
+**Parameters (query):**
+
+| Name | Required | Description |
+|---|---|---|
+| `project` | no | Project path as the worker indexes it (e.g. `/projects/Giulia`); without it the page asks for one |
+| `focus` | no | Module the graph opens on; default: the project's most connected module |
+
+**Example:**
+
+```bash
+# Open in browser
+http://localhost:4001/ui?project=/projects/Giulia&focus=Giulia.Context.Indexer
+```
+
+**Response:** HTML page; the LiveView connects over a WebSocket at `/live`.
+
+---
+
 ### GET /api/monitor
 
 Serve the Logic Monitor HTML dashboard. Opens in a browser for real-time inference telemetry visualization.

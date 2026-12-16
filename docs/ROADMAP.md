@@ -69,6 +69,8 @@ Ecto query DSLs).
 
 ### 5. Monitor Interface on Phoenix LiveView
 
+**Status.** Phase 1 implemented (build 223): `/ui` on the monitor node.
+
 **Problem.** The monitor's interface is two hand-written static pages,
 `priv/static/monitor.html` and `priv/static/graph.html`, served by the Plug
 router and fed by the SSE stream (`GET /api/monitor/stream`) and REST calls.
@@ -108,10 +110,14 @@ not carried over: they belong to the deprecated local-chat subsystem.
    at most 3). The whole topology is never sent.
 3. Namespace grouping: modules collapsed by name prefix to a chosen depth,
    expanded on click.
-4. Exclusions, each on by default: test and fixture modules, the deprecated
-   subsystem (`inference/`, `provider/`, `tools/`), modules outside the project
-   (Elixir, OTP and dependencies).
-5. Edge kinds: calls, alias, import, use, xref, behaviour implementation.
+4. Exclusions: modules outside the project (behaviours from Elixir, OTP or
+   dependencies, such as `GenServer`, that the topology holds because
+   project modules implement them), left out by default; and modules under
+   project-relative path prefixes, `test/` (test and fixture modules) by
+   default, other prefixes (such as the deprecated subsystem's
+   `lib/giulia/inference/`) entered by the viewer.
+5. Edge kinds, as the topology labels them: `calls`, `depends_on`,
+   `implements`, `references`.
 6. One analysis overlay at a time: heatmap zone, cycles, god modules and
    facades, single implementer, isolated complexity, unprotected hubs, runtime
    hot spots.
@@ -129,8 +135,8 @@ not carried over: they belong to the deprecated local-chat subsystem.
    start an interface and does not need the dependency set.
 3. **The graph canvas as a client hook.** The element is `phx-update="ignore"`
    with a `phx-hook`; Cytoscape.js (or sigma.js, if WebGL is needed for large
-   graphs) owns it and is bundled by the asset step instead of loaded from a
-   CDN.
+   graphs) owns it. Cytoscape.js is vendored and served with the Phoenix and
+   LiveView browser scripts; there is no asset build and no CDN.
    - The view opens on a focus module and its neighbours to a chosen depth,
      sent with `push_event`, not on the whole topology.
    - A node click sends `pushEvent("expand", %{id, depth})`; the LiveView reads
@@ -157,8 +163,8 @@ updates stay hand-written JavaScript.
 
 **Phases.**
 
-1. Panels A, B, D, E and F; graph filters 1–4 and 6.
-2. Panels G, H, I, J, K and L; graph filters 5, 7 and 8.
+1. Panels A, B, D, E and F; graph filters 1–4 and 6. Implemented (build 223).
+2. Panels C, G, H, I, J, K and L; graph filters 5, 7 and 8.
 
 **Done when.** The graph view opens on a focus module, expands on click
 without reloading, and updates after a rescan without a page reload; the

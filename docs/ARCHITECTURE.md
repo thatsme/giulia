@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 222 · v0.3.15 and later unreleased builds · 2026-12-16
+> **Document version**: Build 223 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -89,7 +89,9 @@ loads under TIER 3 — deprecated as of v0.3.8, see Section 18 / Document Histor
 **Monitor** (`giulia-monitor`): A lightweight observer node. Connects to the worker
 via distributed Erlang on startup (AutoConnect GenServer). Its job is runtime
 introspection: periodic BEAM health snapshots, burst detection (spikes in
-reductions/memory), and performance profiling triggered by bursts. It skips
+reductions/memory), and performance profiling triggered by bursts. It also
+serves the monitor interface (`/ui`, Phoenix LiveView; Section 16), which reads
+the worker's index over the same connection. It skips
 EmbeddingServing, SemanticIndex, and all Inference children to save approximately
 200MB of RAM. Memory limit: 2GB.
 
@@ -149,9 +151,10 @@ Giulia.Supervisor (:one_for_one)
 |-- TIER 5: MCP (only started if GIULIA_MCP_KEY is set and not empty)
 |   +-- Giulia.MCP.Server (Anubis StreamableHTTP transport)
 |
-+-- Bandit (HTTP endpoint, skipped in MIX_ENV=test)
-    plug: Giulia.Daemon.Endpoint
-    port: GIULIA_PORT (default 4000)
++-- HTTP endpoint (skipped in MIX_ENV=test), port GIULIA_PORT (default 4000)
+    worker, standalone: Bandit, plug: Giulia.Daemon.Endpoint
+    monitor: Giulia.MonitorWeb.Endpoint (Phoenix; /ui and the LiveView
+             socket, every other path to Giulia.Daemon.Endpoint)
 ```
 
 After the supervisor starts successfully, `Giulia.Monitor.Telemetry.attach/0` hooks
@@ -1182,7 +1185,10 @@ node and shows the worker's index. Two modules on the worker side serve it:
   to call on the worker with `:erpc`: `status/1` (index status and graph
   counts), `neighbourhood/3` (a focus module and the modules within a
   depth of 0 to 3 edges, in either direction, leaving out modules whose
-  project-relative file starts with an excluded prefix), `module_details/2`
+  project-relative file starts with an excluded prefix and, unless asked
+  for, modules outside the project, such as the `GenServer` behaviour the
+  graph holds because project modules implement it), `modules/1` (the
+  project's own modules), `module_details/2`
   (details text, heatmap and change-risk entries, this node's runtime hot
   spots for the module) and `analysis/2` (the result of one analysis and
   the modules it names). It reads through `Daemon.Edge` and the
@@ -1191,6 +1197,39 @@ node and shows the worker's index. Two modules on the worker side serve it:
   Failures are returned as values (missing path, project not ready,
   module not found, depth out of range, unknown analysis), never raised
   across `:erpc`.
+
+### Monitor interface (`/ui`, Build 223)
+
+On the monitor node, `Giulia.MonitorWeb.Endpoint` (Phoenix, Bandit adapter)
+takes the place of the plain Bandit endpoint: it serves `/ui`, the LiveView
+socket (`/live`) and the page assets, and passes every other path to
+`Giulia.Daemon.Endpoint`, so the monitor's REST API is unchanged. Its secrets
+(`secret_key_base`, session and LiveView signing salts) are drawn at each
+boot; open pages reconnect after a restart. There is no asset build: the
+Phoenix and LiveView browser scripts are served from their packages, and
+Cytoscape.js is vendored under `priv/static/ui/vendor/`.
+
+`MonitorWeb.MonitorLive` holds the page. The worker node is
+`Runtime.AutoConnect.target_node/0` (the local node when the daemon runs
+standalone); every read is one `:erpc` call to `Monitor.Panels`, and an
+unreachable worker is shown as an error in the panel. The page subscribes
+to the worker's notices: a recorded event is added to the request feed
+(filtered by project and path prefixes), and a graph-ready notice for the
+project shown reads status, graph and the current analysis again.
+
+Phase 1 panels: project status, request feed, graph canvas, module details
+and analysis lists. The canvas is a client hook (`phx-update="ignore"`) that
+owns a Cytoscape instance. It opens on a focus module and its neighbours to
+the chosen depth; a double-click adds a module's neighbours; test paths (or
+any project-relative prefixes) and modules outside the project are left
+out unless asked for; modules can be grouped by name prefix, a group
+opening on click. `MonitorWeb.GraphView` draws the view
+(grouping, edges following their ends) and computes the patch from what the
+browser holds: per viewer the server keeps the modules and edges loaded and
+the elements sent, and pushes only elements added or changed and the ids
+removed, also after a rescan. One analysis at a time highlights its modules.
+Unresolved calls take seconds to compute, so they are read once per graph
+in the background and shown per module from that result.
 
 
 ## 17. Correctness-Floor Invariants
@@ -1382,6 +1421,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 223 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface (`/ui`, Phoenix LiveView) on the monitor node: `MonitorWeb.Endpoint` replaces the monitor's plain Bandit endpoint and passes the REST API through (Sections 2, 3, 16). |
 | Build 222 (unreleased after v0.3.15) | 2026-12-16 | `Phoenix.PubSub` (`Giulia.PubSub`) in Tier 1 (Section 3). Graph-ready and monitor-event notices across worker and monitor (`Monitor.Notices`), and the panel data of the monitor interface (`Monitor.Panels`) (Section 16). |
 | Build 221 (unreleased after v0.3.15) | 2026-12-15 | Toolchain alignment: the project's declared Elixir/OTP versions compared with the daemon's, in the index status and the `undefined_calls` notes (Section 6). |
 | Build 219 (unreleased after v0.3.15) | 2026-12-15 | Compile lock records its owner (node name and boot token): a node restarted mid-compile takes over its own lock at once (Section 6, Scan Lifecycle). The consistency guard applies only to ready projects, so status and other non-gated endpoints answer during a scan (Section 6, Consistent Answers). |

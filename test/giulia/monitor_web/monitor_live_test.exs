@@ -1,0 +1,237 @@
+defmodule Giulia.MonitorWeb.MonitorLiveTest do
+  @moduledoc """
+  The monitor interface end to end on this node (standing in for the
+  worker): the endpoint still serves the daemon API; the page opens a
+  project on its focus module, expands and selects modules, follows
+  graph-ready notices and recorded events, and shows failures instead
+  of crashing.
+  """
+  use ExUnit.Case, async: false
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias Giulia.Context.Indexer
+  alias Giulia.Monitor.Panels
+
+  @endpoint Giulia.MonitorWeb.Endpoint
+
+  # Hub -> Leaf, Hub -> Other; Other -> Far (two edges from Hub). Leaf
+  # implements GenServer, a module outside the project.
+  @files %{
+    "lib/hub.ex" =>
+      "defmodule LiveFx.Hub do\n  def run, do: {LiveFx.Leaf.run(), LiveFx.Other.run()}\nend\n",
+    "lib/leaf.ex" =>
+      "defmodule LiveFx.Leaf do\n  use GenServer\n  def init(arg), do: {:ok, arg}\n  def run, do: :ok\nend\n",
+    "lib/other.ex" => "defmodule LiveFx.Other do\n  def run, do: LiveFx.Far.run()\nend\n",
+    "lib/far.ex" => "defmodule LiveFx.Far do\n  def run, do: :ok\nend\n"
+  }
+
+  setup_all do
+    project = Path.join(System.tmp_dir!(), "giulia_live_#{System.unique_integer([:positive])}")
+
+    for {rel, source} <- @files do
+      file = Path.join(project, rel)
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, source)
+    end
+
+    File.write!(Path.join(project, "GIULIA.md"), "# fixture\n")
+    :ok = Indexer.scan(project)
+    wait_until(fn -> match?({:ok, _}, Panels.neighbourhood(project, "LiveFx.Hub")) end)
+
+    on_exit(fn -> File.rm_rf!(project) end)
+    %{project: project}
+  end
+
+  setup do
+    start_supervised!({@endpoint, @endpoint.start_options(server: false)})
+    %{conn: build_conn()}
+  end
+
+  test "paths outside /ui reach the daemon API", %{conn: conn} do
+    conn = get(conn, "/health")
+
+    assert conn.status == 200
+    assert %{"status" => "ok"} = Jason.decode!(conn.resp_body)
+  end
+
+  # Protects: the first (HTTP) render reads ?project= from the query string;
+  # live/2 passes params itself and would not notice it unread.
+  test "a plain GET renders the project named in the query", ctx do
+    html = ctx.conn |> get(ui(ctx.project, "LiveFx.Hub")) |> html_response(200)
+
+    assert html =~ "Project status"
+    refute html =~ "Choose a project."
+  end
+
+  test "without a project the page asks for one", %{conn: conn} do
+    {:ok, _view, html} = live(conn, "/ui")
+    assert html =~ "Choose a project."
+  end
+
+  test "a project opens on its focus with the neighbours at depth 1", ctx do
+    {:ok, view, html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    assert html =~ "Project status"
+    assert_push_event(view, "graph:patch", %{nodes: nodes, edges: edges, remove: []})
+    assert node_ids(nodes) == ["LiveFx.Hub", "LiveFx.Leaf", "LiveFx.Other"]
+    assert Enum.find(nodes, &(&1.id == "LiveFx.Hub")).focus
+    assert length(edges) == 2
+  end
+
+  test "a project without a focus opens on one of its modules", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, nil))
+
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+  end
+
+  test "expanding a module sends only what the browser lacks", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+
+    render_hook(view, "expand", %{"id" => "LiveFx.Other"})
+
+    assert_push_event(view, "graph:patch", %{nodes: nodes, remove: []})
+    assert node_ids(nodes) == ["LiveFx.Far"]
+  end
+
+  test "selecting a module shows its details", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    html = render_hook(view, "select", %{"id" => "LiveFx.Leaf"})
+    assert html =~ "LiveFx.Leaf"
+    assert html =~ "Heatmap"
+  end
+
+  test "a module that left the graph is reported, not a crash", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    assert render_hook(view, "select", %{"id" => "LiveFx.Gone"}) =~
+             "LiveFx.Gone is not in the graph."
+
+    assert render_hook(view, "expand", %{"id" => "LiveFx.Gone"}) =~ "is not in the graph"
+  end
+
+  test "an unknown focus is reported and the canvas stays empty", ctx do
+    {:ok, view, html} = live(ctx.conn, ui(ctx.project, "LiveFx.Nope"))
+
+    assert html =~ "LiveFx.Nope is not in the graph."
+    assert_push_event(view, "graph:patch", %{nodes: [], edges: []})
+  end
+
+  test "a project never indexed is reported as not ready", %{conn: conn} do
+    path = "/projects/never_indexed_live_#{System.unique_integer([:positive])}"
+    {:ok, _view, html} = live(conn, ui(path, nil))
+
+    assert html =~ "Not ready"
+  end
+
+  test "depth 0 shows the focus alone; an out-of-range depth is ignored", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+
+    render_change(view, "graph_options", %{
+      "depth" => "0",
+      "exclude" => "test/",
+      "group_depth" => ""
+    })
+
+    assert_push_event(view, "graph:patch", %{nodes: [], remove: removed})
+    assert "LiveFx.Leaf" in removed and "LiveFx.Other" in removed
+    refute "LiveFx.Hub" in removed
+
+    render_change(view, "graph_options", %{
+      "depth" => "-1",
+      "exclude" => "test/",
+      "group_depth" => ""
+    })
+
+    assert_push_event(view, "graph:patch", %{nodes: [], edges: [], remove: []})
+  end
+
+  test "modules outside the project appear only when asked for", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+
+    options = %{"depth" => "2", "exclude" => "test/", "group_depth" => ""}
+    render_change(view, "graph_options", options)
+    assert_push_event(view, "graph:patch", %{nodes: nodes})
+    refute "GenServer" in node_ids(nodes)
+
+    render_change(view, "graph_options", Map.put(options, "external", "true"))
+    assert_push_event(view, "graph:patch", %{nodes: nodes})
+    assert node_ids(nodes) == ["GenServer"]
+
+    render_change(view, "graph_options", Map.put(options, "external", "false"))
+    assert_push_event(view, "graph:patch", %{remove: removed})
+    assert "GenServer" in removed
+  end
+
+  test "a graph-ready notice for the project reads the graph again", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+
+    send(view.pid, {:graph_ready, "/projects/some_other_project"})
+    refute_push_event(view, "graph:patch", %{}, 200)
+
+    send(view.pid, {:graph_ready, ctx.project})
+    assert_push_event(view, "graph:patch", %{nodes: [], edges: [], remove: []})
+  end
+
+  test "an analysis lists its modules and highlights them", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    render_change(view, "analysis", %{"kind" => "dead_code"})
+    html = render_async(view, 30_000)
+
+    assert html =~ "highlighted in the graph"
+    assert_push_event(view, "graph:overlay", %{ids: ids})
+    assert is_list(ids)
+
+    assert render_change(view, "analysis", %{"kind" => "nope"}) =~ "Unknown analysis"
+  end
+
+  test "recorded events appear in the feed, filtered by project and path", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    send(view.pid, {:monitor_event, http_event("/api/knowledge/cycles", ctx.project)})
+    send(view.pid, {:monitor_event, http_event("/api/knowledge/stats", "/projects/elsewhere")})
+    html = render(view)
+
+    assert html =~ "/api/knowledge/cycles"
+    refute html =~ "/api/knowledge/stats"
+
+    render_change(view, "events_filter", %{
+      "only_project" => "true",
+      "hidden" => "/api/knowledge/heat"
+    })
+
+    send(view.pid, {:monitor_event, http_event("/api/knowledge/heatmap", ctx.project)})
+    refute render(view) =~ "/api/knowledge/heatmap"
+  end
+
+  defp http_event(path, project) do
+    %{
+      event: "giulia.http.stop",
+      measurements: %{duration_ms: 3},
+      metadata: %{method: "GET", path: path, status: 200, project: project, resp_body: "{}"},
+      timestamp: DateTime.utc_now()
+    }
+  end
+
+  defp ui(project, nil), do: "/ui?" <> URI.encode_query(%{"project" => project})
+
+  defp ui(project, focus),
+    do: "/ui?" <> URI.encode_query(%{"project" => project, "focus" => focus})
+
+  defp node_ids(nodes), do: nodes |> Enum.map(& &1.id) |> Enum.sort()
+
+  defp wait_until(fun, attempts \\ 600) do
+    cond do
+      fun.() -> :ok
+      attempts > 0 -> Process.sleep(50) && wait_until(fun, attempts - 1)
+      true -> flunk("condition never met")
+    end
+  end
+end

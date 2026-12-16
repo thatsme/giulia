@@ -6,6 +6,30 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — monitor interface at `/ui` (phase 1)
+
+The monitor node (port 4001) serves a Phoenix LiveView page at `/ui` that
+shows one project of the worker: index status, the worker's request feed,
+a dependency graph, module details and analysis lists. The graph opens on a
+focus module and its neighbours to a chosen depth (0–3) instead of the whole
+topology; a double-click adds a module's neighbours, modules under excluded
+path prefixes (`test/` by default) and modules outside the project (such as
+the `GenServer` behaviour) are left out unless asked for, and modules can be
+grouped by name prefix. Selecting a module shows its heatmap and change-risk entries,
+unresolved calls and runtime hot spots. One analysis at a time (cycles, god
+modules, facades, dead code, unprotected hubs, OTP risks, single-implementer
+behaviours, isolated complexity, orphan specs, duplicates, unresolved calls)
+lists its modules and highlights them in the graph. After a scan of the
+project the page updates without a reload, sending the browser only what
+changed. The page reads the worker over Erlang distribution; the monitor does
+not index the projects it shows. `?project=` and `?focus=` select the project
+and the focus module.
+
+The monitor's `/api/...` routes and the existing `/api/monitor` and
+`/api/monitor/graph` pages are unchanged; the worker serves no interface.
+New dependencies: `phoenix`, `phoenix_live_view`, `phoenix_html`,
+`phoenix_pubsub`. No asset build: Cytoscape.js is vendored.
+
 ### Added — the project's Elixir and OTP versions compared with the daemon's
 
 `GET /api/index/status` (and the MCP `index_status` tool) for a project

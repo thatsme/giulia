@@ -59,6 +59,19 @@ defmodule Giulia.Monitor.Panels do
   def max_depth, do: @max_depth
 
   @doc """
+  The projects this node knows, sorted: those with a project context and
+  those with a graph (as `GET /api/projects`, paths only).
+  """
+  @spec projects() :: [String.t()]
+  def projects do
+    Giulia.Core.ContextManager.list_projects()
+    |> Enum.map(& &1.path)
+    |> Enum.concat(Store.list_projects())
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  @doc """
   Panel A: the index status of the project (as `GET /api/index/status`)
   and, when the project is ready, its graph counts (as
   `GET /api/knowledge/stats`; `nil` otherwise).
@@ -77,6 +90,22 @@ defmodule Giulia.Monitor.Panels do
   end
 
   @doc """
+  The project's own modules (those with a file in the project), sorted, to
+  choose a focus from.
+  """
+  @spec modules(String.t() | nil) :: {:ok, [String.t()]} | failure()
+  def modules(raw_path) do
+    with {:ok, path} <- resolve(raw_path) do
+      guarded("GET /api/knowledge/heatmap", raw_path, fn ->
+        own =
+          for {module, file} <- module_files(path), file != nil, do: module
+
+        {:ok, Enum.sort(own)}
+      end)
+    end
+  end
+
+  @doc """
   Panel D: `focus` and the modules within `depth` edges of it, in either
   direction.
 
@@ -85,11 +114,17 @@ defmodule Giulia.Monitor.Panels do
     * `:depth` (default 1, 0..3);
     * `:exclude` — project-relative path prefixes (e.g. `"test/"`); a
       module whose file starts with one of them is left out, and the walk
-      does not pass through it. `focus` itself is always included.
+      does not pass through it;
+    * `:include_external` (default `false`) — whether modules outside the
+      project (behaviours from Elixir, OTP or a dependency that the graph
+      holds because project modules implement them) are kept.
+
+  `focus` itself is always included.
 
   Nodes carry the topology fields (`id`, `label`, `score`, `zone`,
   `fan_in`, `fan_out`, `complexity`, `has_test`), the project-relative
-  `file` (`nil` for a module without one) and `distance` from `focus`.
+  `file` (`nil` for a module outside the project) and `distance` from
+  `focus`.
   Edges are every edge with at least one end among the nodes, so a client
   can connect new nodes to those it already shows; it keeps those whose
   two ends it shows.
@@ -99,19 +134,26 @@ defmodule Giulia.Monitor.Panels do
   def neighbourhood(raw_path, focus, opts \\ []) do
     depth = Keyword.get(opts, :depth, 1)
     exclude = Keyword.get(opts, :exclude, [])
+    external = Keyword.get(opts, :include_external, false)
 
     with :ok <- check_depth(depth),
          {:ok, path} <- resolve(raw_path) do
       guarded("GET /api/knowledge/topology", raw_path, fn ->
-        read_neighbourhood(path, focus, depth, exclude)
+        read_neighbourhood(path, focus, depth, &left_out?(&1, exclude, external))
       end)
     end
   end
 
+  # A module outside the project has no project file.
+  defp left_out?(nil, _prefixes, external), do: not external
+
+  defp left_out?(file, prefixes, _external),
+    do: Enum.any?(prefixes, &String.starts_with?(file, &1))
+
   defp check_depth(depth) when is_integer(depth) and depth in 0..@max_depth, do: :ok
   defp check_depth(depth), do: {:error, {:invalid_depth, depth}}
 
-  defp read_neighbourhood(path, focus, depth, exclude) do
+  defp read_neighbourhood(path, focus, depth, left_out?) do
     {:ok, view} = Store.topology_view(path)
     files = module_files(path)
     nodes = Map.new(view.nodes, fn %{data: data} -> {data.id, data} end)
@@ -122,7 +164,7 @@ defmodule Giulia.Monitor.Panels do
       kept =
         nodes
         |> Map.keys()
-        |> Enum.reject(&(&1 != focus and excluded?(files[&1], exclude)))
+        |> Enum.reject(&(&1 != focus and left_out?.(files[&1])))
         |> MapSet.new()
 
       distances = walk(focus, depth, adjacency(edges, kept))
@@ -146,17 +188,18 @@ defmodule Giulia.Monitor.Panels do
     end
   end
 
-  # module => project-relative file (nil when the heatmap has none)
+  # module => project-relative file; nil for a module outside the project
+  # (the heatmap gives those no file, or "unknown")
   defp module_files(path) do
     {:ok, heatmap} = Store.heatmap(path)
     Map.new(heatmap.modules, fn m -> {m.module, relative(m[:file], path)} end)
   end
 
-  defp relative(nil, _path), do: nil
-  defp relative(file, path), do: Path.relative_to(file, path)
+  defp relative(file, path) when is_binary(file) do
+    if String.starts_with?(file, path <> "/"), do: Path.relative_to(file, path)
+  end
 
-  defp excluded?(nil, _prefixes), do: false
-  defp excluded?(file, prefixes), do: Enum.any?(prefixes, &String.starts_with?(file, &1))
+  defp relative(_file, _path), do: nil
 
   defp adjacency(edges, kept) do
     Enum.reduce(edges, %{}, fn %{source: s, target: t}, acc ->

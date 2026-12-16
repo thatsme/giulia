@@ -1,0 +1,307 @@
+defmodule Giulia.MonitorWeb.PanelComponents do
+  @moduledoc """
+  Markup of the monitor interface panels. Each component renders the data
+  `Giulia.MonitorWeb.MonitorLive` holds; none reads anything itself.
+  """
+
+  use Phoenix.Component
+
+  @doc "Page header: project choice and the node the data comes from."
+  attr(:projects, :list, required: true)
+  attr(:project, :string, default: nil)
+  attr(:worker, :atom, required: true)
+  attr(:error, :any, default: nil)
+
+  @spec header(map()) :: Phoenix.LiveView.Rendered.t()
+  def header(assigns) do
+    ~H"""
+    <header class="top">
+      <strong>Giulia monitor</strong>
+      <form id="project-form" phx-change="project">
+        <select name="project">
+          <option value="">— project —</option>
+          <option :for={p <- @projects} value={p} selected={p == @project}>{p}</option>
+        </select>
+      </form>
+      <span class="muted">data from {@worker}</span>
+      <a href="/api/monitor" class="muted">request monitor</a>
+      <a href="/api/monitor/graph" class="muted">graph explorer</a>
+      <span :if={@error} class="error">{format_error(@error)}</span>
+    </header>
+    """
+  end
+
+  @doc "Panel A: index status and graph counts."
+  attr(:status, :map, default: nil)
+
+  @spec status_panel(map()) :: Phoenix.LiveView.Rendered.t()
+  def status_panel(assigns) do
+    ~H"""
+    <section class="panel status">
+      <h2>Project status</h2>
+      <dl :if={@status}>
+        <dt>Index</dt>
+        <dd>{@status.status[:status]} · {@status.status[:file_count]} files</dd>
+        <dt>Last scan</dt>
+        <dd>{@status.status[:last_scan] || "never"}</dd>
+        <dt>Cache</dt>
+        <dd>{@status.status[:cache_status]} · Merkle {@status.status[:merkle_root] || "–"}</dd>
+        <dt>Freshness</dt>
+        <dd>{freshness(@status.status[:freshness])}</dd>
+        <dt>Compile</dt>
+        <dd>{get_in(@status.status, [:compile, :status]) || "–"}</dd>
+        <dt>Toolchain</dt>
+        <dd>
+          <span :if={mismatches(@status.status) == []}>matches the daemon</span>
+          <span :for={m <- mismatches(@status.status)} class="warn">{m}</span>
+        </dd>
+        <dt>Graph</dt>
+        <dd>{graph_counts(@status.stats)}</dd>
+      </dl>
+    </section>
+    """
+  end
+
+  @doc "Panel D: graph options and the canvas (owned by the `Graph` hook)."
+  attr(:focus, :string, default: nil)
+  attr(:depth, :integer, required: true)
+  attr(:max_depth, :integer, required: true)
+  attr(:exclude, :string, required: true)
+  attr(:external, :boolean, required: true)
+  attr(:group_depth, :integer, default: nil)
+  attr(:modules, :list, required: true)
+  attr(:error, :any, default: nil)
+
+  @spec graph_panel(map()) :: Phoenix.LiveView.Rendered.t()
+  def graph_panel(assigns) do
+    ~H"""
+    <section class="panel graph">
+      <h2>Graph</h2>
+      <form id="focus-form" phx-submit="focus" class="row">
+        <input name="module" list="modules" value={@focus} placeholder="focus module" />
+        <datalist id="modules"><option :for={m <- @modules} value={m} /></datalist>
+        <button type="submit">Focus</button>
+        <button type="button" phx-click="reset_graph">Reset</button>
+      </form>
+      <form id="graph-options" phx-change="graph_options" class="row">
+        <label>
+          Depth
+          <select name="depth">
+            <option :for={d <- 0..@max_depth} value={d} selected={d == @depth}>{d}</option>
+          </select>
+        </label>
+        <label>
+          Exclude paths <input name="exclude" value={@exclude} phx-debounce="500" />
+        </label>
+        <label>
+          <input type="hidden" name="external" value="false" />
+          <input type="checkbox" name="external" value="true" checked={@external} />
+          modules outside the project
+        </label>
+        <label>
+          Group by namespace
+          <select name="group_depth">
+            <option value="" selected={@group_depth == nil}>off</option>
+            <option :for={d <- 1..4} value={d} selected={d == @group_depth}>{d} segments</option>
+          </select>
+        </label>
+      </form>
+      <p :if={@error} class="error">{format_error(@error)}</p>
+      <p class="muted">Click: details (a group opens). Double-click: add its neighbours.</p>
+      <div id="graph" class="canvas" phx-hook="Graph" phx-update="ignore"></div>
+    </section>
+    """
+  end
+
+  @doc "Panel E: the selected module."
+  attr(:details, :any, default: nil)
+  attr(:unresolved, :any, default: nil)
+
+  @spec details_panel(map()) :: Phoenix.LiveView.Rendered.t()
+  def details_panel(assigns) do
+    ~H"""
+    <section class="panel details">
+      <h2>Module</h2>
+      <p :if={@details == nil} class="muted">Click a module in the graph.</p>
+      <p :if={match?({:error, _}, @details) or match?({:not_ready, _}, @details)} class="error">
+        {format_error(@details)}
+      </p>
+      <.module_body :if={match?({:ok, _}, @details)} d={elem(@details, 1)} unresolved={@unresolved} />
+    </section>
+    """
+  end
+
+  attr(:d, :map, required: true)
+  attr(:unresolved, :any, default: nil)
+
+  defp module_body(assigns) do
+    ~H"""
+    <div>
+        <h3>{@d.module}</h3>
+        <dl>
+          <dt>Heatmap</dt>
+          <dd><span class={"zone #{@d.heatmap.zone}"}>{@d.heatmap.zone}</span> score {@d.heatmap.score}</dd>
+          <dt>Breakdown</dt>
+          <dd>{breakdown(@d.heatmap[:breakdown])}</dd>
+          <dt>Change risk</dt>
+          <dd>{change_risk(@d.change_risk)}</dd>
+          <dt>Unresolved calls</dt>
+          <dd>{unresolved(@unresolved, @d.heatmap[:file])}</dd>
+          <dt>Runtime hot spots</dt>
+          <dd>
+            <span :if={@d.hot_spots == []} class="muted">none on the worker</span>
+            <span :for={s <- @d.hot_spots}>
+              {s[:reductions_pct]}% reductions · {s[:memory_kb]} KB · queue {s[:message_queue]}
+            </span>
+          </dd>
+        </dl>
+        <details>
+          <summary>Index details</summary>
+          <pre>{@d.details}</pre>
+        </details>
+    </div>
+    """
+  end
+
+  @doc "Panel F: one analysis at a time, its modules, and the overlay."
+  attr(:kinds, :list, required: true)
+  attr(:kind, :atom, default: nil)
+  attr(:analysis, :any, default: nil)
+
+  @spec analysis_panel(map()) :: Phoenix.LiveView.Rendered.t()
+  def analysis_panel(assigns) do
+    ~H"""
+    <section class="panel analysis">
+      <h2>Analysis</h2>
+      <form id="analysis-form" phx-change="analysis" class="row">
+        <select name="kind">
+          <option value="" selected={@kind == nil}>— choose —</option>
+          <option :for={k <- @kinds} value={k} selected={k == @kind}>{label(k)}</option>
+        </select>
+        <button :if={@kind} type="button" phx-click="clear_analysis">Clear</button>
+      </form>
+      <p :if={@analysis == :loading} class="muted">Computing…</p>
+      <p :if={match?({:error, _}, @analysis) or match?({:not_ready, _}, @analysis)} class="error">
+        {format_error(@analysis)}
+      </p>
+      <.analysis_body :if={match?({:ok, _}, @analysis)} a={elem(@analysis, 1)} />
+    </section>
+    """
+  end
+
+  attr(:a, :map, required: true)
+
+  defp analysis_body(assigns) do
+    ~H"""
+    <div>
+      <p>{length(@a.modules)} modules, highlighted in the graph. Click one to focus it.</p>
+      <ul class="modules">
+        <li :for={m <- @a.modules}>
+          <a href="#" phx-click="focus" phx-value-module={m}>{m}</a>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  @doc "Panel B: the worker's request feed, newest first."
+  attr(:events, :any, required: true)
+  attr(:only_project, :boolean, required: true)
+  attr(:hidden, :string, required: true)
+
+  @spec events_panel(map()) :: Phoenix.LiveView.Rendered.t()
+  def events_panel(assigns) do
+    ~H"""
+    <section class="panel events">
+      <h2>Requests</h2>
+      <form id="events-filter" phx-change="events_filter" class="row">
+        <input type="hidden" name="only_project" value="false" />
+        <label>
+          <input type="checkbox" name="only_project" value="true" checked={@only_project} />
+          this project only
+        </label>
+        <label>
+          Hide paths <input name="hidden" value={@hidden} placeholder="/api/index/status, …" phx-debounce="500" />
+        </label>
+      </form>
+      <ol id="events" phx-update="stream" class="feed">
+        <li :for={{dom_id, e} <- @events} id={dom_id}>
+          <details>
+            <summary>
+              <span class="muted">{time(e.at)}</span>
+              <span :if={e.method}>{e.method} {e.path}</span>
+              <span :if={!e.method}>{e.event}</span>
+              <span :if={e.status} class={status_class(e.status)}>{e.status}</span>
+              <span :if={e.duration_ms} class="muted">{e.duration_ms} ms</span>
+            </summary>
+            <pre :if={e.body}>{e.body}</pre>
+          </details>
+        </li>
+      </ol>
+    </section>
+    """
+  end
+
+  # ---------------------------------------------------------------------------
+  # Formatting
+  # ---------------------------------------------------------------------------
+
+  @doc "One line for each failure a panel can show."
+  @spec format_error(term()) :: String.t()
+  def format_error({:error, :missing_path}), do: "No project chosen."
+  def format_error({:not_ready, %{reason: reason}}), do: "Not ready: #{reason}"
+  def format_error({:error, {:not_found, module}}), do: "#{module} is not in the graph."
+
+  def format_error({:error, {:invalid_depth, depth}}),
+    do: "Depth #{inspect(depth)} is out of range."
+
+  def format_error({:error, {:unknown_analysis, kind}}), do: "Unknown analysis #{inspect(kind)}."
+
+  def format_error({:error, {:worker_unreachable, reason}}),
+    do: "The worker cannot be reached (#{inspect(reason)})."
+
+  def format_error({:error, {:analysis_crashed, reason}}),
+    do: "The analysis failed: #{inspect(reason)}"
+
+  def format_error({:error, message}) when is_binary(message), do: message
+  def format_error(other), do: inspect(other)
+
+  defp freshness(nil), do: "–"
+
+  defp freshness(f) do
+    base = if f[:stale] in [nil, 0], do: "current", else: "#{f[:stale]} files behind"
+    if f[:refreshing], do: base <> " · refreshing", else: base
+  end
+
+  defp mismatches(status), do: get_in(status, [:toolchain, :mismatches]) || []
+
+  defp graph_counts(nil), do: "–"
+
+  defp graph_counts(stats),
+    do: "#{stats[:vertices]} vertices · #{stats[:edges]} edges · #{stats[:components]} components"
+
+  defp breakdown(nil), do: "–"
+  defp breakdown(b), do: Enum.map_join(b, " · ", fn {k, v} -> "#{k} #{v}" end)
+
+  defp change_risk(nil), do: "not among the ranked modules"
+  defp change_risk(risk), do: "score #{risk.score} · #{breakdown(risk[:breakdown])}"
+
+  defp unresolved(:loading, _file), do: "computing…"
+  defp unresolved(nil, _file), do: "–"
+  defp unresolved({:ok, by_file}, file), do: unresolved_count(Map.get(by_file, file, []))
+  defp unresolved(error, _file), do: format_error(error)
+
+  defp unresolved_count([]), do: "none"
+
+  defp unresolved_count(findings),
+    do: Enum.map_join(findings, "; ", fn f -> "#{f.call} line #{f.line}: #{f.reason}" end)
+
+  defp label(kind), do: kind |> Atom.to_string() |> String.replace("_", " ")
+
+  defp time(%DateTime{} = at), do: Calendar.strftime(at, "%H:%M:%S")
+  defp time(_other), do: ""
+
+  defp status_class(status) when status >= 500, do: "error"
+  defp status_class(status) when status >= 400, do: "warn"
+  defp status_class(_status), do: "ok"
+end

@@ -11,12 +11,15 @@ defmodule Giulia.Monitor.PanelsTest do
   alias Giulia.Monitor.{Notices, Panels}
 
   # A -> B -> C -> A is a cycle; D depends on nothing; the module in
-  # test/ depends on A.
+  # test/ depends on A; S implements GenServer, a module outside the
+  # project.
   @files %{
     "lib/a.ex" => "defmodule PanelsFx.A do\n  def run, do: PanelsFx.B.run()\nend\n",
     "lib/b.ex" => "defmodule PanelsFx.B do\n  def run, do: PanelsFx.C.run()\nend\n",
     "lib/c.ex" => "defmodule PanelsFx.C do\n  def run, do: PanelsFx.A.run()\nend\n",
     "lib/d.ex" => "defmodule PanelsFx.D do\n  def alone, do: :ok\nend\n",
+    "lib/s.ex" =>
+      "defmodule PanelsFx.S do\n  use GenServer\n  def init(arg), do: {:ok, arg}\nend\n",
     "test/support/t.ex" => "defmodule PanelsFx.T do\n  def go, do: PanelsFx.A.run()\nend\n"
   }
 
@@ -73,6 +76,20 @@ defmodule Giulia.Monitor.PanelsTest do
                Panels.neighbourhood(p, "PanelsFx.A")
     end
 
+    test "modules outside the project are left out unless asked for", %{project: p} do
+      {:ok, view} = Panels.neighbourhood(p, "PanelsFx.S")
+      assert distances(view) == %{"PanelsFx.S" => 0}
+
+      {:ok, with_external} = Panels.neighbourhood(p, "PanelsFx.S", include_external: true)
+      assert %{"GenServer" => 1} = distances(with_external)
+      assert Enum.find(with_external.nodes, &(&1.id == "GenServer")).file == nil
+    end
+
+    test "a module outside the project can still be the focus", %{project: p} do
+      {:ok, view} = Panels.neighbourhood(p, "GenServer")
+      assert distances(view) == %{"GenServer" => 0, "PanelsFx.S" => 1}
+    end
+
     test "a module with no edges is answered alone", %{project: p} do
       {:ok, view} = Panels.neighbourhood(p, "PanelsFx.D", depth: 3)
 
@@ -98,6 +115,18 @@ defmodule Giulia.Monitor.PanelsTest do
 
       assert {:not_ready, %{state: :not_indexed}} =
                Panels.neighbourhood(never_indexed(), "PanelsFx.A")
+    end
+  end
+
+  describe "modules/1" do
+    test "lists the project's own modules only", %{project: p} do
+      assert Panels.modules(p) ==
+               {:ok, ~w(PanelsFx.A PanelsFx.B PanelsFx.C PanelsFx.D PanelsFx.S PanelsFx.T)}
+    end
+
+    test "no path, or a project never indexed, is reported as such" do
+      assert Panels.modules(nil) == {:error, :missing_path}
+      assert {:not_ready, _} = Panels.modules(never_indexed())
     end
   end
 
