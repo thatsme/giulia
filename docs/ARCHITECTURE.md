@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 237 · v0.3.15 and later unreleased builds · 2026-12-16
+> **Document version**: Build 238 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -29,7 +29,7 @@ memory across invocations.
  +-----------------------------+
  |   giulia-worker  :4000      |
  |   (Bandit + Plug.Router)    |
- |   93 API endpoints          |
+ |   91 API endpoints          |
  |   MCP server (/mcp)         |
  +-----------------------------+
 ```
@@ -60,7 +60,7 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 |  | - Semantic search           |    | - Burst detection         | |
 |  | - EmbeddingServing          |    | - High-frequency runtime  | |
 |  | - Inference engine          |    |   snapshots               | |
-|  | - 93 API endpoints          |    | - Performance profiling   | |
+|  | - 91 API endpoints          |    | - Performance profiling   | |
 |  | - MCP server (80 tools)     |    |                           | |
 |  | - CubDB persistence         |    | Skips:                    | |
 |  | - ArcadeDB L3 snapshots     |    |  EmbeddingServing (~90MB) | |
@@ -853,7 +853,7 @@ directly as structured tool calls, without constructing HTTP requests.
 | Module | Responsibility |
 |--------|---------------|
 | `MCP.Server` | Anubis MCP server — handles `tools/call`, `tools/list`, `resources/read` |
-| `MCP.ToolSchema` | Auto-generates 80 MCP tool definitions from `@skill` annotations on sub-routers (83 skills minus 3 non-MCP-compatible monitor endpoints: `GET /api/monitor` and `GET /api/monitor/graph` are HTML dashboards, `GET /api/monitor/stream` is an SSE event stream) |
+| `MCP.ToolSchema` | Auto-generates 80 MCP tool definitions from `@skill` annotations on sub-routers (81 skills minus `GET /api/monitor/stream`, an SSE event stream and so not MCP-compatible) |
 | `MCP.ResourceProvider` | 5 resource templates (`giulia://projects/`, `giulia://modules/`, `giulia://graph/`, `giulia://skills/`, `giulia://status`) |
 | `Daemon.Plugs.McpAuth` | Bearer token authentication via `GIULIA_MCP_KEY` env var (constant-time comparison) |
 | `Daemon.Plugs.McpForward` | Runtime forwarder to Anubis StreamableHTTP transport (defers init to avoid persistent_term race) |
@@ -1022,7 +1022,7 @@ Sub-routers and their domains:
 | /api/search         | Routers.Search         | 3      | Text search, semantic search, semantic status |
 | /api/transaction    | Routers.Transaction    | 3      | Transactional file operations       |
 | /api/approval       | Routers.Approval       | 2      | Interactive consent gate            |
-| /api/monitor        | Routers.Monitor        | 7      | Dashboard, Graph Explorer, SSE stream, history, observe start/stop/status |
+| /api/monitor        | Routers.Monitor        | 5      | SSE stream, history, observe start/stop/status |
 | /api/discovery      | Routers.Discovery      | 5      | Skill introspection, search, report rules, client documentation |
 | *(core endpoint)*   | Endpoint               | 11     | health, command, ping, status, projects, init, debug, trace, approvals, favicon |
 
@@ -1138,54 +1138,22 @@ This prevents the LLM from requesting reads of `/etc/passwd`, `~/.ssh/config`, o
 any file outside the project boundary, regardless of how the path is constructed.
 
 
-## 16. Visual Dashboards (Build 95, 151, 152)
+## 16. Visual Dashboards (Build 95, 151, 152, 222–238)
 
-Giulia ships two browser-based dashboards, both served as static HTML from the
-daemon's `/api/monitor` prefix.
+The browser interface is the monitor node's `/ui` (below). The static pages
+that preceded it, the Logic Monitor (`/api/monitor`) and the Graph Explorer
+(`/api/monitor/graph`), were removed in build 238, once `/ui` covered their
+views.
 
-### Logic Monitor (`/api/monitor`)
+### Request events
 
-Real-time telemetry dashboard. Every HTTP request, inference step, LLM call, and
-tool execution emits a `:telemetry` event, captured by `Monitor.Telemetry` handlers
-and pushed to `Monitor.Store` (a rolling 50-event buffer with SSE pub/sub).
-
-Features:
-- **SSE streaming**: live event feed via `/api/monitor/stream`
-- **Category filters**: API, OODA, LLM, TOOL — toggle visibility per event type
-- **Project scoping**: dropdown auto-populated from events, filters by project path
-- **Endpoint exclusion**: right-click to exclude noisy paths (persisted in localStorage)
-- **Response panel**: click any API event to see its JSON response body
-- **Think Stream**: real-time display of LLM `<think>` blocks during inference
-- **Cache/Graph panels**: live project health (Merkle root, graph stats, top hubs)
-- **Scans panel**: scan event history with warm/cold/incremental badges
-
-Events carry a `project` field (extracted from HTTP `?path=` params via PathMapper,
-or from inference metadata). This enables per-project filtering when multiple
-codebases are being analyzed concurrently.
-
-### Graph Explorer (`/api/monitor/graph`)
-
-Interactive dependency graph visualization powered by Cytoscape.js (loaded from CDN).
-Data source: `GET /api/knowledge/topology` returns the full module graph in
-Cytoscape-ready format (nodes with heatmap scores/centrality, edges with labels).
-
-Four view modes:
-- **Dependency**: full module topology, nodes colored by heatmap zone, sized by fan-in
-- **Heatmap**: emphasizes red/yellow modules, dims healthy green nodes
-- **Blast Radius**: click any module to highlight depth-1 (orange) and depth-2 (blue) impact
-- **Hub Map**: highlights high-degree modules, dims low-degree periphery
-
-Layout options: force-directed (cose), hierarchical (breadthfirst), circle, concentric.
-Click any node for a details panel showing score, zone, fan-in/out, complexity, and
-test status. Hover to highlight connected edges.
-
-The topology endpoint combines data from three sources in a single call:
-1. `Knowledge.Store.all_dependencies/1` — edge list with labels
-2. `Knowledge.Store.heatmap/1` — per-module scores and zones
-3. `Knowledge.Store.find_fan_in_out/1` — centrality data
-
-Both dashboards share a navigation bar for switching between Monitor and Graph
-Explorer views.
+Every HTTP request emits a `:telemetry` event, captured by `Monitor.Telemetry`
+handlers and pushed to `Monitor.Store`, a rolling 50-event buffer with
+subscribers. Events carry a `project` field (extracted from HTTP `?path=`
+params via PathMapper), so they can be filtered per project. The buffer is
+served as `GET /api/monitor/history` and streamed as Server-Sent Events by
+`GET /api/monitor/stream`; the monitor interface's request page reads it over
+distribution (`Monitor.Notices`, below).
 
 ### Notices and panel data for the monitor interface (Build 222)
 
@@ -1479,6 +1447,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 238 (unreleased after v0.3.15) | 2026-12-16 | Static pages `/api/monitor` and `/api/monitor/graph` removed; Section 16 describes the request events and the monitor interface; endpoint counts 91 REST, 81 skills, 80 MCP tools (Sections 1, 2, 10, 12, 16). |
 | Build 237 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: storage page `/ui/storage` (`StorageLive`, `Monitor.Storage`) (Section 16). |
 | Build 236 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: runtime page `/ui/runtime` (`RuntimeLive`): worker health, burst profiles, connection and observation (Section 16). |
 | Build 235 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: supervision tree panel (`Monitor.Panels.supervision/1`) (Section 16). |

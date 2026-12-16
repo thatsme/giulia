@@ -2566,7 +2566,7 @@ curl "http://localhost:4000/api/knowledge/verify_l3?path=/projects/Giulia&sample
 
 ### GET /api/knowledge/topology
 
-Full module dependency graph in Cytoscape.js-ready format. Returns nodes with heatmap scores, centrality (fan-in/fan-out), complexity breakdown, and edges with dependency labels. Designed for direct consumption by the Graph Explorer visualization.
+Full module dependency graph in Cytoscape.js-ready format. Returns nodes with heatmap scores, centrality (fan-in/fan-out), complexity breakdown, and edges with dependency labels. Ready to load into Cytoscape.js.
 
 **Parameters (query string):**
 
@@ -4206,7 +4206,7 @@ curl http://localhost:4000/api/approval/abc123
 
 ## Monitor
 
-Logic Monitor dashboard and telemetry streaming. Managed by `Giulia.Daemon.Routers.Monitor`.
+The monitor interface (`/ui`, on the monitor node), the request event feed and observation sessions. The `/api/monitor/*` routes are managed by `Giulia.Daemon.Routers.Monitor`.
 
 ### GET /ui (monitor node, port 4001)
 
@@ -4298,40 +4298,6 @@ asks to confirm first.
 **Parameters (query):** `project` (optional; without it the page asks for one).
 
 **Response:** HTML page (LiveView).
-
----
-
-### GET /api/monitor
-
-Serve the Logic Monitor HTML dashboard. Opens in a browser for real-time inference telemetry visualization.
-
-**Parameters:** None.
-
-**Example:**
-
-```bash
-curl http://localhost:4000/api/monitor
-# Or open in browser: http://localhost:4000/api/monitor
-```
-
-**Response:** HTML page (not JSON).
-
----
-
-### GET /api/monitor/graph
-
-Serve the Graph Explorer HTML page. Interactive dependency graph visualization powered by Cytoscape.js. Fetches data from `/api/knowledge/topology` and provides four view modes: Dependency, Heatmap, Blast Radius, and Hub Map.
-
-**Parameters:** None.
-
-**Example:**
-
-```bash
-# Open in browser
-http://localhost:4000/api/monitor/graph
-```
-
-**Response:** HTML page (not JSON).
 
 ---
 
@@ -4800,7 +4766,7 @@ The MCP server only starts if `GIULIA_MCP_KEY` is set to a non-empty value. With
 
 ### How It Works
 
-The 83 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus 3 HTML/SSE endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 80 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
+The 81 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint (see [Excluded Endpoints](#excluded-endpoints) below) — 80 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
 
 **Tool naming convention** — endpoint path maps to tool name:
 
@@ -4854,9 +4820,9 @@ Five resource templates are available via the `giulia://` URI scheme:
 
 ### Excluded Endpoints
 
-HTML pages (`/api/monitor`, `/api/monitor/graph`) and SSE streams (`/api/monitor/stream`) are excluded from MCP — they are not compatible with the tool call/response model.
+The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model.
 
-The gap between the 93 REST endpoints and the 80 MCP tools is the 10 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus these 3 HTML/SSE endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
+The gap between the 91 REST endpoints and the 80 MCP tools is the 10 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
 
 ---
 
@@ -4872,9 +4838,9 @@ The gap between the 93 REST endpoints and the 80 MCP tools is the 10 core endpoi
 | Search       | 3     | `/api/search/*`       |
 | Transaction  | 3     | `/api/transaction/*`  |
 | Approval     | 2     | `/api/approval/*`     |
-| Monitor      | 7     | `/api/monitor/*`      |
+| Monitor      | 5     | `/api/monitor/*`      |
 | Discovery    | 5     | `/api/discovery/*`    |
 | MCP          | 80    | `/mcp` (tools) + `giulia://` (resources) |
-| **Total**    | **93 REST + 80 MCP tools** |                |
+| **Total**    | **91 REST + 80 MCP tools** |                |
 
-Note: The 93 REST total includes 10 core endpoints defined in the Endpoint module. The 9 sub-routers contribute 83 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 80 MCP tools are auto-generated from these same skills (minus 3 HTML/SSE endpoints; core endpoints are not exposed via MCP).
+Note: The 91 REST total includes 10 core endpoints defined in the Endpoint module. The 9 sub-routers contribute 81 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 80 MCP tools are auto-generated from these same skills (minus the SSE endpoint; core endpoints are not exposed via MCP).

@@ -53,8 +53,6 @@ defmodule Giulia.MonitorWeb.PanelComponents do
         </select>
       </form>
       <span class="muted">data from {@worker}</span>
-      <a href="/api/monitor" class="muted">old request monitor</a>
-      <a href="/api/monitor/graph" class="muted">old graph explorer</a>
       <span :if={@error} class="error">{format_error(@error)}</span>
     </header>
     """

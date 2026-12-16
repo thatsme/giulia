@@ -1,6 +1,8 @@
 defmodule Giulia.Daemon.Routers.Monitor do
   @moduledoc """
-  Routes for the Logic Monitor dashboard and SSE stream.
+  Routes of the request event feed (SSE stream and history) and of the
+  observation sessions. The browser interface is the monitor node's `/ui`
+  (`Giulia.MonitorWeb`).
 
   Forwarded from `/api/monitor` — paths here are relative to that prefix.
 
@@ -10,34 +12,6 @@ defmodule Giulia.Daemon.Routers.Monitor do
   use Giulia.Daemon.SkillRouter
 
   @sse_timeout 600_000
-
-  # -------------------------------------------------------------------
-  # GET /api/monitor — Serve the dashboard HTML
-  # -------------------------------------------------------------------
-  @skill %{
-    intent: "Open the Logic Monitor dashboard (real-time inference telemetry)",
-    endpoint: "GET /api/monitor",
-    params: %{},
-    returns: "HTML dashboard page",
-    category: "monitor"
-  }
-  get "/" do
-    serve_static(conn, "monitor.html")
-  end
-
-  # -------------------------------------------------------------------
-  # GET /api/monitor/graph — Graph Explorer visualization
-  # -------------------------------------------------------------------
-  @skill %{
-    intent: "Open the Graph Explorer (interactive dependency visualization with Cytoscape.js)",
-    endpoint: "GET /api/monitor/graph",
-    params: %{},
-    returns: "HTML graph visualization page",
-    category: "monitor"
-  }
-  get "/graph" do
-    serve_static(conn, "graph.html")
-  end
 
   # -------------------------------------------------------------------
   # GET /api/monitor/stream — SSE endpoint for real-time events
@@ -200,27 +174,6 @@ defmodule Giulia.Daemon.Routers.Monitor do
   defp safe_encode(data) when is_pid(data), do: inspect(data)
   defp safe_encode(data) when is_reference(data), do: inspect(data)
   defp safe_encode(data), do: data
-
-  defp serve_static(conn, filename) do
-    html_path = Application.app_dir(:giulia, "priv/static/#{filename}")
-
-    case File.read(html_path) do
-      {:ok, html} ->
-        # These dashboards are live tools read straight off disk and rebuilt
-        # with the image. Without an explicit directive the browser applies
-        # heuristic caching and can serve a stale page indefinitely — there is
-        # no ETag or Last-Modified here to revalidate against. A cached
-        # dashboard is worse than a broken one: it renders a plausible view of
-        # data that no longer exists.
-        conn
-        |> put_resp_content_type("text/html")
-        |> put_resp_header("cache-control", "no-store, must-revalidate")
-        |> send_resp(200, html)
-
-      {:error, _} ->
-        send_json(conn, 500, %{error: "#{filename} not found"})
-    end
-  end
 
   defp safe_encode_value(v) when is_pid(v), do: inspect(v)
   defp safe_encode_value(v) when is_reference(v), do: inspect(v)

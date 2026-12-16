@@ -6,6 +6,16 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Removed — the static Logic Monitor and Graph Explorer pages
+
+`GET /api/monitor` and `GET /api/monitor/graph`, and their pages
+`priv/static/monitor.html` and `priv/static/graph.html`, are removed: the
+monitor interface at `/ui` on the monitor node covers their views. The
+request event stream and history (`GET /api/monitor/stream`,
+`GET /api/monitor/history`) and the observation endpoints
+(`/api/monitor/observe/*`) are unchanged. The daemon now has 91 REST
+endpoints and 81 skills; the MCP tools are still 80 (neither page was one).
+
 ### Added — runtime and storage pages in the monitor interface
 
 `/ui/runtime` shows the worker's pulse (memory, processes, run queue, ETS,

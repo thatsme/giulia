@@ -78,7 +78,7 @@ filters by edge kind, minimum fan-in and fan-out and a node cap; scan
 history; the supervision tree; `/ui/runtime` (worker health, burst
 profiles, connection and observation); `/ui/storage` (cache checks and
 compaction). The static pages `/api/monitor` and `/api/monitor/graph`
-remain.
+were removed in build 238.
 
 **Problem.** The monitor's interface is two hand-written static pages,
 `priv/static/monitor.html` and `priv/static/graph.html`, served by the Plug
