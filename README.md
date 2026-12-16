@@ -2,9 +2,7 @@
 
 > **Build 210** · v0.3.15 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-15 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
-![Giulia Logic Monitor](docs/screenshot/giulia_monitor.jpg)
-
-![Giulia Blast Radius](docs/screenshot/blast_radius.jpg)
+![Giulia monitor interface: project status, dependency graph around a focus module, module details and an analysis highlighted in the graph](docs/screenshot/new_monitor_01.png)
 
 > **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM in production, never edits your source, never runs autonomously. In your project folders it writes its own cache (`.giulia/cache/`); the only other file it can touch is `mix.lock`, which the `mix deps.get` of its xref compile updates when the lock is out of date.
 >
@@ -157,16 +155,44 @@ LLM client / CLI client
 
 ## Visual Dashboards
 
-### Logic Monitor (`/api/monitor`)
+### Monitor interface (`http://localhost:4001/ui`)
+
+A Phoenix LiveView interface served by the monitor container. It reads the
+worker's index over Erlang distribution and updates itself after every scan,
+without a page reload. A header menu switches between two pages, keeping the
+selected project.
+
+**Graph page** (`/ui?project=/projects/<name>&focus=<Module>`):
+- **Project status**: index state, last scan, cache and Merkle root, freshness, compile outcome, toolchain match, graph counts.
+- **Graph**: opens on a focus module (by default the most connected one) and its neighbours to a chosen depth (0–3), never the whole topology. A click on a module spreads its neighbours around it and dims the rest; a double-click adds its neighbours to the graph. Test modules and modules outside the project (behaviours such as `GenServer`) are left out unless asked for, any path prefix can be excluded, and modules can be grouped by namespace.
+- **Module**: the selected module's heatmap zone and score, change risk, unresolved calls, runtime hot spots and index details.
+- **Analysis**: one analysis at a time (dependency cycles, god modules, facades, dead code, unprotected hubs, OTP process risks, behaviours with one implementer, isolated complexity, orphan specs, duplicate logic, unresolved calls), each explained in one line; its modules are listed and highlighted in the graph.
+
+Every panel folds to its title on a click of the title.
+
+**Requests page** (`/ui/requests`): the worker's REST calls as they happen, filtered to the selected project and by path prefixes to hide, with each response body on demand.
+
+![Module details and index details beside the graph](docs/screenshot/new_monitor_02.png)
+
+### Earlier dashboards
+
+The two static pages below are still served on both containers; the monitor
+interface replaces them as it reproduces their views.
+
+![Giulia Logic Monitor](docs/screenshot/giulia_monitor.jpg)
+
+![Giulia Blast Radius](docs/screenshot/blast_radius.jpg)
+
+#### Logic Monitor (`/api/monitor`)
 
 Real-time cognitive flight recorder. Every REST call, inference step, LLM call, and tool execution streams via SSE. Project-scoped filtering lets you isolate events per codebase when analyzing multiple projects.
 
-### Graph Explorer (`/api/monitor/graph`)
+#### Graph Explorer (`/api/monitor/graph`)
 
 Interactive dependency graph visualization powered by Cytoscape.js. Four views:
 - **Dependency Graph**: Full module topology, nodes colored by heatmap zone (red/yellow/green), sized by centrality
 - **Heatmap**: Emphasizes risky modules, dims healthy ones
-- **Blast Radius**: Click any module to see depth-1/2 impact propagation (the second screenshot above shows this view)
+- **Blast Radius**: Click any module to see depth-1/2 impact propagation (the second screenshot of this section shows this view)
 - **Hub Map**: Highlights high-degree modules
 
 Supports force-directed, hierarchical, circle, and concentric layouts. Click any node for score, centrality, complexity, and test coverage details.
@@ -199,7 +225,7 @@ Highlights from the Build 146 snapshot:
 - **MCP**: native server exposing 80 tools + 5 resource templates, bearer-token auth
 - **Storage**: three-tier (ETS L1 + CubDB L2 + ArcadeDB L3) with startup warm-restore from L2 so `/api/projects` stays populated across `docker compose restart`. L2 cache auto-invalidates on code-tier or config-file edits via the CodeDigest envelope.
 - **Containers**: dual-container (worker + monitor)
-- **Visualization**: Logic Monitor (SSE) + Graph Explorer (Cytoscape.js)
+- **Visualization**: monitor interface (Phoenix LiveView, `/ui` on the monitor container), plus the earlier Logic Monitor (SSE) and Graph Explorer (Cytoscape.js) pages
 
 ### Design commitments
 
