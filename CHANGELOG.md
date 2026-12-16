@@ -6,6 +6,8 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+## [0.3.16 – Build 238] — 2026-12-16 — Monitor interface at /ui with configuration editing; static monitor pages removed; live re-indexing; facade detection and unused arity variants; scan and compile fixes
+
 ### Removed — the static Logic Monitor and Graph Explorer pages
 
 `GET /api/monitor` and `GET /api/monitor/graph`, and their pages
