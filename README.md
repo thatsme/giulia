@@ -2,7 +2,7 @@
 
 > **Build 210** · v0.3.15 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-15 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
-![Giulia monitor interface: project status, dependency graph around a focus module, module details and an analysis highlighted in the graph](docs/screenshot/new_monitor_01.png)
+![Giulia monitor interface: page menu, project status with recent scans, dependency graph with edge-kind and fan-in/fan-out filters, and module details](docs/screenshot/new_monitor_03.png)
 
 > **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM in production, never edits your source, never runs autonomously. In your project folders it writes its own cache (`.giulia/cache/`); the only other file it can touch is `mix.lock`, which the `mix deps.get` of its xref compile updates when the lock is out of date.
 >
