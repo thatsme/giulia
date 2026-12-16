@@ -159,8 +159,8 @@ LLM client / CLI client
 
 A Phoenix LiveView interface served by the monitor container. It reads the
 worker's index over Erlang distribution and updates itself after every scan,
-without a page reload. A header menu switches between two pages, keeping the
-selected project.
+without a page reload. A header menu switches between three pages, keeping
+the selected project.
 
 **Graph page** (`/ui?project=/projects/<name>&focus=<Module>`):
 - **Project status**: index state, last scan, cache and Merkle root, freshness, compile outcome, toolchain match, graph counts.
@@ -171,6 +171,8 @@ selected project.
 Every panel folds to its title on a click of the title.
 
 **Requests page** (`/ui/requests`): the worker's REST calls as they happen, filtered to the selected project and by path prefixes to hide, with each response body on demand.
+
+**Config page** (`/ui/config`): the `priv/config/*.json` files, each marked as the shipped default or a local version, with what a change affects. A file is edited as a form built from it (groups with their descriptions, one field per value, lists one item per line) or as JSON text. *Validate* checks the edit against the shape of the shipped default and the file's own loader; *Save locally* writes it to the override folder (`config.local/` by default) and applies it on both containers without a restart: metrics are recomputed in the background where they depend on the file, and for the files that shape the index the page offers to rescan projects. A form save changes only the text of the edited values, so the local file differs from the default by those values alone. *Back to default* removes the local version.
 
 ![Module details and index details beside the graph](docs/screenshot/new_monitor_02.png)
 
@@ -225,7 +227,7 @@ Highlights from the Build 146 snapshot:
 - **MCP**: native server exposing 80 tools + 5 resource templates, bearer-token auth
 - **Storage**: three-tier (ETS L1 + CubDB L2 + ArcadeDB L3) with startup warm-restore from L2 so `/api/projects` stays populated across `docker compose restart`. L2 cache auto-invalidates on code-tier or config-file edits via the CodeDigest envelope.
 - **Containers**: dual-container (worker + monitor)
-- **Visualization**: monitor interface (Phoenix LiveView, `/ui` on the monitor container), plus the earlier Logic Monitor (SSE) and Graph Explorer (Cytoscape.js) pages
+- **Visualization**: monitor interface (Phoenix LiveView on the monitor container: graph, requests, configuration editing), plus the earlier Logic Monitor (SSE) and Graph Explorer (Cytoscape.js) pages
 
 ### Design commitments
 
@@ -236,7 +238,7 @@ Highlights from the Build 146 snapshot:
 
 ### Configuration surface
 
-Tunable behaviour lives in JSON, edited and reloaded via daemon restart (no recompile). Edits to every file except `relevance.json` invalidate the cached graph and metrics through the CodeDigest envelope; `relevance.json` applies at read time (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+Tunable behaviour lives in JSON (no recompile). The files in `priv/config/` are the shipped defaults; a file of the same name in the override folder (`GIULIA_CONFIG_DIR`, mounted from `config.local/` by `docker-compose.yml`, ignored by git) takes the default's place. Overrides are edited and applied live from the monitor's Config page, or by hand followed by a daemon restart. Edits to every file except `relevance.json` and `live_reindex.json` invalidate the cached graph and metrics through the CodeDigest envelope, which covers the file in use; `relevance.json` applies at read time and `live_reindex.json` only times refreshes (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 
 - [`priv/config/scoring.json`](priv/config/scoring.json) — heatmap and change_risk scoring constants
 - [`priv/config/dispatch_patterns.json`](priv/config/dispatch_patterns.json) — runtime-dispatch patterns the AST walker can't see
@@ -245,6 +247,7 @@ Tunable behaviour lives in JSON, edited and reloaded via daemon restart (no reco
 - [`priv/config/dispatch_invariants.json`](priv/config/dispatch_invariants.json) — project-root markers, OTP/framework implicit functions, known-behaviour callback signatures, Phoenix HTTP verbs *(v0.3.8+)*
 - [`priv/config/relevance.json`](priv/config/relevance.json) — bucket boundaries for `?relevance=high|medium|all` on `dead_code` / `conventions` / `duplicates` *(v0.3.8+)*
 - [`priv/config/otp_checks.json`](priv/config/otp_checks.json) — patterns and thresholds of the OTP process-architecture checks (`otp_risks`)
+- [`priv/config/live_reindex.json`](priv/config/live_reindex.json) — when projects in use are refreshed after their files change
 
 ### Deprecated — will be removed in v0.4.0
 
