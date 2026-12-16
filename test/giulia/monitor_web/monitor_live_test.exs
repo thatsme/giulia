@@ -104,6 +104,18 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     assert html =~ "Heatmap"
   end
 
+  # Protects: choosing a module from an analysis list (or the focus field)
+  # shows it in the Module panel, not only in the graph.
+  test "a new focus is also shown in the Module panel", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    render_click(view, "focus", %{"module" => "LiveFx.Far"})
+    html = render(view)
+
+    assert html =~ ~r/<h3>\s*LiveFx.Far\s*<\/h3>/
+    assert html =~ "Heatmap"
+  end
+
   test "a module that left the graph is reported, not a crash", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
 
@@ -117,7 +129,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     {:ok, view, html} = live(ctx.conn, ui(ctx.project, "LiveFx.Nope"))
 
     assert html =~ "LiveFx.Nope is not in the graph."
-    assert_push_event(view, "graph:patch", %{nodes: [], edges: []})
+    refute_push_event(view, "graph:patch", %{}, 200)
   end
 
   test "a project never indexed is reported as not ready", %{conn: conn} do
@@ -148,7 +160,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
       "group_depth" => ""
     })
 
-    assert_push_event(view, "graph:patch", %{nodes: [], edges: [], remove: []})
+    refute_push_event(view, "graph:patch", %{}, 200)
   end
 
   test "modules outside the project appear only when asked for", ctx do
@@ -212,7 +224,8 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     refute_push_event(view, "graph:patch", %{}, 200)
 
     send(view.pid, {:graph_ready, ctx.project})
-    assert_push_event(view, "graph:patch", %{nodes: [], edges: [], remove: []})
+    assert render(view) =~ "Scan completed"
+    refute_push_event(view, "graph:patch", %{}, 200)
   end
 
   test "an analysis lists its modules and highlights them", ctx do

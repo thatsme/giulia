@@ -83,7 +83,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
         {:noreply, open_project(socket, project, focus)}
 
       focus != nil and focus != socket.assigns.focus ->
-        {:noreply, socket |> reset_graph(focus) |> load_graph()}
+        {:noreply, socket |> reset_graph(focus) |> load_graph() |> show_focus()}
 
       true ->
         {:noreply, socket}
@@ -270,7 +270,14 @@ defmodule Giulia.MonitorWeb.MonitorLive do
     socket
     |> reset_graph(focus || default_focus(socket.assigns))
     |> load_graph()
+    |> show_focus()
   end
+
+  # The focus module is also shown in the Module panel, once it is drawn.
+  defp show_focus(%{assigns: %{focus: focus, error: nil}} = socket) when is_binary(focus),
+    do: select_module(socket, focus)
+
+  defp show_focus(socket), do: socket
 
   defp load_status(socket) do
     case remote(socket.assigns.worker, Panels, :status, [socket.assigns.project]) do
@@ -408,9 +415,15 @@ defmodule Giulia.MonitorWeb.MonitorLive do
 
     socket
     |> assign(view: view, sent: patch.sent)
-    |> push_event("graph:patch", Map.take(patch, [:nodes, :edges, :remove]))
+    |> push_patch_event(patch)
     |> push_overlay()
   end
+
+  # Nothing changed, nothing sent.
+  defp push_patch_event(socket, %{nodes: [], edges: [], remove: []}), do: socket
+
+  defp push_patch_event(socket, patch),
+    do: push_event(socket, "graph:patch", Map.take(patch, [:nodes, :edges, :remove]))
 
   defp apply_graph_options(socket, params) do
     depth = parse_depth(params["depth"], socket.assigns.depth)

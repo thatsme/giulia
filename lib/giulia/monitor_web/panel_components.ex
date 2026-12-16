@@ -185,10 +185,13 @@ defmodule Giulia.MonitorWeb.PanelComponents do
       <form id="analysis-form" phx-change="analysis" class="row">
         <select name="kind">
           <option value="" selected={@kind == nil}>— choose —</option>
-          <option :for={k <- @kinds} value={k} selected={k == @kind}>{label(k)}</option>
+          <option :for={k <- @kinds} value={k} selected={k == @kind} title={describe(k)}>
+            {label(k)}
+          </option>
         </select>
         <button :if={@kind} type="button" phx-click="clear_analysis">Clear</button>
       </form>
+      <p :if={@kind} class="muted">{describe(@kind)}</p>
       <p :if={@analysis == :loading} class="muted">Computing…</p>
       <p :if={match?({:error, _}, @analysis) or match?({:not_ready, _}, @analysis)} class="error">
         {format_error(@analysis)}
@@ -320,7 +323,54 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   defp unresolved_count(findings),
     do: Enum.map_join(findings, "; ", fn f -> "#{f.call} line #{f.line}: #{f.reason}" end)
 
-  defp label(kind), do: kind |> Atom.to_string() |> String.replace("_", " ")
+  defp label(:cycles), do: "Dependency cycles"
+  defp label(:god_modules), do: "God modules"
+  defp label(:facades), do: "Facades (pass-through modules)"
+  defp label(:dead_code), do: "Dead code"
+  defp label(:unprotected_hubs), do: "Unprotected hubs"
+  defp label(:otp_risks), do: "OTP process risks"
+  defp label(:single_impl), do: "Behaviours with one implementer"
+  defp label(:isolated_complexity), do: "Isolated complexity"
+  defp label(:orphan_specs), do: "Orphan specs"
+  defp label(:duplicates), do: "Duplicate logic"
+  defp label(:undefined_calls), do: "Unresolved calls"
+
+  defp describe(:cycles),
+    do: "Modules that depend on each other in a circle (A → B → … → A): none can change alone."
+
+  defp describe(:god_modules),
+    do: "Large, complex modules that many others depend on (complexity × dependents × size)."
+
+  defp describe(:facades),
+    do:
+      "Thin modules that only forward calls to 3 or more others, with almost no logic of their own."
+
+  defp describe(:dead_code),
+    do: "Modules with functions nothing calls (callbacks and entry points are not counted)."
+
+  defp describe(:unprotected_hubs),
+    do:
+      "Modules at least 3 others depend on, with @spec or @doc on under half of their public functions."
+
+  defp describe(:otp_risks),
+    do:
+      "Process design risks: blocking init/1, handle_info without a catch-all, " <>
+        "call cycles between processes, :infinity timeouts, and similar."
+
+  defp describe(:single_impl),
+    do:
+      "Behaviours defined in the project with exactly one implementation: an abstraction that may not pay off."
+
+  defp describe(:isolated_complexity),
+    do: "Complex modules (complexity 10 or more) that at most one module uses."
+
+  defp describe(:orphan_specs), do: "Modules with a @spec for a function that does not exist."
+
+  defp describe(:duplicates),
+    do: "Modules with functions nearly identical in meaning to another (embedding similarity)."
+
+  defp describe(:undefined_calls),
+    do: "Modules calling a function that does not exist (wrong name or arity, removed function)."
 
   defp time(%DateTime{} = at), do: Calendar.strftime(at, "%H:%M:%S")
   defp time(_other), do: ""
