@@ -4214,8 +4214,7 @@ The monitor interface, a Phoenix LiveView page served by the monitor node only
 (`Giulia.MonitorWeb.Endpoint`, which passes every other path to the daemon API,
 so the monitor's `/api/...` routes are unchanged). The worker does not serve it.
 
-It shows one project of the worker: index status, the worker's request feed,
-a dependency graph that opens on a focus module and grows on double-click,
+It shows one project of the worker: index status, a dependency graph that opens on a focus module and grows on double-click,
 the selected module's details (heatmap, change risk, unresolved calls, runtime
 hot spots) and one analysis at a time (cycles, god modules, facades, dead code,
 unprotected hubs, OTP risks, single-implementer behaviours, isolated
@@ -4238,6 +4237,17 @@ http://localhost:4001/ui?project=/projects/Giulia&focus=Giulia.Context.Indexer
 ```
 
 **Response:** HTML page; the LiveView connects over a WebSocket at `/live`.
+
+### GET /ui/requests (monitor node, port 4001)
+
+The request feed of the monitor interface: the worker's recorded HTTP
+events, newest first, as they happen, filtered to one project (by default)
+and by path prefixes to hide. A menu in the header switches between this
+page and the graph page, keeping the project.
+
+**Parameters (query):** `project` (optional), as for `GET /ui`.
+
+**Response:** HTML page (LiveView).
 
 ---
 

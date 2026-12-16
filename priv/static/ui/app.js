@@ -12,10 +12,15 @@ const STYLE = [
     selector: "node",
     style: {
       label: "data(label)",
-      "font-size": 10,
-      color: "#ddd",
+      "font-size": 9,
+      color: "#e4e4e7",
       "text-valign": "bottom",
       "text-margin-y": 3,
+      // Readable where labels cross edges or other labels; hidden when the
+      // graph is zoomed out too far to read them.
+      "text-outline-color": "#101215",
+      "text-outline-width": 2,
+      "min-zoomed-font-size": 7,
       width: (n) => 14 + Math.min(n.data("fan_in") || 0, 40),
       height: (n) => 14 + Math.min(n.data("fan_in") || 0, 40),
       "background-color": (n) => ZONE[n.data("zone")] || ZONE.green,
@@ -97,8 +102,11 @@ const Graph = {
       animate: false,
       randomize: false,
       fit: placed.empty(),
-      nodeRepulsion: () => 8000,
-      idealEdgeLength: () => 80,
+      // Room for the labels: strong repulsion, long edges, no overlap.
+      nodeRepulsion: () => 400000,
+      idealEdgeLength: () => 140,
+      nodeOverlap: 40,
+      componentSpacing: 120,
     }).run();
     placed.unlock();
   },

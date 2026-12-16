@@ -25,8 +25,7 @@ a { color: #8ab4f8; }
   grid-template-areas:
     "status details"
     "graph details"
-    "graph analysis"
-    "events events";
+    "graph analysis";
   gap: 12px;
   padding: 12px;
 }
@@ -61,7 +60,14 @@ a { color: #8ab4f8; }
 .graph { grid-area: graph; }
 .details { grid-area: details; }
 .analysis { grid-area: analysis; }
-.events { grid-area: events; }
+
+/* The request feed has a page of its own. */
+.single { padding: 12px; }
+.single .feed { max-height: calc(100vh - 150px); }
+
+.menu { display: flex; gap: 12px; }
+.menu a { text-decoration: none; padding: 2px 6px; border-radius: 3px; }
+.menu a.current { background: #2a2d33; color: #fff; }
 
 .canvas { height: 640px; background: #101215; border-radius: 4px; }
 
@@ -80,7 +86,8 @@ button { cursor: pointer; }
 
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
 dt { color: #8b8e96; }
-dd { margin: 0; display: flex; flex-direction: column; }
+dd { margin: 0; }
+dd .warn { display: block; }
 
 pre {
   white-space: pre-wrap;
@@ -97,7 +104,7 @@ pre {
 .feed li { border-bottom: 1px solid #23262c; padding: 2px 0; }
 .feed summary { display: flex; gap: 10px; cursor: pointer; }
 
-.zone { padding: 0 6px; border-radius: 3px; color: #111; }
+.zone { display: inline-block; padding: 0 6px; border-radius: 3px; color: #111; }
 .zone.red { background: #e5484d; }
 .zone.yellow { background: #f5a623; }
 .zone.green { background: #46a758; }

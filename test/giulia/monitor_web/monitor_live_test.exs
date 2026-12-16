@@ -241,32 +241,24 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     assert render_change(view, "analysis", %{"kind" => "nope"}) =~ "Unknown analysis"
   end
 
-  test "recorded events appear in the feed, filtered by project and path", ctx do
-    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+  test "the header menu links both pages, keeping the project", ctx do
+    {:ok, _view, html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+    query = URI.encode_query(%{"project" => ctx.project})
 
-    send(view.pid, {:monitor_event, http_event("/api/knowledge/cycles", ctx.project)})
-    send(view.pid, {:monitor_event, http_event("/api/knowledge/stats", "/projects/elsewhere")})
-    html = render(view)
-
-    assert html =~ "/api/knowledge/cycles"
-    refute html =~ "/api/knowledge/stats"
-
-    render_change(view, "events_filter", %{
-      "only_project" => "true",
-      "hidden" => "/api/knowledge/heat"
-    })
-
-    send(view.pid, {:monitor_event, http_event("/api/knowledge/heatmap", ctx.project)})
-    refute render(view) =~ "/api/knowledge/heatmap"
+    assert html =~ ~s(href="/ui/requests?#{query}")
+    assert html =~ ~s(href="/ui?#{query}")
   end
 
-  defp http_event(path, project) do
-    %{
-      event: "giulia.http.stop",
-      measurements: %{duration_ms: 3},
-      metadata: %{method: "GET", path: path, status: 200, project: project, resp_body: "{}"},
-      timestamp: DateTime.utc_now()
-    }
+  # Protects: the periodic status read runs in the background and its
+  # result reaches the status panel.
+  test "the periodic status read updates the status panel", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    send(view.pid, :refresh_status)
+    html = render_async(view, 30_000)
+
+    assert html =~ "Project status"
+    assert html =~ ~r/class="ok">\s*idle/
   end
 
   defp ui(project, nil), do: "/ui?" <> URI.encode_query(%{"project" => project})

@@ -194,7 +194,14 @@ defmodule Giulia.Monitor.PanelsTest do
     end
 
     test "a project never indexed has a status and no counts" do
-      assert {:ok, %{stats: nil}} = Panels.status(never_indexed())
+      assert {:ok, %{stats: nil, metrics_ready: false}} = Panels.status(never_indexed())
+    end
+
+    # Protects: the page can tell "ready" from "ready with its metrics", so
+    # it does not ask for metrics while the warm-up computes them.
+    test "metrics are ready once the heatmap of the current graph is cached", %{project: p} do
+      {:ok, _} = Panels.analysis(p, :isolated_complexity)
+      assert {:ok, %{metrics_ready: true}} = Panels.status(p)
     end
   end
 

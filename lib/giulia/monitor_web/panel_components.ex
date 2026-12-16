@@ -8,7 +8,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
 
   alias Phoenix.LiveView.JS
 
-  @doc "Page header: project choice and the node the data comes from."
+  @doc "Page header: page menu, project choice and the node the data comes from."
+  attr(:page, :atom, required: true, values: [:graph, :requests])
   attr(:projects, :list, required: true)
   attr(:project, :string, default: nil)
   attr(:worker, :atom, required: true)
@@ -19,6 +20,17 @@ defmodule Giulia.MonitorWeb.PanelComponents do
     ~H"""
     <header class="top">
       <strong>Giulia monitor</strong>
+      <nav class="menu">
+        <.link navigate={page_path("/ui", @project)} class={@page == :graph && "current"}>
+          Graph
+        </.link>
+        <.link
+          navigate={page_path("/ui/requests", @project)}
+          class={@page == :requests && "current"}
+        >
+          Requests
+        </.link>
+      </nav>
       <form id="project-form" phx-change="project">
         <select name="project">
           <option value="">— project —</option>
@@ -26,8 +38,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
         </select>
       </form>
       <span class="muted">data from {@worker}</span>
-      <a href="/api/monitor" class="muted">request monitor</a>
-      <a href="/api/monitor/graph" class="muted">graph explorer</a>
+      <a href="/api/monitor" class="muted">old request monitor</a>
+      <a href="/api/monitor/graph" class="muted">old graph explorer</a>
       <span :if={@error} class="error">{format_error(@error)}</span>
     </header>
     """
@@ -76,6 +88,7 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   attr(:group_depth, :integer, default: nil)
   attr(:modules, :list, required: true)
   attr(:error, :any, default: nil)
+  attr(:preparing, :boolean, default: false)
   attr(:ready_at, :any, default: nil)
 
   @spec graph_panel(map()) :: Phoenix.LiveView.Rendered.t()
@@ -112,7 +125,10 @@ defmodule Giulia.MonitorWeb.PanelComponents do
           </select>
         </label>
       </form>
-      <p :if={@error} class={message_class(@error)}>{format_error(@error)}</p>
+      <p :if={@error && @preparing} class="warn">
+        Scan completed — preparing the graph metrics…
+      </p>
+      <p :if={@error && !@preparing} class={message_class(@error)}>{format_error(@error)}</p>
       <p :if={!@error and @ready_at} class="ok">
         Scan completed at {time(@ready_at)}, graph updated.
       </p>
@@ -253,6 +269,10 @@ defmodule Giulia.MonitorWeb.PanelComponents do
     </section>
     """
   end
+
+  # Each page keeps the project chosen on the other.
+  defp page_path(path, nil), do: path
+  defp page_path(path, project), do: path <> "?" <> URI.encode_query(%{"project" => project})
 
   # Folding is done in the browser; LiveView keeps the class across updates.
   defp toggle(panel), do: JS.toggle_class("collapsed", to: "#panel-" <> panel)

@@ -74,19 +74,22 @@ defmodule Giulia.Monitor.Panels do
   @doc """
   Panel A: the index status of the project (as `GET /api/index/status`)
   and, when the project is ready, its graph counts (as
-  `GET /api/knowledge/stats`; `nil` otherwise).
+  `GET /api/knowledge/stats`; `nil` otherwise). `metrics_ready` tells
+  whether the metrics of the current graph are cached: right after a
+  rebuild the project is ready but its metrics are still being computed.
   """
-  @spec status(String.t() | nil) :: {:ok, %{status: map(), stats: map() | nil}}
+  @spec status(String.t() | nil) ::
+          {:ok, %{status: map(), stats: map() | nil, metrics_ready: boolean()}}
   def status(raw_path) do
     status = Giulia.Context.Indexer.status_with_cache(raw_path)
 
-    stats =
+    {stats, metrics_ready} =
       case Edge.resolve_ready(%{"path" => raw_path}) do
-        {:ok, path} -> Store.stats(path)
-        _ -> nil
+        {:ok, path} -> {Store.stats(path), Store.metrics_current?(path)}
+        _ -> {nil, false}
       end
 
-    {:ok, %{status: status, stats: stats}}
+    {:ok, %{status: status, stats: stats, metrics_ready: metrics_ready}}
   end
 
   @doc """

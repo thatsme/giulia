@@ -1,14 +1,17 @@
 defmodule Giulia.MonitorWeb.MonitorLive do
   @moduledoc """
-  The monitor interface (`/ui`): project status (panel A), the request
-  feed (B), the graph canvas (D), module details (E) and analysis lists
-  (F) for one project of the worker.
+  The graph page of the monitor interface (`/ui`): project status
+  (panel A), the graph canvas (D), module details (E) and analysis lists
+  (F) for one project of the worker. The request feed (B) is its own page,
+  `Giulia.MonitorWeb.RequestsLive`.
 
-  Data comes from `Giulia.Monitor.Panels` on the worker node, called with
-  `:erpc` (the local node when the daemon runs standalone). The page
-  follows the worker's notices (`Giulia.Monitor.Notices`): after a graph
-  is published for the project shown, status, graph and analysis are
-  read again and only the difference is pushed to the canvas.
+  Data comes from `Giulia.Monitor.Panels` on the worker node
+  (`Giulia.MonitorWeb.Remote`). The page follows the worker's notices
+  (`Giulia.Monitor.Notices`): after a graph is published for the project
+  shown, status, graph and analysis are read again and only the
+  difference is pushed to the canvas. The status is also read every
+  10 s, in the background; should a notice be missed, the page reloads
+  when that status shows the project's metrics ready.
 
   The URL carries the project and the focus module
   (`/ui?project=/projects/App&focus=App.Repo`).
@@ -20,32 +23,25 @@ defmodule Giulia.MonitorWeb.MonitorLive do
 
   use Phoenix.LiveView
 
-  require Logger
-
   alias Giulia.Monitor.{Notices, Panels}
-  alias Giulia.MonitorWeb.{GraphView, PanelComponents}
+  alias Giulia.MonitorWeb.{GraphView, PanelComponents, Remote}
 
-  # A page opened right after a rebuild may find the worker computing the
-  # metrics it reads (tens of seconds on a large project under load).
-  @timeout 60_000
   @analysis_timeout 120_000
   @status_every_ms 10_000
-  @event_limit 100
   @default_exclude "test/"
   @analysis_kinds Map.new(Panels.analyses(), &{Atom.to_string(&1), &1})
 
   @impl true
   def mount(_params, _session, socket) do
-    worker = Giulia.Runtime.AutoConnect.target_node() || node()
+    worker = Remote.worker()
 
     if connected?(socket) do
       Notices.subscribe_graph(worker)
-      Notices.subscribe_events(worker)
       schedule_status()
     end
 
     {projects, error} =
-      case remote(worker, Panels, :projects, []) do
+      case Remote.call(worker, Panels, :projects, []) do
         projects when is_list(projects) -> {projects, nil}
         error -> {[], error}
       end
@@ -59,15 +55,11 @@ defmodule Giulia.MonitorWeb.MonitorLive do
        error: error,
        status: nil,
        modules: [],
-       events_only_project: true,
-       events_hidden: "",
        sent: %{},
        ready_at: nil
      )
      |> reset_graph(nil)
-     |> reset_analysis()
-     |> stream_configure(:events, dom_id: &"ev-#{&1.id}")
-     |> stream(:events, [])}
+     |> reset_analysis()}
   end
 
   @impl true
@@ -94,6 +86,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   def render(assigns) do
     ~H"""
     <PanelComponents.header
+      page={:graph}
       projects={@projects}
       project={@project}
       worker={@worker}
@@ -110,6 +103,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
         group_depth={@group_depth}
         modules={@modules}
         error={@error}
+        preparing={preparing?(@error, @status)}
         ready_at={@ready_at}
       />
       <PanelComponents.details_panel details={@details} unresolved={@unresolved} />
@@ -117,11 +111,6 @@ defmodule Giulia.MonitorWeb.MonitorLive do
         kinds={Panels.analyses()}
         kind={@analysis_kind}
         analysis={@analysis}
-      />
-      <PanelComponents.events_panel
-        events={@streams.events}
-        only_project={@events_only_project}
-        hidden={@events_hidden}
       />
     </main>
     <p :if={!@project} class="hint">Choose a project.</p>
@@ -176,53 +165,47 @@ defmodule Giulia.MonitorWeb.MonitorLive do
     {:noreply, socket |> reset_analysis() |> push_overlay()}
   end
 
-  def handle_event("events_filter", params, socket) do
-    {:noreply,
-     socket
-     |> assign(
-       events_only_project: params["only_project"] == "true",
-       events_hidden: params["hidden"] || ""
-     )
-     |> load_events()}
-  end
-
   # ---------------------------------------------------------------------------
   # Notices, timers and background reads
   # ---------------------------------------------------------------------------
 
   @impl true
   def handle_info({:graph_ready, project}, %{assigns: %{project: project}} = socket) do
-    socket =
-      socket
-      |> assign(error: nil, ready_at: DateTime.utc_now())
-      |> load_status()
-      |> load_modules()
-      |> choose_focus()
-      |> load_graph()
-      |> start_unresolved()
-
-    case socket.assigns.analysis_kind do
-      nil -> {:noreply, socket}
-      kind -> {:noreply, start_analysis(socket, kind)}
-    end
+    {:noreply, reload_project(socket)}
   end
 
   def handle_info({:graph_ready, _other_project}, socket), do: {:noreply, socket}
 
-  def handle_info({:monitor_event, event}, socket) do
-    if visible?(event, socket.assigns) do
-      {:noreply, stream_insert(socket, :events, event_row(event), at: 0, limit: @event_limit)}
-    else
-      {:noreply, socket}
-    end
-  end
-
   def handle_info(:refresh_status, socket) do
     schedule_status()
-    {:noreply, if(socket.assigns.project, do: load_status(socket), else: socket)}
+    {:noreply, if(socket.assigns.project, do: start_status(socket), else: socket)}
   end
 
   @impl true
+  def handle_async(
+        :status,
+        {:ok, {project, {:ok, status}}},
+        %{assigns: %{project: project}} = socket
+      ) do
+    socket = assign(socket, status: status)
+
+    # A notice missed while the page waited for the project: the status
+    # shows its metrics ready, so the graph can be read now.
+    if match?({:not_ready, _}, socket.assigns.error) and status.metrics_ready,
+      do: {:noreply, reload_project(socket)},
+      else: {:noreply, socket}
+  end
+
+  def handle_async(:status, {:ok, {project, error}}, %{assigns: %{project: project}} = socket) do
+    {:noreply, assign(socket, status: nil, error: error)}
+  end
+
+  def handle_async(:status, {:ok, _stale}, socket), do: {:noreply, socket}
+
+  def handle_async(:status, {:exit, reason}, socket) do
+    {:noreply, assign(socket, error: {:error, {:worker_unreachable, reason}})}
+  end
+
   def handle_async(:analysis, {:ok, {project, result}}, %{assigns: %{project: project}} = socket) do
     {:noreply, socket |> assign(analysis: result) |> push_overlay()}
   end
@@ -264,7 +247,6 @@ defmodule Giulia.MonitorWeb.MonitorLive do
       |> reset_analysis()
       |> load_status()
       |> load_modules()
-      |> load_events()
       |> start_unresolved()
 
     socket
@@ -273,21 +255,54 @@ defmodule Giulia.MonitorWeb.MonitorLive do
     |> show_focus()
   end
 
+  # After a graph is published for the project: everything read again.
+  defp reload_project(socket) do
+    socket =
+      socket
+      |> assign(error: nil, ready_at: DateTime.utc_now())
+      |> load_status()
+      |> load_modules()
+      |> choose_focus()
+      |> load_graph()
+      |> start_unresolved()
+
+    case socket.assigns.analysis_kind do
+      nil -> socket
+      kind -> start_analysis(socket, kind)
+    end
+  end
+
+  # The worker reports the project ready (it has its graph counts) while
+  # the page still waits for its metrics. A project never indexed is idle
+  # too, without counts.
+  defp preparing?({:not_ready, _info}, %{stats: %{}}), do: true
+  defp preparing?(_error, _status), do: false
+
   # The focus module is also shown in the Module panel, once it is drawn.
   defp show_focus(%{assigns: %{focus: focus, error: nil}} = socket) when is_binary(focus),
     do: select_module(socket, focus)
 
   defp show_focus(socket), do: socket
 
+  # Read directly when a project opens (the default focus depends on it).
   defp load_status(socket) do
-    case remote(socket.assigns.worker, Panels, :status, [socket.assigns.project]) do
+    case Remote.call(socket.assigns.worker, Panels, :status, [socket.assigns.project]) do
       {:ok, status} -> assign(socket, status: status)
       error -> assign(socket, status: nil, error: error)
     end
   end
 
+  # The periodic read, in the background: a busy worker does not hold the page.
+  defp start_status(socket) do
+    %{worker: worker, project: project} = socket.assigns
+
+    start_async(socket, :status, fn ->
+      {project, Remote.call(worker, Panels, :status, [project])}
+    end)
+  end
+
   defp load_modules(socket) do
-    case remote(socket.assigns.worker, Panels, :modules, [socket.assigns.project]) do
+    case Remote.call(socket.assigns.worker, Panels, :modules, [socket.assigns.project]) do
       {:ok, modules} -> assign(socket, modules: modules)
       error -> assign(socket, modules: [], error: error)
     end
@@ -378,12 +393,12 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   end
 
   defp neighbourhood(socket, module, depth) do
-    remote(socket.assigns.worker, Panels, :neighbourhood, [
+    Remote.call(socket.assigns.worker, Panels, :neighbourhood, [
       socket.assigns.project,
       module,
       [
         depth: depth,
-        exclude: prefixes(socket.assigns.exclude),
+        exclude: Remote.split_list(socket.assigns.exclude),
         include_external: socket.assigns.external
       ]
     ])
@@ -455,15 +470,11 @@ defmodule Giulia.MonitorWeb.MonitorLive do
     end
   end
 
-  defp prefixes(text) do
-    text
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-  end
-
   defp select_module(socket, module) do
-    case remote(socket.assigns.worker, Panels, :module_details, [socket.assigns.project, module]) do
+    case Remote.call(socket.assigns.worker, Panels, :module_details, [
+           socket.assigns.project,
+           module
+         ]) do
       {:ok, details} -> socket |> assign(selected: module, details: {:ok, details}) |> push_view()
       error -> assign(socket, selected: module, details: error)
     end
@@ -482,7 +493,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
     socket
     |> assign(analysis_kind: kind, analysis: :loading)
     |> start_async(:analysis, fn ->
-      {project, remote(worker, Panels, :analysis, [project, kind], @analysis_timeout)}
+      {project, Remote.call(worker, Panels, :analysis, [project, kind], @analysis_timeout)}
     end)
   end
 
@@ -494,7 +505,8 @@ defmodule Giulia.MonitorWeb.MonitorLive do
     socket
     |> assign(unresolved: :loading)
     |> start_async(:unresolved, fn ->
-      {project, remote(worker, Panels, :analysis, [project, :undefined_calls], @analysis_timeout)}
+      {project,
+       Remote.call(worker, Panels, :analysis, [project, :undefined_calls], @analysis_timeout)}
     end)
   end
 
@@ -512,67 +524,8 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   end
 
   # ---------------------------------------------------------------------------
-  # Request feed
-  # ---------------------------------------------------------------------------
-
-  defp load_events(socket) do
-    case remote(socket.assigns.worker, Giulia.Monitor.Store, :history, []) do
-      events when is_list(events) ->
-        rows =
-          events
-          |> Enum.filter(&visible?(&1, socket.assigns))
-          |> Enum.reverse()
-          |> Enum.map(&event_row/1)
-
-        stream(socket, :events, rows, reset: true)
-
-      error ->
-        assign(socket, error: error)
-    end
-  end
-
-  # The store takes any term; the feed shows events (maps) only.
-  defp visible?(event, _assigns) when not is_map(event), do: false
-
-  defp visible?(event, assigns) do
-    meta = Map.get(event, :metadata, %{})
-    path = Map.get(meta, :path, "")
-
-    project_ok =
-      not assigns.events_only_project or assigns.project == nil or
-        Map.get(meta, :project) == assigns.project
-
-    project_ok and not Enum.any?(prefixes(assigns.events_hidden), &String.starts_with?(path, &1))
-  end
-
-  defp event_row(event) do
-    meta = Map.get(event, :metadata, %{})
-
-    %{
-      id: System.unique_integer([:positive, :monotonic]),
-      at: Map.get(event, :timestamp),
-      event: Map.get(event, :event),
-      method: Map.get(meta, :method),
-      path: Map.get(meta, :path),
-      status: Map.get(meta, :status),
-      duration_ms: get_in(event, [:measurements, :duration_ms]),
-      body: Map.get(meta, :resp_body)
-    }
-  end
-
-  # ---------------------------------------------------------------------------
   # Helpers
   # ---------------------------------------------------------------------------
-
-  # A worker that cannot be reached answers as an error the panels show;
-  # an exception raised by the remote function still crashes this page.
-  defp remote(worker, module, fun, args, timeout \\ @timeout) do
-    :erpc.call(worker, module, fun, args, timeout)
-  catch
-    :error, {:erpc, reason} ->
-      Logger.warning("[MonitorLive] #{inspect(module)}.#{fun} on #{worker}: #{inspect(reason)}")
-      {:error, {:worker_unreachable, reason}}
-  end
 
   defp schedule_status, do: Process.send_after(self(), :refresh_status, @status_every_ms)
 

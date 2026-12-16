@@ -23,5 +23,6 @@ defmodule Giulia.MonitorWeb.Router do
     pipe_through(:browser)
 
     live("/", MonitorLive)
+    live("/requests", RequestsLive)
   end
 end

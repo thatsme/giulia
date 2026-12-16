@@ -742,6 +742,22 @@ defmodule Giulia.Knowledge.Store do
     end
   end
 
+  @doc """
+  Whether the metric cache holds the heatmap computed from the graph
+  currently published: after a rebuild it is false until the warm-up (or a
+  reader) has computed it, and readers of the heatmap then compute it
+  themselves.
+  """
+  @spec metrics_current?(project_path()) :: boolean()
+  def metrics_current?(project_path) do
+    with [{_, metrics}] <- :ets.lookup(@table, {:metrics, project_path}),
+         [{_, version}] <- :ets.lookup(@table, {:metrics_version, project_path}) do
+      version == graph_version(project_path) and Map.has_key?(metrics, :heatmap)
+    else
+      _ -> false
+    end
+  end
+
   # The graph and its version are written in one insert, atomically.
   defp ets_put_graph(project_path, graph) do
     version = graph_version(project_path) + 1

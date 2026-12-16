@@ -9,8 +9,10 @@ and test-only changes are not listed here — see the git log for those.
 ### Added — monitor interface at `/ui` (phase 1)
 
 The monitor node (port 4001) serves a Phoenix LiveView page at `/ui` that
-shows one project of the worker: index status, the worker's request feed,
-a dependency graph, module details and analysis lists. The graph opens on a
+shows one project of the worker: index status, a dependency graph, module
+details and analysis lists. The worker's request feed has its own page,
+`/ui/requests`; a header menu switches between the two, keeping the
+project. The graph opens on a
 focus module and its neighbours to a chosen depth (0–3) instead of the whole
 topology; a double-click adds a module's neighbours, modules under excluded
 path prefixes (`test/` by default) and modules outside the project (such as
@@ -30,7 +32,9 @@ Each analysis has a plain name and a one-line explanation. A module chosen
 from an analysis list or the focus field is also shown in the module details.
 A project being scanned is shown as such (the graph appears when the scan
 completes, also on a page opened before it), and a completed scan is shown
-with its time.
+with its time; while the scanned project's metrics are still being
+computed, the page says so. The status is refreshed in the background, so a
+busy worker does not hold the page.
 
 The monitor's `/api/...` routes and the existing `/api/monitor` and
 `/api/monitor/graph` pages are unchanged; the worker serves no interface.

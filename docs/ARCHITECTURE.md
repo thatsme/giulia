@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 227 · v0.3.15 and later unreleased builds · 2026-12-16
+> **Document version**: Build 229 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1185,7 +1185,9 @@ node and shows the worker's index. Two modules on the worker side serve it:
   the monitor chooses the worker's.
 - `Monitor.Panels` returns the data of one panel per call, for the monitor
   to call on the worker with `:erpc`: `status/1` (index status and graph
-  counts), `neighbourhood/3` (a focus module and the modules within a
+  counts, and whether the metric cache of the current graph is filled,
+  from `Knowledge.Store.metrics_current?/1`), `neighbourhood/3` (a focus
+  module and the modules within a
   depth of 0 to 3 edges, in either direction, leaving out modules whose
   project-relative file starts with an excluded prefix and, unless asked
   for, modules outside the project, such as the `GenServer` behaviour the
@@ -1211,14 +1213,19 @@ boot; open pages reconnect after a restart. There is no asset build: the
 Phoenix and LiveView browser scripts are served from their packages, and
 Cytoscape.js is vendored under `priv/static/ui/vendor/`.
 
-`MonitorWeb.MonitorLive` holds the page. The worker node is
+Two pages share a header with a menu: `MonitorWeb.MonitorLive` (`/ui`,
+the graph page) and `MonitorWeb.RequestsLive` (`/ui/requests`, the
+worker's request feed, filtered by project and path prefixes). Both read
+the worker through `MonitorWeb.Remote`: the worker node is
 `Runtime.AutoConnect.target_node/0` (the local node when the daemon runs
-standalone); every read is one `:erpc` call to `Monitor.Panels`, and an
-unreachable worker is shown as an error in the panel. The page subscribes
-to the worker's notices: a recorded event is added to the request feed
-(filtered by project and path prefixes), and a graph-ready notice for the
-project shown reads status, graph and the current analysis again; a page
-opened before the project was ready chooses its focus then. A project not
+standalone), every read is one `:erpc` call, and an unreachable worker is
+shown as an error in the panel. The graph page subscribes to the worker's
+graph-ready notices: one for the project shown reads status, graph and
+the current analysis again; a page opened before the project was ready
+chooses its focus then. Its status is also read every 10 s in the
+background; if the page still waits for the project and that status shows
+the metrics ready (a notice missed), the page reloads as on a notice. A
+project ready whose metrics are still being computed is shown as such. A project not
 ready is shown as a passing state, not an error, and a completed scan as
 such. Calls to the worker wait up to 60 s: a page opened right after a
 rebuild may find the worker still computing the metrics it reads.
@@ -1429,6 +1436,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 229 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: request feed on its own page (`/ui/requests`, `RequestsLive`) with a header menu; status read in the background with recovery on a missed notice; `Knowledge.Store.metrics_current?/1` (Section 16). |
 | Build 227 (unreleased after v0.3.15) | 2026-12-16 | Graph-ready notice after a rebuild sent once the metric cache is filled; monitor interface waits up to 60 s for the worker and recovers a page opened before the scan (Section 16). |
 | Build 224 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: a click on a module spreads its neighbours and dims the rest (Section 16). |
 | Build 223 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface (`/ui`, Phoenix LiveView) on the monitor node: `MonitorWeb.Endpoint` replaces the monitor's plain Bandit endpoint and passes the REST API through (Sections 2, 3, 16). |
