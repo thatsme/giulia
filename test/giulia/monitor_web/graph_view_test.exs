@@ -82,7 +82,8 @@ defmodule Giulia.MonitorWeb.GraphViewTest do
       assert GraphView.render(%{}, [edge("A", "B")], group_depth: 1) == %{
                nodes: [],
                edges: [],
-               owner: %{}
+               owner: %{},
+               left_out: 0
              }
     end
 
@@ -91,6 +92,85 @@ defmodule Giulia.MonitorWeb.GraphViewTest do
         assert ids(GraphView.render(modules(@mods), [], group_depth: depth).nodes) ==
                  Enum.sort(@mods)
       end
+    end
+  end
+
+  describe "render/3 filters" do
+    defp fan(id, fan_in, fan_out, score \\ 1),
+      do: {id, mod(id, %{fan_in: fan_in, fan_out: fan_out, score: score})}
+
+    test "edges of a hidden kind are not drawn; the kind is the label before ':'" do
+      edges = [edge("A", "B", "calls:xref"), edge("A", "B", "depends_on"), edge("A", "B", :calls)]
+      view = GraphView.render(modules(["A", "B"]), edges, hidden_kinds: MapSet.new(["calls"]))
+
+      assert ids(view.edges) == ["A|B|depends_on"]
+      assert ids(view.nodes) == ["A", "B"]
+    end
+
+    test "hiding no kind, or a kind no edge has, draws every edge" do
+      edges = [edge("A", "B", "calls"), edge("A", "B", "references")]
+
+      for hidden <- [MapSet.new(), MapSet.new(["implements"])] do
+        assert length(GraphView.render(modules(["A", "B"]), edges, hidden_kinds: hidden).edges) ==
+                 2
+      end
+    end
+
+    test "modules below the minimum fan-in or fan-out are left out and counted" do
+      mods = Map.new([fan("A", 0, 3), fan("B", 2, 0), fan("C", 2, 2)])
+      view = GraphView.render(mods, [edge("A", "C")], min_fan_in: 1, min_fan_out: 1)
+
+      assert ids(view.nodes) == ["C"]
+      assert view.edges == []
+      assert view.left_out == 2
+    end
+
+    test "minimums of 0 keep every module" do
+      mods = Map.new([fan("A", 0, 0), fan("B", 0, 0)])
+      assert GraphView.render(mods, [], min_fan_in: 0, min_fan_out: 0).left_out == 0
+    end
+
+    test "a kept module passes every filter and counts against the cap" do
+      mods = Map.new([fan("Focus", 0, 0, 0), fan("A", 5, 5, 9), fan("B", 5, 5, 3)])
+
+      view =
+        GraphView.render(mods, [],
+          keep: MapSet.new(["Focus"]),
+          min_fan_in: 1,
+          max_nodes: 2
+        )
+
+      assert ids(view.nodes) == ["A", "Focus"]
+      assert view.left_out == 1
+    end
+
+    test "the cap keeps the highest scores, ties by name" do
+      mods = Map.new([fan("A", 0, 0, 1), fan("B", 0, 0, 7), fan("C", 0, 0, 1)])
+
+      assert ids(GraphView.render(mods, [], max_nodes: 2).nodes) == ["A", "B"]
+      assert GraphView.render(mods, [], max_nodes: 2).left_out == 1
+    end
+
+    test "a cap smaller than the kept modules draws only those" do
+      mods = Map.new([fan("K1", 0, 0), fan("K2", 0, 0), fan("A", 0, 0, 9)])
+      view = GraphView.render(mods, [], keep: MapSet.new(["K1", "K2"]), max_nodes: 1)
+
+      assert ids(view.nodes) == ["K1", "K2"]
+      assert view.left_out == 1
+    end
+
+    test "no cap and a cap above the count draw everything" do
+      for cap <- [nil, 100] do
+        assert GraphView.render(modules(@mods), [], max_nodes: cap).left_out == 0
+      end
+    end
+  end
+
+  describe "edge_kinds/1" do
+    test "kinds of the edges, once each, sorted" do
+      edges = [edge("A", "B", "references"), edge("A", "C", "calls:xref"), edge("B", "C", :calls)]
+      assert GraphView.edge_kinds(edges) == ["calls", "references"]
+      assert GraphView.edge_kinds([]) == []
     end
   end
 

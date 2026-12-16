@@ -25,7 +25,8 @@ a { color: #8ab4f8; }
   grid-template-areas:
     "status details"
     "graph details"
-    "graph analysis";
+    "graph analysis"
+    "supervision supervision";
   gap: 12px;
   padding: 12px;
 }
@@ -53,6 +54,9 @@ a { color: #8ab4f8; }
    leave the height to the graph. */
 .status dl { grid-template-columns: repeat(3, max-content minmax(0, 1fr)); }
 .status dd { overflow-wrap: anywhere; }
+.scans { margin-top: 6px; }
+.scans table { border-collapse: collapse; margin-top: 4px; }
+.scans th, .scans td { text-align: left; padding: 1px 10px 1px 0; }
 
 @media (max-width: 1400px) {
   .status dl { grid-template-columns: repeat(2, max-content minmax(0, 1fr)); }
@@ -60,6 +64,9 @@ a { color: #8ab4f8; }
 .graph { grid-area: graph; }
 .details { grid-area: details; }
 .analysis { grid-area: analysis; }
+.supervision { grid-area: supervision; }
+.tree, .tree ul { list-style: none; margin: 0; padding-left: 16px; }
+.tree summary { cursor: pointer; }
 
 /* The request feed has a page of its own. */
 .single { padding: 12px; }
@@ -72,6 +79,8 @@ a { color: #8ab4f8; }
 .canvas { height: 640px; background: #101215; border-radius: 4px; }
 
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.row input[type=number] { width: 5em; }
+.row .kinds label { margin-left: 6px; }
 
 input, select, button {
   background: #101215;
@@ -141,3 +150,28 @@ textarea.json { min-height: 60vh; }
 .config-form label.stacked { flex-direction: column; align-items: stretch; }
 .config-form input[type="text"] { min-width: 16ch; }
 .rescan label { display: block; }
+
+/* Runtime page: health beside profiles and connection. */
+.runtime-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-areas:
+    "health profiles"
+    "health connection";
+  align-items: start;
+  gap: 12px;
+  padding: 12px;
+}
+.health { grid-area: health; }
+.profiles { grid-area: profiles; }
+.connection { grid-area: connection; }
+.pulse { grid-template-columns: repeat(3, max-content minmax(0, 1fr)); }
+.trends { display: flex; flex-wrap: wrap; gap: 16px; }
+.trend { margin: 0; width: 200px; }
+.trend svg { width: 200px; height: 40px; background: #101215; border-radius: 3px; }
+.trend polyline { fill: none; stroke: #8ab4f8; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.table { border-collapse: collapse; width: 100%; }
+.table th, .table td { text-align: left; padding: 2px 8px 2px 0; overflow-wrap: anywhere; }
+.profile { margin: 4px 0 8px 12px; }
+.storage .action { border-top: 1px solid #2a2d33; padding: 6px 0; }
+.storage .action:first-of-type { border-top: 0; }

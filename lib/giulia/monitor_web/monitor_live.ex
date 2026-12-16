@@ -1,8 +1,9 @@
 defmodule Giulia.MonitorWeb.MonitorLive do
   @moduledoc """
-  The graph page of the monitor interface (`/ui`): project status
-  (panel A), the graph canvas (D), module details (E) and analysis lists
-  (F) for one project of the worker. The request feed (B) is its own page,
+  The graph page of the monitor interface (`/ui`): project status and
+  recent scans (panels A and C), the graph canvas (D), module details (E),
+  analysis lists (F) and the supervision tree (G) for one project of the
+  worker. The request feed (B) is its own page,
   `Giulia.MonitorWeb.RequestsLive`.
 
   Data comes from `Giulia.Monitor.Panels` on the worker node
@@ -29,6 +30,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   @analysis_timeout 120_000
   @status_every_ms 10_000
   @default_exclude "test/"
+  @default_max_nodes 300
   @analysis_kinds Map.new(Panels.analyses(), &{Atom.to_string(&1), &1})
 
   @impl true
@@ -56,7 +58,8 @@ defmodule Giulia.MonitorWeb.MonitorLive do
        status: nil,
        modules: [],
        sent: %{},
-       ready_at: nil
+       ready_at: nil,
+       supervision: nil
      )
      |> reset_graph(nil)
      |> reset_analysis()}
@@ -101,6 +104,12 @@ defmodule Giulia.MonitorWeb.MonitorLive do
         exclude={@exclude}
         external={@external}
         group_depth={@group_depth}
+        edge_kinds={edge_kinds(@edges, @hidden_kinds)}
+        hidden_kinds={@hidden_kinds}
+        min_fan_in={@min_fan_in}
+        min_fan_out={@min_fan_out}
+        max_nodes={@max_nodes}
+        left_out={if(@view, do: @view.left_out, else: 0)}
         modules={@modules}
         error={@error}
         preparing={preparing?(@error, @status)}
@@ -112,6 +121,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
         kind={@analysis_kind}
         analysis={@analysis}
       />
+      <PanelComponents.supervision_panel supervision={@supervision} modules={@modules} />
     </main>
     <p :if={!@project} class="hint">Choose a project.</p>
     """
@@ -232,6 +242,20 @@ defmodule Giulia.MonitorWeb.MonitorLive do
 
   def handle_async(:unresolved, {:ok, _stale}, socket), do: {:noreply, socket}
 
+  def handle_async(
+        :supervision,
+        {:ok, {project, result}},
+        %{assigns: %{project: project}} = socket
+      ) do
+    {:noreply, assign(socket, supervision: result)}
+  end
+
+  def handle_async(:supervision, {:ok, _stale}, socket), do: {:noreply, socket}
+
+  def handle_async(:supervision, {:exit, reason}, socket) do
+    {:noreply, assign(socket, supervision: {:error, {:analysis_crashed, reason}})}
+  end
+
   def handle_async(:unresolved, {:exit, reason}, socket) do
     {:noreply, assign(socket, unresolved: {:error, {:analysis_crashed, reason}})}
   end
@@ -248,6 +272,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
       |> load_status()
       |> load_modules()
       |> start_unresolved()
+      |> start_supervision()
 
     socket
     |> reset_graph(focus || default_focus(socket.assigns))
@@ -265,6 +290,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
       |> choose_focus()
       |> load_graph()
       |> start_unresolved()
+      |> start_supervision()
 
     case socket.assigns.analysis_kind do
       nil -> socket
@@ -336,6 +362,10 @@ defmodule Giulia.MonitorWeb.MonitorLive do
       exclude: Map.get(socket.assigns, :exclude, @default_exclude),
       external: Map.get(socket.assigns, :external, false),
       group_depth: Map.get(socket.assigns, :group_depth),
+      hidden_kinds: Map.get(socket.assigns, :hidden_kinds, MapSet.new()),
+      min_fan_in: Map.get(socket.assigns, :min_fan_in, 0),
+      min_fan_out: Map.get(socket.assigns, :min_fan_out, 0),
+      max_nodes: Map.get(socket.assigns, :max_nodes, @default_max_nodes),
       expansions: [],
       open_groups: MapSet.new(),
       loaded: %{},
@@ -423,7 +453,11 @@ defmodule Giulia.MonitorWeb.MonitorLive do
       GraphView.render(loaded, edges,
         group_depth: socket.assigns.group_depth,
         expanded: socket.assigns.open_groups,
-        keep: MapSet.new(Enum.reject([focus, selected], &is_nil/1))
+        keep: MapSet.new(Enum.reject([focus, selected], &is_nil/1)),
+        hidden_kinds: socket.assigns.hidden_kinds,
+        min_fan_in: socket.assigns.min_fan_in,
+        min_fan_out: socket.assigns.min_fan_out,
+        max_nodes: socket.assigns.max_nodes
       )
 
     patch = GraphView.diff(socket.assigns.sent, view)
@@ -445,8 +479,17 @@ defmodule Giulia.MonitorWeb.MonitorLive do
     exclude = params["exclude"] || socket.assigns.exclude
     external = params["external"] == "true"
     group_depth = parse_group_depth(params["group_depth"])
+    %{min_fan_in: min_in, min_fan_out: min_out, max_nodes: max_nodes} = socket.assigns
 
-    socket = assign(socket, group_depth: group_depth)
+    socket =
+      assign(socket,
+        group_depth: group_depth,
+        hidden_kinds: hidden_kinds(params["kinds"], socket.assigns),
+        min_fan_in: parse_count(params["min_fan_in"], min_in),
+        min_fan_out: parse_count(params["min_fan_out"], min_out),
+        max_nodes: parse_max_nodes(params["max_nodes"], max_nodes)
+      )
+
     %{depth: was_depth, exclude: was_exclude, external: was_external} = socket.assigns
 
     if {depth, exclude, external} != {was_depth, was_exclude, was_external} do
@@ -459,6 +502,40 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   defp parse_depth(value, current) do
     case Integer.parse(value || "") do
       {n, ""} when n >= 0 -> min(n, Panels.max_depth())
+      _ -> current
+    end
+  end
+
+  # The kinds offered are those of the loaded edges and those hidden.
+  defp edge_kinds(edges, hidden),
+    do: Enum.sort(Enum.uniq(GraphView.edge_kinds(edges) ++ MapSet.to_list(hidden)))
+
+  # The form sends the checked kinds (and "" so an all-unchecked form still
+  # sends the field); the others are hidden. Absent: unchanged.
+  defp hidden_kinds(nil, assigns), do: assigns.hidden_kinds
+
+  defp hidden_kinds(checked, assigns) when is_list(checked) do
+    assigns.edges
+    |> edge_kinds(assigns.hidden_kinds)
+    |> Enum.reject(&(&1 in checked))
+    |> MapSet.new()
+  end
+
+  defp hidden_kinds(_other, assigns), do: assigns.hidden_kinds
+
+  defp parse_count(value, current) do
+    case Integer.parse(value || "") do
+      {n, ""} when n >= 0 -> n
+      _ -> current
+    end
+  end
+
+  # Empty: no cap.
+  defp parse_max_nodes("", _current), do: nil
+
+  defp parse_max_nodes(value, current) do
+    case Integer.parse(value || "") do
+      {n, ""} when n > 0 -> n
       _ -> current
     end
   end
@@ -486,6 +563,18 @@ defmodule Giulia.MonitorWeb.MonitorLive do
 
   defp reset_analysis(socket),
     do: assign(socket, analysis_kind: nil, analysis: nil, unresolved: nil)
+
+  # The supervision tree is parsed from the ASTs on each read: once per
+  # graph, in the background.
+  defp start_supervision(socket) do
+    %{worker: worker, project: project} = socket.assigns
+
+    socket
+    |> assign(supervision: :loading)
+    |> start_async(:supervision, fn ->
+      {project, Remote.call(worker, Panels, :supervision, [project], @analysis_timeout)}
+    end)
+  end
 
   defp start_analysis(socket, kind) do
     %{worker: worker, project: project} = socket.assigns

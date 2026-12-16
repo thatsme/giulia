@@ -193,8 +193,20 @@ defmodule Giulia.Monitor.PanelsTest do
       assert stats.vertices > 0
     end
 
-    test "a project never indexed has a status and no counts" do
-      assert {:ok, %{stats: nil, metrics_ready: false}} = Panels.status(never_indexed())
+    test "a project never indexed has a status, no counts and no scans" do
+      assert {:ok, %{stats: nil, metrics_ready: false, scans: []}} =
+               Panels.status(never_indexed())
+    end
+
+    # Protects: panel C lists the scans the Indexer ran for the project,
+    # with the files it indexed.
+    test "a scanned project lists its scan, newest first", %{project: p} do
+      {:ok, %{scans: [latest | _]}} = Panels.status(p)
+
+      assert latest.kind in ["scan", "forced scan"]
+      assert latest.outcome == "ok"
+      assert latest.files > 0
+      assert is_integer(latest.duration_ms)
     end
 
     # Protects: the page can tell "ready" from "ready with its metrics", so
@@ -202,6 +214,47 @@ defmodule Giulia.Monitor.PanelsTest do
     test "metrics are ready once the heatmap of the current graph is cached", %{project: p} do
       {:ok, _} = Panels.analysis(p, :isolated_complexity)
       assert {:ok, %{metrics_ready: true}} = Panels.status(p)
+    end
+  end
+
+  describe "supervision/1" do
+    test "a project without supervisors has an empty tree", %{project: p} do
+      assert {:ok, %{roots: [], supervisor_count: 0}} = Panels.supervision(p)
+    end
+
+    # Protects: panel G reads the tree the knowledge endpoint serves, with
+    # each supervisor's children in start order.
+    test "a supervisor and its children, in start order" do
+      project =
+        Path.join(System.tmp_dir!(), "giulia_panels_sup_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(Path.join(project, "lib"))
+      File.write!(Path.join(project, "GIULIA.md"), "# fixture\n")
+
+      File.write!(Path.join(project, "lib/sup.ex"), """
+      defmodule SupFx.Sup do
+        use Supervisor
+        def init(_arg) do
+          children = [SupFx.First, {SupFx.Second, restart: :temporary}]
+          Supervisor.init(children, strategy: :rest_for_one)
+        end
+      end
+      """)
+
+      on_exit(fn -> File.rm_rf!(project) end)
+      :ok = Indexer.scan(project)
+      wait_until(fn -> match?({:ok, _}, Panels.supervision(project)) end)
+
+      {:ok, tree} = Panels.supervision(project)
+
+      assert [%{key: "SupFx.Sup", children: [first, second]}] = tree.roots
+      assert first.key == "SupFx.First" and second.key == "SupFx.Second"
+      assert Enum.all?(tree.edges, &(&1.strategy == "rest_for_one"))
+    end
+
+    test "no path, or a project never indexed, is reported as such" do
+      assert Panels.supervision(nil) == {:error, :missing_path}
+      assert {:not_ready, _} = Panels.supervision(never_indexed())
     end
   end
 

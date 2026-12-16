@@ -6,6 +6,48 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — runtime and storage pages in the monitor interface
+
+`/ui/runtime` shows the worker's pulse (memory, processes, run queue, ETS,
+uptime, warnings), the alerts the monitor's collector raises, a trend of
+memory, processes and run queue over the last 20 samples and the top
+processes by reductions, memory or message queue, refreshed every 5 s; the
+burst profiles the monitor records (peak usage, hot modules, bottleneck
+notes); the monitor's phase, and an observation of another BEAM node,
+started (node, optional cookie, interval) and stopped from the page.
+
+`/ui/storage` runs, for one project ready on the worker and on demand, the
+L2 cache check, L1 against L2, L1 against L3 and the L2 compaction
+(optionally pruning old ArcadeDB builds; confirmed in the browser first),
+each with its verdict and full report, as the matching endpoints answer.
+
+### Added — supervision tree in the monitor interface
+
+The graph page has a Supervision tree panel: the project's supervisors and
+their children in start order, with each supervisor's strategy, restart
+types other than `permanent`, dynamic supervisors, conditional children and
+child lists that are built at run time. It is read once per graph, in the
+background, and a project module in the tree focuses the graph.
+
+### Added — scan history
+
+The Indexer records the newest 20 scans, refreshes and warm restores of
+each project: kind (`scan`, `forced scan`, `refresh`, `warm restore`), start
+time, duration, outcome (`ok`, `empty`, `unchanged`, `failed` with its
+reason) and files indexed. The history is held in memory and starts empty
+when the daemon starts. The status panel of the monitor interface shows the
+latest entry and, unfolded, the full list.
+
+### Added — graph filters in the monitor interface
+
+The graph page filters the modules it has loaded by edge kind (`calls`,
+`depends_on`, `implements`, `references`, and any other kind the loaded edges
+carry), by minimum fan-in and fan-out, and by a cap on the modules drawn
+(300 by default; the highest heatmap scores are kept). The focus module and
+the selected module are always drawn. The page states how many loaded
+modules the filters and the cap leave out. Changing a filter reads nothing
+new from the worker; only the difference is sent to the browser.
+
 ### Added — configuration edited from the monitor interface, as local overrides
 
 The files in `priv/config/` stay the shipped defaults. A file of the same

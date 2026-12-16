@@ -73,7 +73,12 @@ Ecto query DSLs).
 Since then: the request feed on its own page, `/ui/requests` (build 229),
 and panel L, `/ui/config` (builds 230–232): local overrides of the
 configuration files, edited as a form or as JSON, checked, saved and
-applied without a restart.
+applied without a restart. Phase 2 implemented (builds 233–237): graph
+filters by edge kind, minimum fan-in and fan-out and a node cap; scan
+history; the supervision tree; `/ui/runtime` (worker health, burst
+profiles, connection and observation); `/ui/storage` (cache checks and
+compaction). The static pages `/api/monitor` and `/api/monitor/graph`
+remain.
 
 **Problem.** The monitor's interface is two hand-written static pages,
 `priv/static/monitor.html` and `priv/static/graph.html`, served by the Plug
@@ -92,7 +97,7 @@ calls.
 |---|---|---|---|---|
 | A | Project status | Scan state, freshness, compile outcome, toolchain mismatches, cache status, Merkle root, graph counts | `GET /api/index/status`, `GET /api/knowledge/stats` | On a graph-ready notice; freshness periodic |
 | B | Event feed | Request events filtered by project, category and excluded endpoints (filters applied on the server); response body on selection | `Monitor.Store` | Live |
-| C | Scan history | Warm, cold and incremental scans with durations | Telemetry events | Live |
+| C | Scan history | Scans, refreshes and warm restores with durations and outcomes | `Indexer.scan_history/1` | With the status |
 | D | Graph canvas | Focus module and its neighbours, expanded on click | `Knowledge.Store` | On click; on a graph-ready notice |
 | E | Module details | Heatmap score and zone, change risk, fan-in/out, complexity, callbacks, unresolved calls, runtime hot spots | `module_details`, `heatmap`, `change_risk`, `undefined_calls`, `hot_spots` | On selection |
 | F | Analysis lists | Cycles, god modules and facades, dead code, unprotected hubs, OTP risks, single-implementer behaviours, isolated complexity, orphan specs, duplicates; each row can focus the graph on its module | The matching `GET /api/knowledge/*` analyses | On opening; on a graph-ready notice |
@@ -169,7 +174,9 @@ updates stay hand-written JavaScript.
 
 1. Panels A, B, D, E and F; graph filters 1–4 and 6. Implemented (build 223).
 2. Panels C, G, H, I, J and K; graph filters 5, 7 and 8. (Panel L
-   implemented, builds 230–232.)
+   implemented, builds 230–232; filters 5, 7 and 8, build 233; panel C,
+   build 234; panel G, build 235; panels H, I and J, build 236; panel K,
+   build 237.)
 
 **Done when.** The graph view opens on a focus module, expands on click
 without reloading, and updates after a rescan without a page reload; the

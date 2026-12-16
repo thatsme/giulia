@@ -4269,6 +4269,38 @@ page and the graph page, keeping the project.
 
 ---
 
+### GET /ui/runtime (monitor node, port 4001)
+
+The runtime page of the monitor interface: the worker's pulse (memory,
+processes, run queue, ETS, uptime, warnings), the collector's alerts, a
+trend of memory, processes and run queue over the last 20 samples, and the
+top processes by reductions, memory or message queue; the burst profiles
+recorded by the monitor (peak usage, hot modules, bottleneck notes); the
+monitor's phase and its observation of another node, started (node,
+optional cookie, interval) and stopped from the page. Read every 5 s.
+
+**Parameters (query):** `project` (optional, kept for the other pages).
+
+**Response:** HTML page (LiveView).
+
+---
+
+### GET /ui/storage (monitor node, port 4001)
+
+The storage page of the monitor interface, for one project ready on the
+worker, each action on demand, with its verdict and full report: the L2
+cache check (as `POST /api/index/verify`), L1 against L2 (as
+`GET /api/knowledge/verify_l2?check=all`), L1 against L3 (as
+`GET /api/knowledge/verify_l3`) and the L2 compaction (as
+`POST /api/index/compact`, optionally `include=arcade`), which the browser
+asks to confirm first.
+
+**Parameters (query):** `project` (optional; without it the page asks for one).
+
+**Response:** HTML page (LiveView).
+
+---
+
 ### GET /api/monitor
 
 Serve the Logic Monitor HTML dashboard. Opens in a browser for real-time inference telemetry visualization.

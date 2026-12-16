@@ -9,7 +9,7 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   alias Phoenix.LiveView.JS
 
   @doc "Page header: page menu, project choice and the node the data comes from."
-  attr(:page, :atom, required: true, values: [:graph, :requests, :config])
+  attr(:page, :atom, required: true, values: [:graph, :requests, :runtime, :storage, :config])
   attr(:projects, :list, required: true)
   attr(:project, :string, default: nil)
   attr(:worker, :atom, required: true)
@@ -29,6 +29,18 @@ defmodule Giulia.MonitorWeb.PanelComponents do
           class={@page == :requests && "current"}
         >
           Requests
+        </.link>
+        <.link
+          navigate={page_path("/ui/runtime", @project)}
+          class={@page == :runtime && "current"}
+        >
+          Runtime
+        </.link>
+        <.link
+          navigate={page_path("/ui/storage", @project)}
+          class={@page == :storage && "current"}
+        >
+          Storage
         </.link>
         <.link navigate={page_path("/ui/config", @project)} class={@page == :config && "current"}>
           Config
@@ -78,7 +90,39 @@ defmodule Giulia.MonitorWeb.PanelComponents do
         <dt>Graph</dt>
         <dd>{graph_counts(@status.stats)}</dd>
       </dl>
+      <.scan_history :if={@status} scans={Map.get(@status, :scans, [])} />
     </section>
+    """
+  end
+
+  attr(:scans, :list, required: true)
+
+  # Panel C: the newest scan on one line, the others on opening.
+  defp scan_history(assigns) do
+    ~H"""
+    <details class="scans">
+      <summary>
+        Recent scans
+        <span :if={@scans == []} class="muted">· none since the daemon started</span>
+        <span :if={@scans != []}>· {scan_line(hd(@scans))}</span>
+      </summary>
+      <table :if={@scans != []}>
+        <tr>
+          <th>Started</th>
+          <th>Kind</th>
+          <th>Outcome</th>
+          <th>Files</th>
+          <th>Duration</th>
+        </tr>
+        <tr :for={s <- @scans}>
+          <td>{time(s.started_at)}</td>
+          <td>{s.kind}</td>
+          <td class={outcome_class(s.outcome)} title={s.error}>{s.outcome}</td>
+          <td>{s.files}</td>
+          <td>{duration(s.duration_ms)}</td>
+        </tr>
+      </table>
+    </details>
     """
   end
 
@@ -89,6 +133,12 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   attr(:exclude, :string, required: true)
   attr(:external, :boolean, required: true)
   attr(:group_depth, :integer, default: nil)
+  attr(:edge_kinds, :list, default: [])
+  attr(:hidden_kinds, :any, default: MapSet.new())
+  attr(:min_fan_in, :integer, default: 0)
+  attr(:min_fan_out, :integer, default: 0)
+  attr(:max_nodes, :integer, default: nil)
+  attr(:left_out, :integer, default: 0)
   attr(:modules, :list, required: true)
   attr(:error, :any, default: nil)
   attr(:preparing, :boolean, default: false)
@@ -127,7 +177,36 @@ defmodule Giulia.MonitorWeb.PanelComponents do
             <option :for={d <- 1..4} value={d} selected={d == @group_depth}>{d} segments</option>
           </select>
         </label>
+        <span :if={@edge_kinds != []} class="kinds">
+          Edges
+          <input type="hidden" name="kinds[]" value="" />
+          <label :for={k <- @edge_kinds}>
+            <input type="checkbox" name="kinds[]" value={k} checked={k not in @hidden_kinds} />{k}
+          </label>
+        </span>
+        <label>
+          Min fan-in
+          <input type="number" name="min_fan_in" min="0" value={@min_fan_in} phx-debounce="500" />
+        </label>
+        <label>
+          Min fan-out
+          <input type="number" name="min_fan_out" min="0" value={@min_fan_out} phx-debounce="500" />
+        </label>
+        <label>
+          Max nodes
+          <input
+            type="number"
+            name="max_nodes"
+            min="1"
+            value={@max_nodes}
+            placeholder="no cap"
+            phx-debounce="500"
+          />
+        </label>
       </form>
+      <p :if={@left_out > 0} class="warn">
+        {@left_out} loaded modules not shown (filters or node cap).
+      </p>
       <p :if={@error && @preparing} class="warn">
         Scan completed — preparing the graph metrics…
       </p>
@@ -235,6 +314,198 @@ defmodule Giulia.MonitorWeb.PanelComponents do
     """
   end
 
+  @doc """
+  Panel G: the static supervision tree, folded below the top level. A
+  project module in it focuses the graph.
+  """
+  attr(:supervision, :any, default: nil)
+  attr(:modules, :list, default: [])
+
+  @spec supervision_panel(map()) :: Phoenix.LiveView.Rendered.t()
+  def supervision_panel(assigns) do
+    ~H"""
+    <section id="panel-supervision" class="panel supervision">
+      <h2 phx-click={toggle("supervision")} title="Fold or unfold">Supervision tree</h2>
+      <p :if={@supervision == :loading} class="muted">Reading…</p>
+      <p
+        :if={match?({:error, _}, @supervision) or match?({:not_ready, _}, @supervision)}
+        class="error"
+      >
+        {format_error(@supervision)}
+      </p>
+      <.supervision_body
+        :if={match?({:ok, _}, @supervision)}
+        tree={elem(@supervision, 1)}
+        modules={MapSet.new(@modules)}
+      />
+    </section>
+    """
+  end
+
+  attr(:tree, :map, required: true)
+  attr(:modules, :any, required: true)
+
+  defp supervision_body(assigns) do
+    assigns = assign(assigns, :strategies, Map.new(assigns.tree.edges, &{&1.from, &1.strategy}))
+
+    ~H"""
+    <div>
+      <p :if={@tree.roots == []} class="muted">No supervisor found in the project's code.</p>
+      <p :if={@tree.roots != []} class="muted">
+        {@tree.supervisor_count} supervisors · {@tree.supervised_count} supervised processes.
+        Children in start order.
+      </p>
+      <ul class="tree">
+        <.sup_node
+          :for={node <- @tree.roots}
+          node={node}
+          strategies={@strategies}
+          modules={@modules}
+          open={true}
+        />
+      </ul>
+    </div>
+    """
+  end
+
+  attr(:node, :map, required: true)
+  attr(:strategies, :map, required: true)
+  attr(:modules, :any, required: true)
+  attr(:open, :boolean, default: false)
+
+  defp sup_node(assigns) do
+    ~H"""
+    <li>
+      <details :if={@node.children != []} open={@open}>
+        <summary><.sup_label node={@node} strategies={@strategies} modules={@modules} /></summary>
+        <ul>
+          <.sup_node :for={c <- @node.children} node={c} strategies={@strategies} modules={@modules} />
+        </ul>
+      </details>
+      <span :if={@node.children == []}>
+        <.sup_label node={@node} strategies={@strategies} modules={@modules} />
+      </span>
+    </li>
+    """
+  end
+
+  attr(:node, :map, required: true)
+  attr(:strategies, :map, required: true)
+  attr(:modules, :any, required: true)
+
+  defp sup_label(assigns) do
+    ~H"""
+    <a :if={@node.key in @modules} href="#" phx-click="focus" phx-value-module={@node.key}>
+      {@node.key}
+    </a>
+    <span :if={@node.key not in @modules}>{@node.key}</span>
+    <span class="muted">{sup_flags(@node, @strategies)}</span>
+    <span :if={@node[:children_unresolved]} class="warn" title="The child list is built at run time">
+      children not resolved
+    </span>
+    """
+  end
+
+  @doc """
+  Panel K: storage checks and compaction, each with its last report
+  (`results`: action => `:running` or the result).
+  """
+  attr(:results, :map, required: true)
+
+  @spec storage_panel(map()) :: Phoenix.LiveView.Rendered.t()
+  def storage_panel(assigns) do
+    ~H"""
+    <section id="panel-storage" class="panel storage">
+      <h2 phx-click={toggle("storage")} title="Fold or unfold">Storage</h2>
+      <div :for={{key, title, help} <- storage_actions()} class="action">
+        <div class="row">
+          <button
+            :if={key != :compact}
+            type="button"
+            phx-click="check"
+            phx-value-check={key}
+            disabled={@results[key] == :running}
+          >
+            {title}
+          </button>
+          <form :if={key == :compact} id="compact-form" phx-submit="compact" class="row">
+            <button
+              type="submit"
+              data-confirm="Compact the L2 cache of this project? CubDB rewrites its file; no entry in use is lost."
+              disabled={@results[key] == :running}
+            >
+              {title}
+            </button>
+            <label>
+              <input type="checkbox" name="prune_l3" value="true" />
+              also remove ArcadeDB rows of builds past the retention window
+            </label>
+          </form>
+          <span class="muted">{help}</span>
+        </div>
+        <p :if={@results[key] == :running} class="muted">Running…</p>
+        <.storage_result :if={@results[key] not in [nil, :running]} result={@results[key]} />
+      </div>
+    </section>
+    """
+  end
+
+  attr(:result, :any, required: true)
+
+  defp storage_result(assigns) do
+    ~H"""
+    <div>
+      <p :if={match?({:ok, _}, @result)} class={verdict_class(elem(@result, 1))}>
+        {verdict(elem(@result, 1))}
+      </p>
+      <p :if={!match?({:ok, _}, @result)} class={message_class(@result)}>
+        {format_error(@result)}
+      </p>
+      <details :if={match?({:ok, _}, @result)}>
+        <summary>Report</summary>
+        <pre>{report_text(elem(@result, 1))}</pre>
+      </details>
+    </div>
+    """
+  end
+
+  defp storage_actions do
+    [
+      {:cache, "Verify the L2 cache",
+       "Recomputes the Merkle tree of the cached files and compares it with the stored one."},
+      {:l2, "Compare L1 with L2",
+       "The graph, ASTs and metrics in memory against the cache on disk: counts and a sample."},
+      {:l3, "Compare L1 with L3",
+       "Function call edges in memory against ArcadeDB: a sample per resolution kind."},
+      {:compact, "Compact the L2 cache",
+       "Rewrites the cache file without superseded entries, to reclaim disk space."}
+    ]
+  end
+
+  defp verdict(%{overall: overall}), do: "Result: #{overall}"
+  defp verdict(%{status: status}), do: "Result: #{status}"
+  defp verdict(_report), do: "Done."
+
+  # `overall` is an atom in some reports, a string in others.
+  defp verdict_class(%{overall: overall}) do
+    case to_string(overall) do
+      "pass" -> "ok"
+      "incomplete" -> "warn"
+      _fail -> "error"
+    end
+  end
+
+  defp verdict_class(%{status: status}) when status in ["ok", "compacting"], do: "ok"
+  defp verdict_class(%{status: "no_cache"}), do: "warn"
+  defp verdict_class(_report), do: "error"
+
+  defp report_text(report) do
+    case Jason.encode(report, pretty: true) do
+      {:ok, text} -> text
+      {:error, _not_json} -> inspect(report, pretty: true, limit: :infinity)
+    end
+  end
+
   @doc "Panel B: the worker's request feed, newest first."
   attr(:events, :any, required: true)
   attr(:only_project, :boolean, required: true)
@@ -304,6 +575,9 @@ defmodule Giulia.MonitorWeb.PanelComponents do
 
   def format_error({:error, {:analysis_crashed, reason}}),
     do: "The analysis failed: #{inspect(reason)}"
+
+  def format_error({:error, {:storage_crashed, reason}}),
+    do: "The action failed: #{inspect(reason)}"
 
   def format_error({:error, message}) when is_binary(message), do: message
   def format_error(other), do: inspect(other)
@@ -394,6 +668,30 @@ defmodule Giulia.MonitorWeb.PanelComponents do
 
   defp describe(:undefined_calls),
     do: "Modules calling a function that does not exist (wrong name or arity, removed function)."
+
+  defp scan_line(s),
+    do:
+      "#{s.kind} at #{time(s.started_at)}, #{s.outcome}, #{s.files} files, #{duration(s.duration_ms)}"
+
+  defp outcome_class(outcome) when outcome in ["ok", "unchanged"], do: "ok"
+  defp outcome_class("empty"), do: "warn"
+  defp outcome_class(_outcome), do: "error"
+
+  defp duration(nil), do: "–"
+  defp duration(ms) when ms < 1000, do: "#{ms} ms"
+  defp duration(ms), do: "#{Float.round(ms / 1000, 1)} s"
+
+  defp sup_flags(node, strategies) do
+    [
+      strategies[node.key],
+      node[:dynamic] && "dynamic",
+      node[:restart] && node.restart != :permanent && to_string(node.restart),
+      node[:conditional] && "conditional",
+      node[:cycle] && "cycle"
+    ]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.join(" · ")
+  end
 
   defp time(%DateTime{} = at), do: Calendar.strftime(at, "%H:%M:%S")
   defp time(_other), do: ""

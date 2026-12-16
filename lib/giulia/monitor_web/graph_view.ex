@@ -3,12 +3,24 @@ defmodule Giulia.MonitorWeb.GraphView do
   What the graph canvas shows, from the modules and edges a viewer has
   loaded, and what to send the browser to get there.
 
-  `render/3` applies namespace grouping: with a group depth `n`, the
-  modules whose name has more than `n` segments are drawn as one node per
-  `n`-segment prefix (`"group:" <> prefix`), unless the prefix is expanded,
-  the module is kept apart (the focus, the selected module), or the group
-  would hold a single module. Edges follow their ends to the drawn nodes;
-  edges inside one drawn node are dropped and parallel ones merged.
+  `render/3` first filters the modules and edges, then groups them.
+
+    * Edge kinds: an edge's kind is its label up to the first `:`
+      (`"calls:xref"` is a `calls` edge); edges of a hidden kind are not
+      drawn.
+    * Minimum fan-in and fan-out: a module below either is not drawn.
+    * Node cap: at most `max_nodes` modules are drawn, the highest scores
+      first; `left_out` counts those the filters and the cap removed.
+
+  The modules kept apart (the focus, the selected module) pass every
+  filter.
+
+  Namespace grouping: with a group depth `n`, the modules whose name has
+  more than `n` segments are drawn as one node per `n`-segment prefix
+  (`"group:" <> prefix`), unless the prefix is expanded, the module is
+  kept apart, or the group would hold a single module. Edges follow their
+  ends to the drawn nodes; edges inside one drawn node are dropped and
+  parallel ones merged.
 
   `diff/2` compares a rendered view with what the browser holds
   (element id => data) and answers the elements to add or update and the
@@ -16,7 +28,12 @@ defmodule Giulia.MonitorWeb.GraphView do
   """
 
   @type element :: %{required(:id) => String.t(), optional(atom()) => term()}
-  @type view :: %{nodes: [element()], edges: [element()], owner: %{String.t() => String.t()}}
+  @type view :: %{
+          nodes: [element()],
+          edges: [element()],
+          owner: %{String.t() => String.t()},
+          left_out: non_neg_integer()
+        }
 
   @zone_rank %{"green" => 0, "yellow" => 1, "red" => 2}
 
@@ -24,17 +41,26 @@ defmodule Giulia.MonitorWeb.GraphView do
   Draw `modules` (id => node data) and `edges` (`%{source, target, label}`;
   edges with an end outside `modules` are left out).
 
-  Options: `:group_depth` (`nil`, no grouping, or a positive integer),
-  `:expanded` (prefixes drawn as their modules) and `:keep` (modules never
-  grouped), both `MapSet`s. `owner` maps each module to the id of the node
-  that draws it.
+  Options:
+
+    * `:group_depth` — `nil` (no grouping) or a positive integer;
+    * `:expanded` — prefixes drawn as their modules (`MapSet`);
+    * `:keep` — modules never grouped nor filtered out (`MapSet`);
+    * `:hidden_kinds` — edge kinds not drawn (`MapSet`);
+    * `:min_fan_in`, `:min_fan_out` — default 0;
+    * `:max_nodes` — `nil` (no cap) or a positive integer.
+
+  `owner` maps each drawn module to the id of the node that draws it.
   """
   @spec render(%{String.t() => map()}, [map()], keyword()) :: view()
   def render(modules, edges, opts \\ []) do
-    owner = owners(modules, opts)
+    shown = filter_modules(modules, opts)
+    hidden_kinds = Keyword.get(opts, :hidden_kinds, MapSet.new())
+    edges = Enum.reject(edges, &(edge_kind(&1.label) in hidden_kinds))
+    owner = owners(shown, opts)
 
     nodes =
-      modules
+      shown
       |> Enum.group_by(fn {id, _data} -> owner[id] end, fn {_id, data} -> data end)
       |> Enum.map(fn
         {id, [data]} when id == data.id -> data
@@ -52,7 +78,46 @@ defmodule Giulia.MonitorWeb.GraphView do
         %{id: "#{s}|#{t}|#{label}", source: s, target: t, label: label}
       end)
 
-    %{nodes: nodes, edges: drawn_edges, owner: owner}
+    %{
+      nodes: nodes,
+      edges: drawn_edges,
+      owner: owner,
+      left_out: map_size(modules) - map_size(shown)
+    }
+  end
+
+  @doc "The kinds of `edges` (label up to the first `:`), sorted."
+  @spec edge_kinds([map()]) :: [String.t()]
+  def edge_kinds(edges) do
+    edges
+    |> Enum.map(&edge_kind(&1.label))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp edge_kind(label), do: label |> to_string() |> String.split(":", parts: 2) |> hd()
+
+  defp filter_modules(modules, opts) do
+    keep = Keyword.get(opts, :keep, MapSet.new())
+    min_in = Keyword.get(opts, :min_fan_in, 0)
+    min_out = Keyword.get(opts, :min_fan_out, 0)
+
+    {kept, rest} = Enum.split_with(modules, fn {id, _data} -> id in keep end)
+
+    passing =
+      Enum.filter(rest, fn {_id, data} ->
+        Map.get(data, :fan_in, 0) >= min_in and Map.get(data, :fan_out, 0) >= min_out
+      end)
+
+    Map.new(kept ++ cap(passing, Keyword.get(opts, :max_nodes), length(kept)))
+  end
+
+  defp cap(modules, nil, _taken), do: modules
+
+  defp cap(modules, max, taken) do
+    modules
+    |> Enum.sort_by(fn {id, data} -> {-Map.get(data, :score, 0), id} end)
+    |> Enum.take(max(max - taken, 0))
   end
 
   defp owners(modules, opts) do

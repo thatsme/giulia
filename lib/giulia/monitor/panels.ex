@@ -72,16 +72,30 @@ defmodule Giulia.Monitor.Panels do
   end
 
   @doc """
-  Panel A: the index status of the project (as `GET /api/index/status`)
+  Panels A and C: the index status of the project (as `GET /api/index/status`)
   and, when the project is ready, its graph counts (as
   `GET /api/knowledge/stats`; `nil` otherwise). `metrics_ready` tells
   whether the metrics of the current graph are cached: right after a
   rebuild the project is ready but its metrics are still being computed.
+  `scans` are the project's recent scans, newest first (panel C,
+  `Giulia.Context.Indexer.scan_history/1`).
   """
   @spec status(String.t() | nil) ::
-          {:ok, %{status: map(), stats: map() | nil, metrics_ready: boolean()}}
+          {:ok,
+           %{
+             status: map(),
+             stats: map() | nil,
+             metrics_ready: boolean(),
+             scans: [Giulia.Context.ScanLog.entry()]
+           }}
   def status(raw_path) do
     status = Giulia.Context.Indexer.status_with_cache(raw_path)
+
+    scans =
+      case status.project_path do
+        nil -> []
+        path -> Giulia.Context.Indexer.scan_history(path)
+      end
 
     {stats, metrics_ready} =
       case Edge.resolve_ready(%{"path" => raw_path}) do
@@ -89,7 +103,7 @@ defmodule Giulia.Monitor.Panels do
         _ -> {nil, false}
       end
 
-    {:ok, %{status: status, stats: stats, metrics_ready: metrics_ready}}
+    {:ok, %{status: status, stats: stats, metrics_ready: metrics_ready, scans: scans}}
   end
 
   @doc """
@@ -281,6 +295,20 @@ defmodule Giulia.Monitor.Panels do
     case Giulia.Runtime.Inspector.hot_spots(:local, path) do
       {:ok, spots} -> Enum.filter(spots, &(&1.module == module))
       {:error, _reason} -> []
+    end
+  end
+
+  @doc """
+  Panel G: the project's static supervision tree, as
+  `GET /api/knowledge/supervision` returns it (`roots`, nested
+  `children`; `edges` carry each supervisor's strategy).
+  """
+  @spec supervision(String.t() | nil) :: {:ok, map()} | failure()
+  def supervision(raw_path) do
+    with {:ok, path} <- resolve(raw_path) do
+      guarded("GET /api/knowledge/supervision", raw_path, fn ->
+        Facade.supervision(path, %{})
+      end)
     end
   end
 

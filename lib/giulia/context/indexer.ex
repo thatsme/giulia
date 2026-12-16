@@ -211,6 +211,14 @@ defmodule Giulia.Context.Indexer do
     do: GenServer.call(__MODULE__, {:compiled_since, project_path})
 
   @doc """
+  The recent scans, refreshes and warm restores of `project_path`, newest
+  first (`Giulia.Context.ScanLog`).
+  """
+  @spec scan_history(String.t()) :: [Giulia.Context.ScanLog.entry()]
+  def scan_history(project_path),
+    do: GenServer.call(__MODULE__, {:scan_history, project_path})
+
+  @doc """
   Status report enriched with the L2 Merkle cache_status (`"warm" |
   "cold" | "no_project"`). Single source of truth for both the HTTP
   `GET /api/index/status` route and the MCP `index_status` tool.
@@ -305,7 +313,9 @@ defmodule Giulia.Context.Indexer do
        # refreshes: %{task_ref => project_path}; committing: projects whose
        # refresh is writing its result (see run_refresh/2).
        refreshes: %{},
-       committing: MapSet.new()
+       committing: MapSet.new(),
+       # scan_log: the recent scans of each project (see scan_history/1).
+       scan_log: Giulia.Context.ScanLog.new()
      }}
   end
 
@@ -329,9 +339,16 @@ defmodule Giulia.Context.Indexer do
 
     state =
       cond do
-        changing? and not was_changing? -> open_change(state, project_path)
-        was_changing? and not changing? -> close_change(state, project_path)
-        true -> state
+        changing? and not was_changing? ->
+          open_change(state, project_path)
+
+        was_changing? and not changing? ->
+          state
+          |> close_change(project_path)
+          |> log_finish(project_path, project_state)
+
+        true ->
+          state
       end
 
     %{
@@ -361,6 +378,42 @@ defmodule Giulia.Context.Indexer do
     end
   end
 
+  defp log_start(state, project_path, kind),
+    do: %{state | scan_log: Giulia.Context.ScanLog.start(state.scan_log, project_path, kind)}
+
+  # A scan ends at its final status.
+  defp log_finish(state, project_path, project_state) do
+    outcome =
+      case project_state.status do
+        :idle -> "ok"
+        other -> Atom.to_string(other)
+      end
+
+    scan_log =
+      Giulia.Context.ScanLog.finish(
+        state.scan_log,
+        project_path,
+        outcome,
+        project_state.file_count,
+        project_state[:error]
+      )
+
+    %{state | scan_log: scan_log}
+  end
+
+  defp log_refresh(state, project_path, last_refresh) do
+    scan_log =
+      Giulia.Context.ScanLog.finish(
+        state.scan_log,
+        project_path,
+        last_refresh.status,
+        Map.get(last_refresh, :reindexed, 0),
+        last_refresh[:error]
+      )
+
+    %{state | scan_log: scan_log}
+  end
+
   @impl true
   @spec handle_cast(term(), map()) :: {:noreply, map()}
   def handle_cast({:scan, project_path, opts}, state) do
@@ -381,7 +434,9 @@ defmodule Giulia.Context.Indexer do
       {:noreply, state}
     else
       project_state = %{status: :idle, last_scan: nil, file_count: file_count}
-      {:noreply, put_project_status(state, project_path, project_state)}
+      scan_log = Giulia.Context.ScanLog.restored(state.scan_log, project_path, file_count)
+
+      {:noreply, put_project_status(%{state | scan_log: scan_log}, project_path, project_state)}
     end
   end
 
@@ -571,6 +626,7 @@ defmodule Giulia.Context.Indexer do
 
       state
       |> Map.update!(:committing, &MapSet.delete(&1, project_path))
+      |> log_refresh(project_path, %{status: "failed", error: "died while writing: #{error}"})
       |> put_project_status(project_path, %{
         status: :failed,
         error: "refresh died while writing: #{error}",
@@ -589,6 +645,8 @@ defmodule Giulia.Context.Indexer do
   end
 
   defp put_refresh_result(state, project_path, last_refresh) do
+    state = log_refresh(state, project_path, last_refresh)
+
     project_state =
       state
       |> get_project_status(project_path)
@@ -735,6 +793,7 @@ defmodule Giulia.Context.Indexer do
       end)
 
     state
+    |> log_start(project_path, "refresh")
     |> put_project_status(project_path, project_state)
     |> Map.update!(:refreshes, &Map.put(&1, task.ref, project_path))
   end
@@ -745,7 +804,9 @@ defmodule Giulia.Context.Indexer do
     )
 
     new_state =
-      put_project_status(state, project_path, %{
+      state
+      |> log_start(project_path, if(force?, do: "forced scan", else: "scan"))
+      |> put_project_status(project_path, %{
         status: :scanning,
         last_scan: nil,
         file_count: 0
@@ -840,6 +901,10 @@ defmodule Giulia.Context.Indexer do
 
   def handle_call({:status, project_path}, _from, state) do
     {:reply, status_reply(state, project_path), state}
+  end
+
+  def handle_call({:scan_history, project_path}, _from, state) do
+    {:reply, Giulia.Context.ScanLog.entries(state.scan_log, project_path), state}
   end
 
   def handle_call({:compiled_since, project_path}, _from, state) do

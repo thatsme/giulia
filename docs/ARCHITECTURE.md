@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 232 · v0.3.15 and later unreleased builds · 2026-12-16
+> **Document version**: Build 237 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -505,6 +505,11 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
   opens its change before the refresh's closes, so the generation stays odd
   until the index is rebuilt. A scan or refresh request for a project being
   refreshed is ignored.
+- **Scan history.** The Indexer keeps the newest 20 scans, refreshes and
+  warm restores of each project in its state (`Context.ScanLog`,
+  `Indexer.scan_history/1`): kind, start, duration from start to final
+  status, outcome (`ok`, `empty`, `unchanged`, `failed`, with the reason),
+  and files indexed. It is not persisted and starts empty with the daemon.
 - **Readiness for requests.** Scan-gated endpoints answer 409 while a project is
   `scanning` or `building` (not while it is refreshing). A project not in memory but with an L2 cache on disk
   (typically after a code-digest change) is scanned on its first request
@@ -1227,10 +1232,19 @@ boot; open pages reconnect after a restart. There is no asset build: the
 Phoenix and LiveView browser scripts are served from their packages, and
 Cytoscape.js is vendored under `priv/static/ui/vendor/`.
 
-Three pages share a header with a menu: `MonitorWeb.MonitorLive` (`/ui`,
+Five pages share a header with a menu: `MonitorWeb.MonitorLive` (`/ui`,
 the graph page), `MonitorWeb.RequestsLive` (`/ui/requests`, the
-worker's request feed, filtered by project and path prefixes) and
-`MonitorWeb.ConfigLive` (`/ui/config`, the configuration files: the
+worker's request feed, filtered by project and path prefixes),
+`MonitorWeb.RuntimeLive` (`/ui/runtime`: the worker's pulse, alerts, a
+trend of memory, processes and run queue, and top processes; the burst
+profiles; the monitor's phase and observation sessions, started and
+stopped from a form; read every 5 s in the background, from this node's
+`Runtime.Collector`, `Runtime.Monitor` and `Runtime.Observer`, and from
+the worker with `Runtime.Inspector`), `MonitorWeb.StorageLive`
+(`/ui/storage`: on demand, for a project ready on the worker, the L2 Merkle
+check, L1 against L2, L1 against L3 and the L2 compaction, optionally with
+ArcadeDB pruning, through `Monitor.Storage`; compaction is confirmed in the
+browser first) and `MonitorWeb.ConfigLive` (`/ui/config`, the configuration files: the
 version in use of each, and one file edited as a draft, in a form built
 from the file by `Config.Form` or as JSON text; checks and saving go to
 `Config.Editor` on the worker, and the change is applied on the worker
@@ -1250,15 +1264,25 @@ such. Calls to the worker wait up to 60 s: a page opened right after a
 rebuild may find the worker still computing the metrics it reads.
 
 Phase 1 panels: project status, request feed, graph canvas, module details
-and analysis lists. The canvas is a client hook (`phx-update="ignore"`) that
+and analysis lists. The status panel also lists the project's recent scans
+(`Indexer.scan_history/1`), refreshed with the status. The supervision
+tree panel shows the project's static supervision tree as
+`GET /api/knowledge/supervision` serves it (strategy, restart type other than
+`permanent`, dynamic, conditional and unresolved children), read in the
+background once per graph; a project module in it focuses the graph. The canvas is a client hook (`phx-update="ignore"`) that
 owns a Cytoscape instance. It opens on a focus module and its neighbours to
 the chosen depth; a click on a module spreads its neighbours around it and
 dims the rest (a second click restores them); a double-click adds a module's
 neighbours; test paths (or
 any project-relative prefixes) and modules outside the project are left
 out unless asked for; modules can be grouped by name prefix, a group
-opening on click. `MonitorWeb.GraphView` draws the view
-(grouping, edges following their ends) and computes the patch from what the
+opening on click. Filters act on the modules already loaded, without a new
+read: edge kinds (the label up to its first `:`, so `calls:xref` is a
+`calls` edge), a minimum fan-in and fan-out, and a cap on the modules drawn
+(300 by default, highest heatmap scores first); the focus and the selected
+module pass every filter, and the page reports how many loaded modules it
+leaves out. `MonitorWeb.GraphView` draws the view
+(filters, grouping, edges following their ends) and computes the patch from what the
 browser holds: per viewer the server keeps the modules and edges loaded and
 the elements sent, and pushes only elements added or changed and the ids
 removed, also after a rescan. One analysis at a time highlights its modules.
@@ -1455,6 +1479,11 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 237 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: storage page `/ui/storage` (`StorageLive`, `Monitor.Storage`) (Section 16). |
+| Build 236 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: runtime page `/ui/runtime` (`RuntimeLive`): worker health, burst profiles, connection and observation (Section 16). |
+| Build 235 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: supervision tree panel (`Monitor.Panels.supervision/1`) (Section 16). |
+| Build 234 (unreleased after v0.3.15) | 2026-12-16 | Scan history per project (`Context.ScanLog`, `Indexer.scan_history/1`), shown in the monitor interface's status panel (Sections 6, 16). |
+| Build 233 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: graph filters by edge kind, minimum fan-in and fan-out, and node cap (Section 16). |
 | Build 232 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: configuration page `/ui/config` (`ConfigLive`); `Config.JsonText` and `Config.Form` edit a file's values in place in its text (Sections 5, 16). |
 | Build 230 (unreleased after v0.3.15) | 2026-12-16 | Local configuration overrides (`GIULIA_CONFIG_DIR`, `Config.Files`) and their editing and live application (`Config.Editor`; `Knowledge.Store.recompute_metrics/0`, `Context.LiveReindex.reload/1`) (Section 5). |
 | Build 229 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: request feed on its own page (`/ui/requests`, `RequestsLive`) with a header menu; status read in the background with recovery on a missed notice; `Knowledge.Store.metrics_current?/1` (Section 16). |

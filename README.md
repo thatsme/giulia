@@ -159,18 +159,23 @@ LLM client / CLI client
 
 A Phoenix LiveView interface served by the monitor container. It reads the
 worker's index over Erlang distribution and updates itself after every scan,
-without a page reload. A header menu switches between three pages, keeping
+without a page reload. A header menu switches between five pages, keeping
 the selected project.
 
 **Graph page** (`/ui?project=/projects/<name>&focus=<Module>`):
-- **Project status**: index state, last scan, cache and Merkle root, freshness, compile outcome, toolchain match, graph counts.
-- **Graph**: opens on a focus module (by default the most connected one) and its neighbours to a chosen depth (0–3), never the whole topology. A click on a module spreads its neighbours around it and dims the rest; a double-click adds its neighbours to the graph. Test modules and modules outside the project (behaviours such as `GenServer`) are left out unless asked for, any path prefix can be excluded, and modules can be grouped by namespace.
+- **Project status**: index state, last scan, cache and Merkle root, freshness, compile outcome, toolchain match, graph counts, and the recent scans, refreshes and warm restores with their duration and outcome.
+- **Graph**: opens on a focus module (by default the most connected one) and its neighbours to a chosen depth (0–3), never the whole topology. A click on a module spreads its neighbours around it and dims the rest; a double-click adds its neighbours to the graph. Test modules and modules outside the project (behaviours such as `GenServer`) are left out unless asked for, any path prefix can be excluded, modules can be grouped by namespace, and the drawn graph can be filtered by edge kind (`calls`, `depends_on`, `implements`, `references`), minimum fan-in and fan-out, and a cap on the modules drawn (300 by default, the highest heatmap scores first), with a note of how many are left out.
 - **Module**: the selected module's heatmap zone and score, change risk, unresolved calls, runtime hot spots and index details.
 - **Analysis**: one analysis at a time (dependency cycles, god modules, facades, dead code, unprotected hubs, OTP process risks, behaviours with one implementer, isolated complexity, orphan specs, duplicate logic, unresolved calls), each explained in one line; its modules are listed and highlighted in the graph.
+- **Supervision tree**: the project's supervisors and their children in start order, with strategy, restart types, dynamic supervisors, conditional children and child lists built at run time; a module in it focuses the graph.
 
 Every panel folds to its title on a click of the title.
 
 **Requests page** (`/ui/requests`): the worker's REST calls as they happen, filtered to the selected project and by path prefixes to hide, with each response body on demand.
+
+**Runtime page** (`/ui/runtime`): the worker's pulse, alerts, a trend of memory, processes and run queue, and its top processes by reductions, memory or message queue; the burst profiles the monitor records when the worker's activity spikes (peak usage, hot modules); the monitor's connection phase, and an observation of another BEAM node started and stopped from the page. Refreshed every 5 seconds.
+
+**Storage page** (`/ui/storage`): for the selected project, on demand, the L2 cache check (Merkle tree), L1 against L2, L1 against L3 (ArcadeDB), and the compaction of the L2 cache (confirmed first, optionally pruning old ArcadeDB builds), each with its verdict and full report.
 
 **Config page** (`/ui/config`): the `priv/config/*.json` files, each marked as the shipped default or a local version, with what a change affects. A file is edited as a form built from it (groups with their descriptions, one field per value, lists one item per line) or as JSON text. *Validate* checks the edit against the shape of the shipped default and the file's own loader; *Save locally* writes it to the override folder (`config.local/` by default) and applies it on both containers without a restart: metrics are recomputed in the background where they depend on the file, and for the files that shape the index the page offers to rescan projects. A form save changes only the text of the edited values, so the local file differs from the default by those values alone. *Back to default* removes the local version.
 

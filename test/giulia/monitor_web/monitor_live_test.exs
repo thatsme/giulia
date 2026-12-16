@@ -181,6 +181,42 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     assert "GenServer" in removed
   end
 
+  # Protects: the filters act on the loaded modules without a new read, and
+  # the page says how many it leaves out.
+  test "edge kinds, minimum fan and the node cap filter the drawn graph", ctx do
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+    assert_push_event(view, "graph:patch", %{edges: [_ | _]})
+
+    options = %{"depth" => "1", "exclude" => "test/", "group_depth" => ""}
+
+    render_change(view, "graph_options", Map.put(options, "kinds", [""]))
+    assert_push_event(view, "graph:patch", %{edges: [], remove: removed})
+    assert Enum.any?(removed, &String.contains?(&1, "|"))
+
+    render_change(view, "graph_options", Map.put(options, "max_nodes", "1"))
+    assert_push_event(view, "graph:patch", %{remove: removed})
+    assert "LiveFx.Leaf" in removed and "LiveFx.Other" in removed
+    assert render(view) =~ "2 loaded modules not shown"
+
+    render_change(
+      view,
+      "graph_options",
+      Map.merge(options, %{"max_nodes" => "", "min_fan_in" => "99"})
+    )
+
+    assert render(view) =~ "2 loaded modules not shown"
+
+    render_change(
+      view,
+      "graph_options",
+      Map.merge(options, %{"min_fan_in" => "0", "max_nodes" => "-3"})
+    )
+
+    assert_push_event(view, "graph:patch", %{nodes: nodes})
+    assert "LiveFx.Leaf" in node_ids(nodes)
+    refute render(view) =~ "not shown"
+  end
+
   # Protects: a page opened before the project is ready (no focus could be
   # chosen) draws the graph once the scan completes, without a reload.
   test "a page opened before the scan shows the graph when it completes", %{conn: conn} do
