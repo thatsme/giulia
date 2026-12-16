@@ -55,11 +55,10 @@ The files in `priv/config/` are the shipped defaults; in the containers they are
 - Match → load cache as-is
 - Mismatch → log `"Code digest changed (X -> Y) — invalidating … cache"` and drop the cached graph and metrics. The project stays out of memory until a request needs it; that request starts a non-forced scan, which restores the cached ASTs and rebuilds the graph and metrics
 
-So the **operator workflow** for tuning any config is:
+So the **operator workflow** for tuning a config file is either of:
 
-1. Edit the JSON
-2. Restart the daemon (`docker compose restart giulia-worker`)
-3. Query the project: the first request that needs it rebuilds its graph and metrics with the new values (answering 409 "scan in progress" meanwhile). `POST /api/index/scan` triggers the rebuild explicitly
+- **From the monitor interface** (`http://localhost:4001/ui/config`): choose the file, edit it in the form or as JSON, *Save locally*. The edit is checked (see [Local overrides](#local-overrides)), written to the override folder and applied on the worker and the monitor at once; for `dispatch_invariants.json` and `scan_defaults.json` the page offers to rescan projects. *Back to default* removes the local version. The form changes only the text of the edited values, so a saved file differs from the default by those values alone.
+- **By hand**: put the edited file in the override folder (or edit `priv/config/` and rebuild the image), restart the daemon (`docker compose restart giulia-worker`), then query the project: the first request that needs it rebuilds its graph and metrics with the new values (answering 409 "scan in progress" meanwhile). `POST /api/index/scan` triggers the rebuild explicitly
 
 The AST cache is **not** invalidated by config edits — only graph + metric caches. AST extraction is the expensive step (~10s on 580+ files) and shouldn't run on every config tweak. If a config edit needs full re-extraction (rare), send `"force": true` in the JSON body of `POST /api/index/scan`.
 

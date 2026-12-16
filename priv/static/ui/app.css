@@ -114,3 +114,30 @@ pre {
 .warn { color: #f5a623; }
 .ok { color: #46a758; }
 .hint { padding: 16px; }
+
+/* Configuration page */
+.config {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(0, 3fr);
+  gap: 12px;
+  padding: 12px;
+  align-items: start;
+}
+.file-list { list-style: none; margin: 0; padding: 0; }
+.file-list li { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border-radius: 3px; }
+.file-list li.current { background: #2a2d33; }
+.source { padding: 0 5px; border-radius: 3px; font-size: 11px; }
+.source.local { background: #4c9aff; color: #111; }
+.source.default { background: #2a2d33; }
+.spacer { flex: 1; }
+button.current { background: #2a2d33; color: #fff; }
+textarea { width: 100%; background: #101215; color: #d4d4d8; border: 1px solid #3a3d44; font: 12px/1.4 ui-monospace, monospace; }
+textarea.json { min-height: 60vh; }
+.config-form { max-height: 70vh; overflow: auto; }
+.config-form .field { margin: 4px 0; }
+.config-form h3 { margin: 10px 0 2px; color: #e4e4e7; }
+.config-form .help { margin: 0 0 4px; max-width: 80ch; }
+.config-form label { display: flex; gap: 8px; align-items: center; }
+.config-form label.stacked { flex-direction: column; align-items: stretch; }
+.config-form input[type="text"] { min-width: 16ch; }
+.rescan label { display: block; }

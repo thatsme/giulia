@@ -9,7 +9,7 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   alias Phoenix.LiveView.JS
 
   @doc "Page header: page menu, project choice and the node the data comes from."
-  attr(:page, :atom, required: true, values: [:graph, :requests])
+  attr(:page, :atom, required: true, values: [:graph, :requests, :config])
   attr(:projects, :list, required: true)
   attr(:project, :string, default: nil)
   attr(:worker, :atom, required: true)
@@ -29,6 +29,9 @@ defmodule Giulia.MonitorWeb.PanelComponents do
           class={@page == :requests && "current"}
         >
           Requests
+        </.link>
+        <.link navigate={page_path("/ui/config", @project)} class={@page == :config && "current"}>
+          Config
         </.link>
       </nav>
       <form id="project-form" phx-change="project">

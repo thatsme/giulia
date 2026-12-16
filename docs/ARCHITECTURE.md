@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 230 · v0.3.15 and later unreleased builds · 2026-12-16
+> **Document version**: Build 232 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -351,7 +351,11 @@ Tunable behaviour lives in JSON, not in module attributes. The contract:
   own checks), saves or removes the override, and applies it on a node
   without a restart: loader reloaded, digest recomputed, and metric caches
   recomputed or a rescan needed, depending on the file
-  ([`CONFIGURATION.md`](CONFIGURATION.md#local-overrides)).
+  ([`CONFIGURATION.md`](CONFIGURATION.md#local-overrides)). The monitor
+  interface edits them (`/ui/config`): `Config.Form` shows a file as form
+  fields and puts submitted values back through `Config.JsonText`, which
+  replaces only the text of the changed values, so a hand-formatted file
+  keeps its layout.
 - **`:persistent_term` cache.** Each loader reads its file once at boot
   and stores the parsed structure in `:persistent_term`. Reads are free
   (no copy, no message-passing).
@@ -1223,9 +1227,14 @@ boot; open pages reconnect after a restart. There is no asset build: the
 Phoenix and LiveView browser scripts are served from their packages, and
 Cytoscape.js is vendored under `priv/static/ui/vendor/`.
 
-Two pages share a header with a menu: `MonitorWeb.MonitorLive` (`/ui`,
-the graph page) and `MonitorWeb.RequestsLive` (`/ui/requests`, the
-worker's request feed, filtered by project and path prefixes). Both read
+Three pages share a header with a menu: `MonitorWeb.MonitorLive` (`/ui`,
+the graph page), `MonitorWeb.RequestsLive` (`/ui/requests`, the
+worker's request feed, filtered by project and path prefixes) and
+`MonitorWeb.ConfigLive` (`/ui/config`, the configuration files: the
+version in use of each, and one file edited as a draft, in a form built
+from the file by `Config.Form` or as JSON text; checks and saving go to
+`Config.Editor` on the worker, and the change is applied on the worker
+and on the monitor; see Section 5). Both read
 the worker through `MonitorWeb.Remote`: the worker node is
 `Runtime.AutoConnect.target_node/0` (the local node when the daemon runs
 standalone), every read is one `:erpc` call, and an unreachable worker is
@@ -1446,6 +1455,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 232 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: configuration page `/ui/config` (`ConfigLive`); `Config.JsonText` and `Config.Form` edit a file's values in place in its text (Sections 5, 16). |
 | Build 230 (unreleased after v0.3.15) | 2026-12-16 | Local configuration overrides (`GIULIA_CONFIG_DIR`, `Config.Files`) and their editing and live application (`Config.Editor`; `Knowledge.Store.recompute_metrics/0`, `Context.LiveReindex.reload/1`) (Section 5). |
 | Build 229 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: request feed on its own page (`/ui/requests`, `RequestsLive`) with a header menu; status read in the background with recovery on a missed notice; `Knowledge.Store.metrics_current?/1` (Section 16). |
 | Build 227 (unreleased after v0.3.15) | 2026-12-16 | Graph-ready notice after a rebuild sent once the metric cache is filled; monitor interface waits up to 60 s for the worker and recovers a page opened before the scan (Section 16). |

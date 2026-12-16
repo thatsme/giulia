@@ -6,6 +6,30 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — configuration edited from the monitor interface, as local overrides
+
+The files in `priv/config/` stay the shipped defaults. A file of the same
+name in the override folder takes the default's place: `GIULIA_CONFIG_DIR`,
+which `docker-compose.yml` sets and mounts from
+`${GIULIA_CONFIG_OVERRIDES:-./config.local}` (git-ignored) in both
+containers. The code digest covers the file in use, so an override also
+invalidates stale caches at the next restart.
+
+`/ui/config` on the monitor lists the files with the version in use and
+edits one, as a form built from the file or as JSON text. An edit is
+checked before it is saved: it must have the shape of the shipped default
+(every key present, values of the same type) and pass the file's own
+loader, as at startup; `scoring.json` takes no key the default does not
+have. The form changes only the text of the edited values, so a saved file
+keeps its layout and differs from the default by those values alone.
+Saving applies the change at once on the worker and the monitor, without a
+restart: `relevance.json` and `otp_checks.json` from the next request;
+`scoring.json` and `dispatch_patterns.json` recompute every project's
+metrics in the background (open graph pages update when done);
+`live_reindex.json` takes effect on the poller; `dispatch_invariants.json`
+and `scan_defaults.json` shape the index, so the page offers to rescan
+projects (in full). *Back to default* removes the local version.
+
 ### Added — monitor interface at `/ui` (phase 1)
 
 The monitor node (port 4001) serves a Phoenix LiveView page at `/ui` that

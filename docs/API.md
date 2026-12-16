@@ -4238,6 +4238,24 @@ http://localhost:4001/ui?project=/projects/Giulia&focus=Giulia.Context.Indexer
 
 **Response:** HTML page; the LiveView connects over a WebSocket at `/live`.
 
+### GET /ui/config (monitor node, port 4001)
+
+The configuration page of the monitor interface: the `priv/config/*.json`
+files, for each whether the shipped default or a local version is in use
+and what a change affects, and one file edited as a form or as JSON text.
+*Validate* checks the edit (the default's shape, then the file's loader);
+*Save locally* writes it to the override folder (`GIULIA_CONFIG_DIR`) and
+applies it on the worker and the monitor; *Back to default* removes it.
+For files that shape the index the page offers to rescan projects. See
+[CONFIGURATION.md](CONFIGURATION.md#local-overrides).
+
+**Parameters (query):** `file` (optional, e.g. `scoring.json`), `project`
+(optional, kept for the other pages).
+
+**Response:** HTML page (LiveView).
+
+---
+
 ### GET /ui/requests (monitor node, port 4001)
 
 The request feed of the monitor interface: the worker's recorded HTTP

@@ -70,6 +70,10 @@ Ecto query DSLs).
 ### 5. Monitor Interface on Phoenix LiveView
 
 **Status.** Phase 1 implemented (build 223): `/ui` on the monitor node.
+Since then: the request feed on its own page, `/ui/requests` (build 229),
+and panel L, `/ui/config` (builds 230–232): local overrides of the
+configuration files, edited as a form or as JSON, checked, saved and
+applied without a restart.
 
 **Problem.** The monitor's interface is two hand-written static pages,
 `priv/static/monitor.html` and `priv/static/graph.html`, served by the Plug
@@ -164,7 +168,8 @@ updates stay hand-written JavaScript.
 **Phases.**
 
 1. Panels A, B, D, E and F; graph filters 1–4 and 6. Implemented (build 223).
-2. Panels C, G, H, I, J, K and L; graph filters 5, 7 and 8.
+2. Panels C, G, H, I, J and K; graph filters 5, 7 and 8. (Panel L
+   implemented, builds 230–232.)
 
 **Done when.** The graph view opens on a focus module, expands on click
 without reloading, and updates after a rescan without a page reload; the
