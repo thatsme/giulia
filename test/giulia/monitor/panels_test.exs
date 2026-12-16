@@ -214,6 +214,16 @@ defmodule Giulia.Monitor.PanelsTest do
       wait_until(fn -> match?({:ok, _}, Panels.neighbourhood(p, "PanelsFx.A")) end)
     end
 
+    # Protects: after a scoring edit, open pages are told when the metrics
+    # recomputed from the new values are ready.
+    test "recomputing the metrics announces each project when ready", %{project: p} do
+      :ok = Notices.subscribe_graph(node())
+      :ok = Giulia.Knowledge.Store.recompute_metrics()
+
+      assert_receive {:graph_ready, ^p}, 30_000
+      assert {:ok, %{metrics_ready: true}} = Panels.status(p)
+    end
+
     test "a recorded event is published on this node's topic" do
       :ok = Notices.subscribe_events(node())
       Giulia.Monitor.Store.push(%{event: "panels.test", marker: make_ref()})

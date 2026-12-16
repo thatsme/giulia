@@ -23,7 +23,9 @@ defmodule Giulia.Context.LiveReindex do
   Configuration: `priv/config/live_reindex.json` (`enabled`,
   `poll_seconds`, `quiet_polls`, `active_minutes`), overridable through the
   `:giulia, :live_reindex` application environment (the test environment
-  turns the poller off).
+  turns the poller off). `reload/1` reads the configuration again (after an
+  edit of the file from the monitor interface): the new interval applies
+  from the next poll, and the poller stops or starts with `enabled`.
   """
 
   use GenServer
@@ -63,6 +65,13 @@ defmodule Giulia.Context.LiveReindex do
   def touch(_project_path, _table), do: :ok
 
   @doc """
+  Read the configuration again (file, application environment, start
+  options) and apply it. Returns the configuration now in use.
+  """
+  @spec reload(GenServer.server()) :: {:ok, map()}
+  def reload(server \\ __MODULE__), do: GenServer.call(server, :reload)
+
+  @doc """
   One poll step for one project, as a pure decision. `pending` is the
   signature seen at the previous poll and how many consecutive polls saw
   it; `refreshed` the signature a refresh was last requested for.
@@ -100,6 +109,10 @@ defmodule Giulia.Context.LiveReindex do
 
     state = %{
       config: config,
+      # Kept to read the configuration again on reload/1
+      opts: opts,
+      # The pending :poll, so a reload never leaves two timers running
+      timer: nil,
       table: table,
       # project_path => {signature, consecutive polls}
       pending: %{},
@@ -107,23 +120,34 @@ defmodule Giulia.Context.LiveReindex do
       refreshed: %{}
     }
 
-    if config.enabled do
-      Logger.info(
-        "[LiveReindex] polling active projects every #{config.poll_ms} ms " <>
-          "(refresh after #{config.quiet_polls} unchanged polls)"
-      )
-
-      schedule(config)
-    end
-
-    {:ok, state}
+    {:ok, start_polling(state)}
   end
 
   @impl true
+  def handle_call(:reload, _from, state) do
+    if state.timer, do: Process.cancel_timer(state.timer)
+    state = start_polling(%{state | config: config(state.opts), timer: nil})
+    {:reply, {:ok, state.config}, state}
+  end
+
+  @impl true
+  def handle_info(:poll, %{config: %{enabled: false}} = state),
+    do: {:noreply, %{state | timer: nil}}
+
   def handle_info(:poll, state) do
     state = Enum.reduce(active_projects(state), prune(state), &poll_project/2)
-    schedule(state.config)
-    {:noreply, state}
+    {:noreply, %{state | timer: schedule(state.config)}}
+  end
+
+  defp start_polling(%{config: %{enabled: false}} = state), do: state
+
+  defp start_polling(%{config: config} = state) do
+    Logger.info(
+      "[LiveReindex] polling active projects every #{config.poll_ms} ms " <>
+        "(refresh after #{config.quiet_polls} unchanged polls)"
+    )
+
+    %{state | timer: schedule(config)}
   end
 
   defp poll_project(project_path, state) do
@@ -229,12 +253,29 @@ defmodule Giulia.Context.LiveReindex do
   end
 
   defp read_file do
-    path = Path.join(:code.priv_dir(:giulia), "config/live_reindex.json")
+    path = Giulia.Config.Files.path("live_reindex.json")
 
     case File.read(path) do
       {:ok, body} -> Jason.decode!(body)
       {:error, reason} -> raise "LiveReindex: cannot read #{path}: #{inspect(reason)}"
     end
+  end
+
+  @doc false
+  # The checks applied when the file is read, on an edit before it is
+  # saved (`Giulia.Config.Editor`): enabled a boolean, the counts positive.
+  @spec check!(String.t()) :: :ok
+  def check!(body) do
+    file = Jason.decode!(body)
+
+    unless is_boolean(Map.get(file, "enabled", true)),
+      do: raise("LiveReindex: enabled must be true or false")
+
+    for key <- ~w(poll_seconds quiet_polls active_minutes),
+        Map.has_key?(file, key),
+        do: positive!(file[key], key)
+
+    :ok
   end
 
   defp positive!(value, _key) when is_integer(value) and value > 0, do: value

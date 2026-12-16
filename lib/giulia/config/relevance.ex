@@ -77,30 +77,35 @@ defmodule Giulia.Config.Relevance do
   def duplicate_threshold(_, supplied_threshold), do: supplied_threshold
 
   defp load do
-    path = Path.join(:code.priv_dir(:giulia), "config/relevance.json")
+    path = Giulia.Config.Files.path("relevance.json")
 
     case File.read(path) do
-      {:ok, body} ->
-        raw = Jason.decode!(body)
-
-        %{
-          dead_code: %{
-            "high" => decode_atoms!(raw, "dead_code", "high"),
-            "medium" => decode_atoms!(raw, "dead_code", "medium")
-          },
-          conventions: %{
-            "high" => fetch_strings!(raw, "conventions", "high"),
-            "medium" => fetch_strings!(raw, "conventions", "medium")
-          },
-          duplicates: %{
-            "high" => fetch_number!(raw, "duplicates", "high"),
-            "medium" => fetch_number!(raw, "duplicates", "medium")
-          }
-        }
-
-      {:error, reason} ->
-        raise "Relevance: cannot read #{path}: #{inspect(reason)}"
+      {:ok, body} -> parse!(body)
+      {:error, reason} -> raise "Relevance: cannot read #{path}: #{inspect(reason)}"
     end
+  end
+
+  @doc false
+  # The file's content as loaded; raises on an invalid file. Also used to
+  # check an edit before it is saved (`Giulia.Config.Editor`).
+  @spec parse!(String.t()) :: map()
+  def parse!(body) do
+    raw = Jason.decode!(body)
+
+    %{
+      dead_code: %{
+        "high" => decode_atoms!(raw, "dead_code", "high"),
+        "medium" => decode_atoms!(raw, "dead_code", "medium")
+      },
+      conventions: %{
+        "high" => fetch_strings!(raw, "conventions", "high"),
+        "medium" => fetch_strings!(raw, "conventions", "medium")
+      },
+      duplicates: %{
+        "high" => fetch_number!(raw, "duplicates", "high"),
+        "medium" => fetch_number!(raw, "duplicates", "medium")
+      }
+    }
   end
 
   # Closed set of dead_code :category atoms, as compile-time literals here so they

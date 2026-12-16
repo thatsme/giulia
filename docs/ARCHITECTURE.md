@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 229 · v0.3.15 and later unreleased builds · 2026-12-16
+> **Document version**: Build 230 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -342,6 +342,16 @@ Tunable behaviour lives in JSON, not in module attributes. The contract:
 
 - **Edit + restart, no recompile.** Daemon restart picks up changes in
   seconds; the BEAM and ETS state aren't rebuilt.
+- **Local overrides.** The files in `priv/config/` are the shipped
+  defaults; a file of the same name in the override folder
+  (`GIULIA_CONFIG_DIR`, mounted from `config.local/` by
+  `docker-compose.yml`) takes the default's place. Loaders and the code
+  digest resolve the file in use through `Config.Files`.
+  `Config.Editor` checks an edit (the default's shape, then the loader's
+  own checks), saves or removes the override, and applies it on a node
+  without a restart: loader reloaded, digest recomputed, and metric caches
+  recomputed or a rescan needed, depending on the file
+  ([`CONFIGURATION.md`](CONFIGURATION.md#local-overrides)).
 - **`:persistent_term` cache.** Each loader reads its file once at boot
   and stores the parsed structure in `:persistent_term`. Reads are free
   (no copy, no message-passing).
@@ -1436,6 +1446,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 230 (unreleased after v0.3.15) | 2026-12-16 | Local configuration overrides (`GIULIA_CONFIG_DIR`, `Config.Files`) and their editing and live application (`Config.Editor`; `Knowledge.Store.recompute_metrics/0`, `Context.LiveReindex.reload/1`) (Section 5). |
 | Build 229 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: request feed on its own page (`/ui/requests`, `RequestsLive`) with a header menu; status read in the background with recovery on a missed notice; `Knowledge.Store.metrics_current?/1` (Section 16). |
 | Build 227 (unreleased after v0.3.15) | 2026-12-16 | Graph-ready notice after a rebuild sent once the metric cache is filled; monitor interface waits up to 60 s for the worker and recovers a page opened before the scan (Section 16). |
 | Build 224 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: a click on a module spreads its neighbours and dims the rest (Section 16). |

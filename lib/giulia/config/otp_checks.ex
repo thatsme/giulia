@@ -97,33 +97,37 @@ defmodule Giulia.Config.OtpChecks do
   end
 
   defp load do
-    path = Path.join(:code.priv_dir(:giulia), "config/otp_checks.json")
+    path = Giulia.Config.Files.path("otp_checks.json")
 
     case File.read(path) do
-      {:ok, body} ->
-        raw = Jason.decode!(body)
-        blocking = fetch_map!(raw, "blocking_init")
-
-        %{
-          blocking_init: %{
-            error_mfas: compile_patterns!(blocking, "error_mfas"),
-            warning_mfas: compile_patterns!(blocking, "warning_mfas"),
-            repo_convention: fetch_bool!(blocking, "repo_convention")
-          },
-          missing_catch_all_severity:
-            raw |> fetch_map!("missing_catch_all_handle_info") |> fetch_string!("severity"),
-          sync_chain_max_depth: raw |> fetch_map!("sync_chain") |> fetch_int!("max_depth"),
-          singleton: %{
-            fan_in: raw |> fetch_map!("singleton_bottleneck") |> fetch_int!("fan_in_threshold"),
-            queue_len:
-              raw |> fetch_map!("singleton_bottleneck") |> fetch_int!("queue_len_threshold")
-          },
-          one_for_all_max_children: raw |> fetch_map!("one_for_all") |> fetch_int!("max_children")
-        }
-
-      {:error, reason} ->
-        raise "OtpChecks: cannot read #{path}: #{inspect(reason)}"
+      {:ok, body} -> parse!(body)
+      {:error, reason} -> raise "OtpChecks: cannot read #{path}: #{inspect(reason)}"
     end
+  end
+
+  @doc false
+  # The file's content as loaded; raises on an invalid file. Also used to
+  # check an edit before it is saved (`Giulia.Config.Editor`).
+  @spec parse!(String.t()) :: map()
+  def parse!(body) do
+    raw = Jason.decode!(body)
+    blocking = fetch_map!(raw, "blocking_init")
+
+    %{
+      blocking_init: %{
+        error_mfas: compile_patterns!(blocking, "error_mfas"),
+        warning_mfas: compile_patterns!(blocking, "warning_mfas"),
+        repo_convention: fetch_bool!(blocking, "repo_convention")
+      },
+      missing_catch_all_severity:
+        raw |> fetch_map!("missing_catch_all_handle_info") |> fetch_string!("severity"),
+      sync_chain_max_depth: raw |> fetch_map!("sync_chain") |> fetch_int!("max_depth"),
+      singleton: %{
+        fan_in: raw |> fetch_map!("singleton_bottleneck") |> fetch_int!("fan_in_threshold"),
+        queue_len: raw |> fetch_map!("singleton_bottleneck") |> fetch_int!("queue_len_threshold")
+      },
+      one_for_all_max_children: raw |> fetch_map!("one_for_all") |> fetch_int!("max_children")
+    }
   end
 
   defp compile_patterns!(map, key) do

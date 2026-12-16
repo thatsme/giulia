@@ -29,6 +29,8 @@ x-common-env: &common-env
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   LM_STUDIO_URL: ${LM_STUDIO_URL:-http://host.docker.internal:1234/v1/chat/completions}
   GIULIA_MCP_KEY: ${GIULIA_MCP_KEY:-}
+  # Local overrides of priv/config/*.json (mounted below; edited from /ui/config)
+  GIULIA_CONFIG_DIR: /config.local
 
 x-common-volumes: &common-volumes
   - giulia_data:/data
@@ -37,6 +39,7 @@ x-common-volumes: &common-volumes
   - giulia_models:/root/.cache
   - ${GIULIA_PROJECTS_PATH:-..}:/projects:rw
   - ${GIULIA_WORKSPACE_PATH:-./workspace}:/workspace:rw
+  - ${GIULIA_CONFIG_OVERRIDES:-./config.local}:/config.local:rw
 
 x-common-deploy: &common-deploy
   resources:

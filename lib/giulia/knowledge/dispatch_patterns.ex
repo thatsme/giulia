@@ -29,7 +29,7 @@ defmodule Giulia.Knowledge.DispatchPatterns do
   """
   @spec load() :: map()
   def load do
-    path = Path.join(:code.priv_dir(:giulia) |> to_string(), @config_file)
+    path = Giulia.Config.Files.path(Path.basename(@config_file))
 
     case File.read(path) do
       {:ok, content} ->

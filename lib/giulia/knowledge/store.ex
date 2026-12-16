@@ -116,6 +116,17 @@ defmodule Giulia.Knowledge.Store do
   end
 
   @doc """
+  Recompute the metric caches of every project from its current graph,
+  after an edit of a configuration they depend on (`scoring.json`,
+  `dispatch_patterns.json`). The caches are emptied at once, so a reader
+  meanwhile computes what it needs from the new values; each project's
+  warm-up then runs in the background as after a rebuild, and its
+  graph-ready notice is sent when it completes.
+  """
+  @spec recompute_metrics() :: :ok
+  def recompute_metrics, do: GenServer.call(__MODULE__, :recompute_metrics)
+
+  @doc """
   Restore previously persisted metric caches. Synchronous for the
   same reason as `restore_graph/2` — downstream code may read the
   metrics immediately after restore returns.
@@ -578,13 +589,17 @@ defmodule Giulia.Knowledge.Store do
         send(pid, {:graph_ready, project_path, build_id})
     end
 
-    # Eagerly compute heavy metrics in background
-    store_pid = self()
+    warm_metrics(project_path, graph, version)
 
-    Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-      metrics = Analyzer.compute_cached_metrics(graph, project_path)
-      GenServer.cast(store_pid, {:metrics_ready, project_path, metrics, version})
-    end)
+    {:reply, :ok, state}
+  end
+
+  def handle_call(:recompute_metrics, _from, state) do
+    for project_path <- list_projects() do
+      version = graph_version(project_path)
+      ets_replace_metrics(project_path, %{}, version)
+      warm_metrics(project_path, ets_get_graph(project_path), version)
+    end
 
     {:reply, :ok, state}
   end
@@ -720,6 +735,17 @@ defmodule Giulia.Knowledge.Store do
             :absent
         end
     end
+  end
+
+  # Heavy metrics computed in the background; {:metrics_ready, ...} stores
+  # them if the graph is still the one they were computed from.
+  defp warm_metrics(project_path, graph, version) do
+    store_pid = self()
+
+    Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
+      metrics = Analyzer.compute_cached_metrics(graph, project_path)
+      GenServer.cast(store_pid, {:metrics_ready, project_path, metrics, version})
+    end)
   end
 
   defp ets_get_graph(project_path) do

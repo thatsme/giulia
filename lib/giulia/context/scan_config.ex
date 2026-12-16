@@ -369,7 +369,7 @@ defmodule Giulia.Context.ScanConfig do
   end
 
   defp read_config do
-    path = Path.join(:code.priv_dir(:giulia) |> to_string(), @config_file)
+    path = Giulia.Config.Files.path(Path.basename(@config_file))
 
     with {:ok, content} <- File.read(path),
          {:ok, map} <- Jason.decode(content) do

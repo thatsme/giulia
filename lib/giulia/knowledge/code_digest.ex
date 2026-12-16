@@ -117,7 +117,8 @@ defmodule Giulia.Knowledge.CodeDigest do
     config_part =
       @tier_config_files
       |> Enum.map_join("|", fn relative_path ->
-        path = Path.join(:code.priv_dir(:giulia), relative_path)
+        # The file in use: a local override takes the default's place.
+        path = Giulia.Config.Files.path(Path.basename(relative_path))
 
         case File.read(path) do
           {:ok, body} -> :erlang.md5(body) |> Base.encode16(case: :lower)

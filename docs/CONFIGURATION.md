@@ -28,7 +28,25 @@ Each config file has a dedicated loader module that mirrors the same pattern:
 | `otp_checks.json` | `Giulia.Config.OtpChecks` |
 | `live_reindex.json` | `Giulia.Context.LiveReindex` |
 
-On first call, the loader reads and parses the JSON (with atom keys for `scoring.json`, string keys for the others) and caches the result in `:persistent_term`. Subsequent reads are free. None of the loaders watch the file for changes — pick up edits with a daemon restart.
+On first call, the loader reads and parses the JSON (with atom keys for `scoring.json`, string keys for the others) and caches the result in `:persistent_term`. Subsequent reads are free. None of the loaders watch the file for changes — pick up edits with a daemon restart, or apply them at once through `Giulia.Config.Editor` (below). `dispatch_patterns.json` and `scan_defaults.json` are read at each use rather than cached.
+
+### Local overrides
+
+The files in `priv/config/` are the shipped defaults; in the containers they are the copies built into the image. A file of the same name in the **override folder** takes the default's place: the folder named by `GIULIA_CONFIG_DIR`. `docker-compose.yml` mounts `${GIULIA_CONFIG_OVERRIDES:-./config.local}` (a folder of the repository that git ignores) into both containers and sets the variable. Without `GIULIA_CONFIG_DIR` there are no overrides. Every loader resolves its file through `Giulia.Config.Files`, and so does `Knowledge.CodeDigest`, which therefore covers the file in use.
+
+`Giulia.Config.Editor` edits the overrides:
+
+- **Check before saving**, in two layers: the text must be JSON with the shape of the shipped default (every key of the default present, with a value of the same type; the elements of a list whose default elements share a type have that type), then the file's own loader must accept it, as at startup. `scoring.json` takes no key the default does not have, since its loader turns keys into atoms.
+- **Save** writes the local file atomically (temporary file, then rename); **reset** removes it, so the default is read again.
+- **Apply** makes the file in use take effect on a node without a restart: the loader reads it again, the code digest is recomputed, and by file:
+
+| File | After apply |
+|---|---|
+| `relevance.json`, `otp_checks.json` | Answers use the new values from the next request |
+| `scoring.json`, `dispatch_patterns.json` | Every project's metric cache is recomputed in the background; its graph-ready notice follows |
+| `dispatch_invariants.json`, `scan_defaults.json` | The values shape the index: projects keep their current index until scanned again, in full (`Editor.rescan/1` scans with `force: true`) |
+| `enrichment_sources.json` | Only enrichment imports from now on |
+| `live_reindex.json` | The poller takes the new settings at once |
 
 ### Cache invalidation contract
 

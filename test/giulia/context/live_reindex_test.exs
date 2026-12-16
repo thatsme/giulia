@@ -151,6 +151,40 @@ defmodule Giulia.Context.LiveReindexTest do
       refute Map.has_key?(Indexer.status(project), :last_refresh)
     end
 
+    # Protects: an edit of live_reindex.json from the monitor interface takes
+    # effect without a restart.
+    test "reload/1 reads the file in use again", %{project: _project} do
+      dir =
+        Path.join(System.tmp_dir!(), "giulia_lr_overrides_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(dir)
+      previous = System.get_env("GIULIA_CONFIG_DIR")
+      System.put_env("GIULIA_CONFIG_DIR", dir)
+
+      on_exit(fn ->
+        if previous,
+          do: System.put_env("GIULIA_CONFIG_DIR", previous),
+          else: System.delete_env("GIULIA_CONFIG_DIR")
+
+        File.rm_rf!(dir)
+      end)
+
+      start_supervised!(
+        {LiveReindex,
+         name: :giulia_live_reindex_test, table: @table, enabled: true, quiet_polls: 2}
+      )
+
+      file = Giulia.Config.Files.default_path("live_reindex.json")
+      local = file |> File.read!() |> Jason.decode!() |> Map.put("poll_seconds", 7)
+      File.write!(Path.join(dir, "live_reindex.json"), Jason.encode!(local))
+
+      assert {:ok, %{poll_ms: 7_000, enabled: true}} =
+               LiveReindex.reload(:giulia_live_reindex_test)
+
+      File.rm!(Path.join(dir, "live_reindex.json"))
+      assert {:ok, %{poll_ms: 5_000}} = LiveReindex.reload(:giulia_live_reindex_test)
+    end
+
     test "a disabled poller does nothing", %{project: project} do
       start_poller(enabled: false)
       LiveReindex.touch(project, @table)

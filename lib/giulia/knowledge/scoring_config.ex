@@ -45,13 +45,19 @@ defmodule Giulia.Knowledge.ScoringConfig do
   end
 
   defp load do
-    path = Path.join(:code.priv_dir(:giulia), "config/scoring.json")
+    path = Giulia.Config.Files.path("scoring.json")
 
     case File.read(path) do
-      {:ok, body} -> Jason.decode!(body, keys: :atoms)
+      {:ok, body} -> parse!(body)
       {:error, reason} -> raise "ScoringConfig: cannot read #{path}: #{inspect(reason)}"
     end
   end
+
+  @doc false
+  # The file's content as loaded; raises on invalid JSON. Also used to
+  # check an edit before it is saved (`Giulia.Config.Editor`).
+  @spec parse!(String.t()) :: map()
+  def parse!(body), do: Jason.decode!(body, keys: :atoms)
 
   # Convenience accessors. Each picks one stable path in the config tree
   # so call sites read like `ScoringConfig.heatmap_weights/0` rather than

@@ -58,17 +58,19 @@ defmodule Giulia.Config.DispatchInvariants do
   def router_verb?(verb), do: verb in current().router_verbs
 
   defp load do
-    path = Path.join(:code.priv_dir(:giulia), "config/dispatch_invariants.json")
+    path = Giulia.Config.Files.path("dispatch_invariants.json")
 
     case File.read(path) do
-      {:ok, body} ->
-        raw = Jason.decode!(body)
-        decode(raw)
-
-      {:error, reason} ->
-        raise "DispatchInvariants: cannot read #{path}: #{inspect(reason)}"
+      {:ok, body} -> parse!(body)
+      {:error, reason} -> raise "DispatchInvariants: cannot read #{path}: #{inspect(reason)}"
     end
   end
+
+  @doc false
+  # The file's content as loaded; raises on an invalid file. Also used to
+  # check an edit before it is saved (`Giulia.Config.Editor`).
+  @spec parse!(String.t()) :: map()
+  def parse!(body), do: body |> Jason.decode!() |> decode()
 
   defp decode(raw) do
     %{

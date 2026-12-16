@@ -132,6 +132,33 @@ defmodule Giulia.Enrichment.Registry do
     loaded
   end
 
+  @doc false
+  # Stricter than loading, which skips a malformed source with a warning:
+  # an edit is refused unless every source names a module that exists and
+  # defines tool_name/0 (`Giulia.Config.Editor`).
+  @spec check!(String.t()) :: :ok
+  def check!(body) do
+    case Jason.decode!(body) do
+      %{"sources" => entries} when is_list(entries) ->
+        Enum.each(entries, &check_source!/1)
+
+      _ ->
+        raise "sources must be a list"
+    end
+  end
+
+  defp check_source!(%{"tool" => tool, "module" => module_str})
+       when is_binary(tool) and is_binary(module_str) do
+    mod = Module.concat([module_str])
+
+    unless Code.ensure_loaded?(mod) and function_exported?(mod, :tool_name, 0) do
+      raise "source #{tool}: #{module_str} is not a module with tool_name/0"
+    end
+  end
+
+  defp check_source!(entry),
+    do: raise("each source needs string \"tool\" and \"module\", got #{inspect(entry)}")
+
   @spec state() :: state()
   defp state do
     case :persistent_term.get(@persistent_term_key, :unset) do
@@ -146,7 +173,7 @@ defmodule Giulia.Enrichment.Registry do
   end
 
   defp load do
-    path = Path.join(:code.priv_dir(:giulia) |> to_string(), @config_file)
+    path = Giulia.Config.Files.path(Path.basename(@config_file))
 
     with {:ok, content} <- File.read(path),
          {:ok, %{"sources" => entries}} when is_list(entries) <- Jason.decode(content) do
