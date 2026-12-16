@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 223 · v0.3.15 and later unreleased builds · 2026-12-16
+> **Document version**: Build 224 · v0.3.15 and later unreleased builds · 2026-12-16
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1220,7 +1220,9 @@ project shown reads status, graph and the current analysis again.
 Phase 1 panels: project status, request feed, graph canvas, module details
 and analysis lists. The canvas is a client hook (`phx-update="ignore"`) that
 owns a Cytoscape instance. It opens on a focus module and its neighbours to
-the chosen depth; a double-click adds a module's neighbours; test paths (or
+the chosen depth; a click on a module spreads its neighbours around it and
+dims the rest (a second click restores them); a double-click adds a module's
+neighbours; test paths (or
 any project-relative prefixes) and modules outside the project are left
 out unless asked for; modules can be grouped by name prefix, a group
 opening on click. `MonitorWeb.GraphView` draws the view
@@ -1421,6 +1423,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 224 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: a click on a module spreads its neighbours and dims the rest (Section 16). |
 | Build 223 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface (`/ui`, Phoenix LiveView) on the monitor node: `MonitorWeb.Endpoint` replaces the monitor's plain Bandit endpoint and passes the REST API through (Sections 2, 3, 16). |
 | Build 222 (unreleased after v0.3.15) | 2026-12-16 | `Phoenix.PubSub` (`Giulia.PubSub`) in Tier 1 (Section 3). Graph-ready and monitor-event notices across worker and monitor (`Monitor.Notices`), and the panel data of the monitor interface (`Monitor.Panels`) (Section 16). |
 | Build 221 (unreleased after v0.3.15) | 2026-12-15 | Toolchain alignment: the project's declared Elixir/OTP versions compared with the daemon's, in the index status and the `undefined_calls` notes (Section 6). |

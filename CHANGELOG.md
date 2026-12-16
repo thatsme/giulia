@@ -15,7 +15,9 @@ focus module and its neighbours to a chosen depth (0–3) instead of the whole
 topology; a double-click adds a module's neighbours, modules under excluded
 path prefixes (`test/` by default) and modules outside the project (such as
 the `GenServer` behaviour) are left out unless asked for, and modules can be
-grouped by name prefix. Selecting a module shows its heatmap and change-risk entries,
+grouped by name prefix. A click on a module spreads its neighbours around it and dims
+the rest of the graph, as the Graph Explorer does; a second click, or a click
+on the background, puts them back. Selecting a module shows its heatmap and change-risk entries,
 unresolved calls and runtime hot spots. One analysis at a time (cycles, god
 modules, facades, dead code, unprotected hubs, OTP risks, single-implementer
 behaviours, isolated complexity, orphan specs, duplicates, unresolved calls)
