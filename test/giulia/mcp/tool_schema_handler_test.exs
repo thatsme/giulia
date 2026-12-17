@@ -44,14 +44,6 @@ defmodule Giulia.MCP.ToolSchemaHandlerTest do
       assert {Dispatch.Runtime, :pulse} = ToolSchema.handler_for("runtime_pulse")
     end
 
-    test "transaction_enable → Dispatch.Transaction.enable" do
-      assert {Dispatch.Transaction, :enable} = ToolSchema.handler_for("transaction_enable")
-    end
-
-    test "approval_respond → Dispatch.Approval.respond" do
-      assert {Dispatch.Approval, :respond} = ToolSchema.handler_for("approval_respond")
-    end
-
     test "monitor_history → Dispatch.Monitor.history" do
       assert {Dispatch.Monitor, :history} = ToolSchema.handler_for("monitor_history")
     end

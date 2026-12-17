@@ -76,7 +76,7 @@ defmodule Giulia.Daemon.ConsistencyTest do
       assert Consistency.guarded?("POST /api/knowledge/pre_impact_check")
       refute Consistency.guarded?("POST /api/index/scan")
       refute Consistency.guarded?("POST /api/index/enrichment")
-      refute Consistency.guarded?("POST /api/transaction/enable")
+      refute Consistency.guarded?("POST /api/monitor/observe/start")
       refute Consistency.guarded?("")
     end
   end

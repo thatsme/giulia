@@ -12,15 +12,7 @@ defmodule Giulia.Integration.ApiAdversarialTest do
 
   ## What these tests cover
 
-  The 6 dispatcher modules that can't be unit-tested without mocks:
-  - Engine.Response (via /api/command)
-  - ToolDispatch.Executor (via tool execution pipeline)
-  - ToolDispatch.Staging (via /api/transaction)
-  - ToolDispatch.Special (via bulk operations)
-  - ToolDispatch.Approval (via /api/approval)
-  - Engine.Commit (via staged file operations)
-
-  Plus end-to-end validation of:
+  End-to-end validation of:
   - Index pipeline: scan → ETS → query
   - Knowledge pipeline: AST → Graph → topology queries
   - Monitor pipeline: telemetry → buffer → history endpoint
@@ -45,7 +37,7 @@ defmodule Giulia.Integration.ApiAdversarialTest do
   @opts Endpoint.init([])
 
   # A dedicated fixture project, not the live `/projects/Giulia` checkout:
-  # several tests here (`POST /api/index/scan`, `/api/ping`, `/api/command`)
+  # several tests here (`POST /api/index/scan`, `/api/ping`)
   # start rescans, and a full-repo rescan outlasted the next test's request,
   # which then got a 409. A three-file project rescans in milliseconds.
   # No mix.exs, so the post-scan pipeline skips `mix compile`; GIULIA.md is
@@ -482,29 +474,10 @@ defmodule Giulia.Integration.ApiAdversarialTest do
   end
 
   # ============================================================================
-  # 7. Command endpoint — adversarial inputs
+  # 7. Ping endpoint — adversarial inputs
   # ============================================================================
 
-  describe "command endpoint adversarial" do
-    test "POST /api/command with missing fields returns 400" do
-      conn = post("/api/command", %{})
-      assert conn.status == 400
-      body = json_body(conn)
-      assert body["error"] =~ "Missing"
-    end
-
-    test "POST /api/command with unknown command" do
-      conn = post("/api/command", %{command: "self_destruct", path: @project_path})
-      assert conn.status == 200
-      body = json_body(conn)
-      assert body["error"] =~ "Unknown command"
-    end
-
-    test "POST /api/command/stream with missing fields returns 400" do
-      conn = post("/api/command/stream", %{})
-      assert conn.status == 400
-    end
-
+  describe "ping endpoint adversarial" do
     test "POST /api/ping with valid path" do
       conn = post("/api/ping", %{path: @project_path})
       assert conn.status == 200
@@ -568,7 +541,7 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     test "POST with non-JSON content type" do
       resp =
         :post
-        |> conn("/api/command", "not json")
+        |> conn("/api/ping", "not json")
         |> put_req_header("content-type", "text/plain")
         |> Endpoint.call(@opts)
 
@@ -577,13 +550,13 @@ defmodule Giulia.Integration.ApiAdversarialTest do
     end
 
     test "POST with empty JSON body" do
-      conn = post("/api/command", %{})
+      conn = post("/api/ping", %{})
       assert conn.status == 400
     end
 
     test "POST with deeply nested JSON" do
       deep = Enum.reduce(1..50, "leaf", fn _, acc -> %{"n" => acc} end)
-      conn = post("/api/command", %{command: "status", path: @project_path, deep: deep})
+      conn = post("/api/ping", %{path: @project_path, deep: deep})
       assert conn.status == 200
     end
   end

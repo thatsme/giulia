@@ -7,7 +7,7 @@ defmodule Giulia.Daemon.Endpoint do
 
   Build 94: Routes split into domain sub-routers under Giulia.Daemon.Routers.
   Build 98: Discovery router added (9 total sub-routers).
-  This module retains only core routes (health, command, status) and forwards
+  This module retains only core routes (health, status, projects) and forwards
   all domain-specific requests to sub-routers.
   """
 
@@ -93,8 +93,6 @@ defmodule Giulia.Daemon.Endpoint do
   forward("/api/search", to: Giulia.Daemon.Routers.Search)
   forward("/api/knowledge", to: Giulia.Daemon.Routers.Knowledge)
   forward("/api/runtime", to: Giulia.Daemon.Routers.Runtime)
-  forward("/api/transaction", to: Giulia.Daemon.Routers.Transaction)
-  forward("/api/approval", to: Giulia.Daemon.Routers.Approval)
   forward("/api/intelligence", to: Giulia.Daemon.Routers.Intelligence)
   forward("/api/briefing", to: Giulia.Daemon.Routers.Intelligence)
   forward("/api/brief", to: Giulia.Daemon.Routers.Intelligence)
@@ -118,65 +116,6 @@ defmodule Giulia.Daemon.Endpoint do
         paths: Giulia.Core.PathMapper.diagnostics()
       })
     )
-  end
-
-  # Streaming command endpoint (SSE for real-time inference steps)
-  post "/api/command/stream" do
-    case conn.body_params do
-      %{"message" => message, "path" => path} ->
-        resolved_path = Giulia.Core.PathMapper.resolve_path(path)
-
-        case Giulia.Core.ContextManager.get_context(resolved_path) do
-          {:ok, context_pid} ->
-            # Generate request ID and subscribe
-            request_id = inspect(make_ref())
-            Giulia.Inference.Events.subscribe(request_id)
-
-            # Start SSE response
-            conn =
-              conn
-              |> put_resp_content_type("text/event-stream")
-              |> put_resp_header("cache-control", "no-cache")
-              |> put_resp_header("connection", "keep-alive")
-              |> send_chunked(200)
-
-            # Send initial event
-            {:ok, conn} =
-              chunk(conn, "event: start\ndata: {\"request_id\": \"#{request_id}\"}\n\n")
-
-            Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-              execute_inference_streaming(message, resolved_path, context_pid, request_id)
-            end)
-
-            # Stream events
-            stream_events(conn, request_id)
-
-          {:needs_init, _} ->
-            send_json(conn, 200, %{status: "needs_init", message: "No GIULIA.md found."})
-
-          {:error, reason} ->
-            send_json(conn, 400, %{error: inspect(reason)})
-        end
-
-      _ ->
-        send_json(conn, 400, %{error: "Missing required fields"})
-    end
-  end
-
-  # Main command endpoint
-  post "/api/command" do
-    case conn.body_params do
-      %{"command" => command, "path" => path} ->
-        result = handle_command(command, path, conn.body_params)
-        send_json(conn, 200, result)
-
-      %{"message" => message, "path" => path} ->
-        result = handle_chat(message, path)
-        send_json(conn, 200, result)
-
-      _ ->
-        send_json(conn, 400, %{error: "Missing required fields: command/message and path"})
-    end
   end
 
   # Lightweight ping endpoint
@@ -282,23 +221,6 @@ defmodule Giulia.Daemon.Endpoint do
     })
   end
 
-  # Debug: Last inference trace
-  get "/api/agent/last_trace" do
-    case Giulia.Inference.Trace.get_last() do
-      nil ->
-        send_json(conn, 200, %{trace: nil, message: "No inference has run yet"})
-
-      trace ->
-        send_json(conn, 200, %{trace: trace})
-    end
-  end
-
-  # List all pending approval requests (stays here — singular segment ≠ forward prefix)
-  get "/api/approvals" do
-    pending = Giulia.Inference.Approval.list_pending()
-    send_json(conn, 200, %{pending: pending, count: length(pending)})
-  end
-
   # Suppress browser favicon 404s
   get "/favicon.ico" do
     # Minimal 1x1 transparent ICO (62 bytes)
@@ -315,183 +237,5 @@ defmodule Giulia.Daemon.Endpoint do
 
   match _ do
     send_resp(conn, 404, Jason.encode!(%{error: "not found"}))
-  end
-
-  # ============================================================================
-  # Command Handlers (Endpoint-specific)
-  # ============================================================================
-
-  defp handle_command("init", path, _params) do
-    resolved_path = Giulia.Core.PathMapper.resolve_path(path)
-
-    case Giulia.Core.ContextManager.init_project(resolved_path, []) do
-      {:ok, _} -> %{status: "initialized", path: resolved_path}
-      {:error, reason} -> %{error: inspect(reason)}
-    end
-  end
-
-  defp handle_command("status", _path, _params) do
-    %{
-      node: node(),
-      active_projects: length(Giulia.Core.ContextManager.list_projects())
-    }
-  end
-
-  defp handle_command("projects", _path, _params) do
-    %{projects: Giulia.Core.ContextManager.list_projects()}
-  end
-
-  defp handle_command(unknown, _path, _params) do
-    %{error: "Unknown command: #{unknown}"}
-  end
-
-  defp handle_chat(message, path) do
-    resolved_path = Giulia.Core.PathMapper.resolve_path(path)
-
-    case Giulia.Core.ContextManager.get_context(resolved_path) do
-      {:ok, context_pid} ->
-        execute_inference(message, resolved_path, context_pid)
-
-      {:needs_init, _} ->
-        %{status: "needs_init", message: "No GIULIA.md found. Run /init first."}
-
-      {:error, reason} ->
-        %{error: inspect(reason)}
-    end
-  end
-
-  defp execute_inference(message, project_path, context_pid) do
-    context_meta = %{file_count: Giulia.Context.Store.stats(project_path).ast_files}
-    classification = Giulia.Provider.Router.route(message, context_meta)
-
-    if classification.provider == :elixir_native do
-      handle_native_query(message, project_path)
-    else
-      opts = [
-        project_path: project_path,
-        project_pid: context_pid
-      ]
-
-      case Giulia.Inference.Pool.infer(classification.provider, message, opts) do
-        {:ok, response} ->
-          trace = Giulia.Inference.Trace.get_last()
-          %{status: "ok", response: response, trace: trace}
-
-        {:error, :no_provider_available} ->
-          %{error: "No AI provider available. Check LM Studio or API keys."}
-
-        {:error, :timeout} ->
-          %{error: "Request timed out. The model may be overloaded."}
-
-        {:error, reason} ->
-          %{error: "Inference failed: #{inspect(reason)}"}
-      end
-    end
-  end
-
-  defp handle_native_query(message, project_path) do
-    message_lower = String.downcase(message)
-
-    response =
-      cond do
-        String.contains?(message_lower, "module") ->
-          modules = Giulia.Context.Store.Query.list_modules(project_path)
-          module_list = Enum.map_join(modules, "\n", &"- #{&1.name}")
-          "Indexed modules:\n#{module_list}"
-
-        String.contains?(message_lower, "function") ->
-          module_filter = extract_module_name(message)
-          functions = Giulia.Context.Store.Query.list_functions(project_path, module_filter)
-
-          header =
-            if module_filter,
-              do: "Functions in #{module_filter}:",
-              else: "Functions (showing first 20):"
-
-          func_list =
-            Enum.map_join(Enum.take(functions, 50), "\n", fn f ->
-              type_marker =
-                if f.type in [:defp, :defmacrop, :defguardp], do: "(private)", else: ""
-
-              "- #{f.module}.#{f.name}/#{f.arity} #{type_marker}"
-            end)
-
-          "#{header}\n#{func_list}"
-
-        String.contains?(message_lower, "status") ->
-          stats = Giulia.Context.Store.stats(project_path)
-          "Index: #{stats.ast_files} files, #{stats.total_entries} entries"
-
-        String.contains?(message_lower, "summary") ->
-          Giulia.Context.Store.Formatter.project_summary(project_path)
-
-        true ->
-          "I can answer questions about modules, functions, status, or summary without using the LLM."
-      end
-
-    %{status: "ok", response: response}
-  end
-
-  defp extract_module_name(message) do
-    case Regex.run(~r/\b([A-Z][a-zA-Z0-9]*(?:\.[A-Z][a-zA-Z0-9]*)+)\b/, message) do
-      [_, module_name] -> module_name
-      _ -> nil
-    end
-  end
-
-  # ============================================================================
-  # SSE Streaming Helpers
-  # ============================================================================
-
-  defp stream_events(conn, request_id) do
-    receive do
-      {:inference_event, %{type: :complete, response: response}} ->
-        data = Jason.encode!(%{type: "complete", response: response})
-        {:ok, conn} = chunk(conn, "event: complete\ndata: #{data}\n\n")
-        Giulia.Inference.Events.unsubscribe(request_id)
-        conn
-
-      {:inference_event, event} ->
-        data = Jason.encode!(event)
-
-        case chunk(conn, "event: step\ndata: #{data}\n\n") do
-          {:ok, conn} ->
-            stream_events(conn, request_id)
-
-          {:error, _} ->
-            Giulia.Inference.Events.unsubscribe(request_id)
-            conn
-        end
-    after
-      300_000 ->
-        Giulia.Inference.Events.unsubscribe(request_id)
-        conn
-    end
-  end
-
-  defp execute_inference_streaming(message, project_path, context_pid, request_id) do
-    alias Giulia.Inference.Events
-
-    context_meta = %{file_count: Giulia.Context.Store.stats(project_path).ast_files}
-    classification = Giulia.Provider.Router.route(message, context_meta)
-
-    if classification.provider == :elixir_native do
-      result = handle_native_query(message, project_path)
-      Events.broadcast(request_id, %{type: :complete, response: result.response})
-    else
-      opts = [
-        project_path: project_path,
-        project_pid: context_pid,
-        request_id: request_id
-      ]
-
-      case Giulia.Inference.Pool.infer(classification.provider, message, opts) do
-        {:ok, response} ->
-          Events.broadcast(request_id, %{type: :complete, response: response})
-
-        {:error, reason} ->
-          Events.broadcast(request_id, %{type: :complete, response: "Error: #{inspect(reason)}"})
-      end
-    end
   end
 end

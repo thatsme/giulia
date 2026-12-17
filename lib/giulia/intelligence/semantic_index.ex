@@ -22,8 +22,6 @@ defmodule Giulia.Intelligence.SemanticIndex do
 
   @skill_routers [
     Giulia.Daemon.Routers.Discovery,
-    Giulia.Daemon.Routers.Approval,
-    Giulia.Daemon.Routers.Transaction,
     Giulia.Daemon.Routers.Index,
     Giulia.Daemon.Routers.Search,
     Giulia.Daemon.Routers.Intelligence,

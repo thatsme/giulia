@@ -12,8 +12,6 @@ defmodule Giulia.Daemon.Routers.Discovery do
 
   @routers [
     __MODULE__,
-    Giulia.Daemon.Routers.Approval,
-    Giulia.Daemon.Routers.Transaction,
     Giulia.Daemon.Routers.Index,
     Giulia.Daemon.Routers.Search,
     Giulia.Daemon.Routers.Intelligence,

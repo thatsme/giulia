@@ -21,18 +21,6 @@ defmodule Giulia.MCP.Dispatch.RequiredParamsTest do
 
   alias Giulia.MCP.Dispatch
 
-  describe "Approval — required params" do
-    test "respond errors when approval_id missing" do
-      assert {:error, "Missing required parameter: approval_id"} =
-               Dispatch.Approval.respond(%{})
-    end
-
-    test "get_pending errors when approval_id missing" do
-      assert {:error, "Missing required parameter: approval_id"} =
-               Dispatch.Approval.get_pending(%{})
-    end
-  end
-
   describe "Search — required params" do
     test "text errors when pattern missing" do
       assert {:error, "Missing required parameter: pattern"} = Dispatch.Search.text(%{})
@@ -52,24 +40,6 @@ defmodule Giulia.MCP.Dispatch.RequiredParamsTest do
 
     test "semantic_status errors when path missing" do
       assert {:error, "Missing required parameter: path"} = Dispatch.Search.semantic_status(%{})
-    end
-  end
-
-  describe "Transaction — required params" do
-    test "enable errors when path missing" do
-      assert {:error, "Missing required parameter: path"} = Dispatch.Transaction.enable(%{})
-    end
-
-    test "rollback errors when path missing" do
-      assert {:error, "Missing required parameter: path"} = Dispatch.Transaction.rollback(%{})
-    end
-
-    test "staged with no path returns transaction_mode: false" do
-      # Documented soft contract: staged is the only Transaction handler
-      # that accepts an absent path — returns a no-op preview rather than
-      # erroring.
-      assert {:ok, %{transaction_mode: false, staged_files: []}} =
-               Dispatch.Transaction.staged(%{})
     end
   end
 

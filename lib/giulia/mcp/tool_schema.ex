@@ -30,8 +30,6 @@ defmodule Giulia.MCP.ToolSchema do
     "search_" => Dispatch.Search,
     "runtime_" => Dispatch.Runtime,
     "intelligence_" => Dispatch.Intelligence,
-    "transaction_" => Dispatch.Transaction,
-    "approval_" => Dispatch.Approval,
     "monitor_" => Dispatch.Monitor,
     "discovery_" => Dispatch.Discovery
   }
@@ -47,8 +45,6 @@ defmodule Giulia.MCP.ToolSchema do
 
   @routers [
     Giulia.Daemon.Routers.Discovery,
-    Giulia.Daemon.Routers.Approval,
-    Giulia.Daemon.Routers.Transaction,
     Giulia.Daemon.Routers.Index,
     Giulia.Daemon.Routers.Search,
     Giulia.Daemon.Routers.Intelligence,
@@ -59,8 +55,6 @@ defmodule Giulia.MCP.ToolSchema do
 
   # Explicit name overrides for collision or clarity
   @name_overrides %{
-    "POST /api/approval/:approval_id" => "approval_respond",
-    "GET /api/approval/:approval_id" => "approval_get_pending",
     "GET /api/search" => "search_text"
   }
 
