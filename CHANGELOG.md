@@ -18,6 +18,13 @@ capture samples are measured against the same baseline as its 5 s idle
 samples; per sample, a capture would have ended after three samples
 however long the activity lasted.
 
+Two more rules keep a capture from never ending (build 240). No burst is
+detected until the baseline has six idle samples (30 s): a worker still
+starting set a baseline far below its idle level, so the first activity
+opened a capture that never fell back under it. A capture also ends after
+240 samples (2 minutes) whatever the activity, saves its profile and
+learns the baseline again.
+
 ## [0.3.16 – Build 238] — 2026-12-16 — Monitor interface at /ui with configuration editing; static monitor pages removed; live re-indexing; facade detection and unused arity variants; scan and compile fixes
 
 ### Removed — the static Logic Monitor and Graph Explorer pages

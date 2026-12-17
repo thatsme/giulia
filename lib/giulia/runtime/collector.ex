@@ -48,6 +48,14 @@ defmodule Giulia.Runtime.Collector do
   # Return to idle when activity drops below 1.5x baseline for N consecutive samples
   @burst_drop_multiplier 1.5
   @burst_drop_consecutive 3
+  # No burst is detected until the baseline has this many idle samples
+  # (30 s at the idle interval): a node that is still starting sets a
+  # baseline far below its real idle level.
+  @burst_warmup_samples 6
+  # A capture ends after this many samples (2 min at the capture interval)
+  # even if activity stays high; the baseline is then learnt again, so a
+  # lasting change in the idle level cannot keep a capture open.
+  @burst_max_samples 240
 
   # Alert thresholds
   @high_memory_mb 512
@@ -181,6 +189,7 @@ defmodule Giulia.Runtime.Collector do
       # Burst detection state
       mode: :idle,
       baseline_reductions: nil,
+      idle_samples: 0,
       last_reductions: %{},
       drop_count: 0,
       burst_snapshots: [],
@@ -313,55 +322,66 @@ defmodule Giulia.Runtime.Collector do
     div(max(total - prev_total, 0) * 1000, max(ts - prev_ts, 1))
   end
 
-  defp step_burst(state, node_ref, snapshot, reductions_delta) do
-    case state.mode do
-      :idle ->
-        # Update baseline (rolling average of idle reductions/s)
-        baseline = state.baseline_reductions || max(reductions_delta, 1)
-        new_baseline = trunc(baseline * 0.8 + reductions_delta * 0.2)
-        state = %{state | baseline_reductions: new_baseline}
+  defp step_burst(%{mode: :idle} = state, node_ref, snapshot, rate) do
+    # Rolling average of idle reductions/s
+    baseline = state.baseline_reductions || max(rate, 1)
+    idle_samples = state.idle_samples + 1
 
-        # Check for spike
-        if reductions_delta > baseline * @burst_spike_multiplier and baseline > 0 do
-          Logger.info(
-            "Collector: burst detected on #{node_ref} — reductions/s #{reductions_delta} vs baseline #{baseline}. Switching to capture mode."
-          )
+    state = %{
+      state
+      | baseline_reductions: trunc(baseline * 0.8 + rate * 0.2),
+        idle_samples: idle_samples
+    }
 
-          %{state | mode: :capturing, drop_count: 0, burst_snapshots: [snapshot]}
-        else
-          state
-        end
+    if idle_samples > @burst_warmup_samples and baseline > 0 and
+         rate > baseline * @burst_spike_multiplier do
+      Logger.info(
+        "Collector: burst detected on #{node_ref} — reductions/s #{rate} vs baseline #{baseline}. Switching to capture mode."
+      )
 
-      :capturing ->
-        # Accumulate burst snapshots
-        state = %{state | burst_snapshots: state.burst_snapshots ++ [snapshot]}
-
-        # Check if activity dropped back to baseline
-        baseline = state.baseline_reductions || 1
-
-        if reductions_delta < baseline * @burst_drop_multiplier do
-          new_drop_count = state.drop_count + 1
-
-          if new_drop_count >= @burst_drop_consecutive do
-            Logger.info(
-              "Collector: burst ended on #{node_ref} — #{length(state.burst_snapshots)} snapshots captured. Producing profile."
-            )
-
-            # Notify profile callback if set
-            if state.profile_callback do
-              send(state.profile_callback, {:profile_ready, node_ref, state.burst_snapshots})
-            end
-
-            # Reset to idle
-            %{state | mode: :idle, drop_count: 0, burst_snapshots: [], baseline_reductions: nil}
-          else
-            %{state | drop_count: new_drop_count}
-          end
-        else
-          # Activity still high, reset drop counter
-          %{state | drop_count: 0}
-        end
+      %{state | mode: :capturing, drop_count: 0, burst_snapshots: [snapshot]}
+    else
+      state
     end
+  end
+
+  defp step_burst(%{mode: :capturing} = state, node_ref, snapshot, rate) do
+    state = %{state | burst_snapshots: state.burst_snapshots ++ [snapshot]}
+
+    drop_count =
+      if rate < state.baseline_reductions * @burst_drop_multiplier,
+        do: state.drop_count + 1,
+        else: 0
+
+    cond do
+      drop_count >= @burst_drop_consecutive ->
+        end_burst(state, node_ref, "activity back to baseline")
+
+      length(state.burst_snapshots) >= @burst_max_samples ->
+        end_burst(state, node_ref, "capture limit reached")
+
+      true ->
+        %{state | drop_count: drop_count}
+    end
+  end
+
+  defp end_burst(state, node_ref, why) do
+    Logger.info(
+      "Collector: burst ended on #{node_ref} (#{why}) — #{length(state.burst_snapshots)} snapshots captured. Producing profile."
+    )
+
+    if state.profile_callback do
+      send(state.profile_callback, {:profile_ready, node_ref, state.burst_snapshots})
+    end
+
+    %{
+      state
+      | mode: :idle,
+        drop_count: 0,
+        burst_snapshots: [],
+        baseline_reductions: nil,
+        idle_samples: 0
+    }
   end
 
   # ============================================================================
