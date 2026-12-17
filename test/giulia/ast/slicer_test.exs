@@ -41,23 +41,6 @@ defmodule Giulia.AST.SlicerTest do
   end
 
   # ============================================================================
-  # slice_function_with_deps/3
-  # ============================================================================
-
-  describe "slice_function_with_deps/3" do
-    test "returns function source" do
-      {:ok, result} = Slicer.slice_function_with_deps(@sample_source, :add, 2)
-      assert is_binary(result)
-      assert result =~ "add"
-    end
-
-    test "returns error for missing function" do
-      assert {:error, :not_found} =
-               Slicer.slice_function_with_deps(@sample_source, :nope, 0)
-    end
-  end
-
-  # ============================================================================
   # slice_around_line/3
   # ============================================================================
 
@@ -93,28 +76,6 @@ defmodule Giulia.AST.SlicerTest do
 
     test "non-binary source returns empty string" do
       assert Slicer.slice_around_line(nil, 1, 5) == ""
-    end
-  end
-
-  # ============================================================================
-  # slice_for_error/3
-  # ============================================================================
-
-  describe "slice_for_error/3" do
-    test "includes error message" do
-      result = Slicer.slice_for_error(@sample_source, 2, "undefined variable")
-      assert result =~ "undefined variable"
-    end
-
-    test "includes context around error line" do
-      source = Enum.map_join(1..10, "\n", &"line #{&1}")
-      result = Slicer.slice_for_error(source, 5, "oops")
-      assert result =~ "oops"
-    end
-
-    test "handles invalid source gracefully" do
-      result = Slicer.slice_for_error("not valid elixir {{{{", 1, "parse error")
-      assert result =~ "parse error"
     end
   end
 end

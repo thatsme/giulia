@@ -19,10 +19,4 @@ defmodule Giulia.Role do
 
   @spec monitor?() :: boolean()
   def monitor?, do: role() == :monitor
-
-  @spec worker?() :: boolean()
-  def worker?, do: role() == :worker
-
-  @spec standalone?() :: boolean()
-  def standalone?, do: role() == :standalone
 end

@@ -416,12 +416,6 @@ defmodule Giulia.Knowledge.Store.Reader do
     Analyzer.find_unprotected_hubs(graph, project_path, opts)
   end
 
-  @spec get_test_targets(String.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def get_test_targets(project_path, module) do
-    graph = get_graph(project_path)
-    Analyzer.test_targets(graph, module, project_path)
-  end
-
   @spec check_behaviour_integrity(String.t(), String.t()) ::
           {:ok, :consistent} | {:error, :not_found | [map()]}
   def check_behaviour_integrity(project_path, behaviour) do

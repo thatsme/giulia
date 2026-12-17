@@ -1,7 +1,7 @@
 defmodule Giulia.Knowledge.TestFiles do
   @moduledoc """
-  Finds the test files of a project's source files, for the heatmap's
-  test-coverage signal and the insights that name a module's test file.
+  Whether a project's source files have test files, for the heatmap's
+  test-coverage signal.
   """
 
   @doc """
@@ -54,50 +54,5 @@ defmodule Giulia.Knowledge.TestFiles do
   defp glob_match?(name, prefix, suffix) do
     byte_size(name) >= byte_size(prefix) + byte_size(suffix) and
       String.starts_with?(name, prefix) and String.ends_with?(name, suffix)
-  end
-
-  @doc """
-  Find the test file path for a source file, using broad detection.
-
-  Returns the relative test path (e.g. `"test/foo/bar_test.exs"`) or nil.
-  Same strategies as `has_test_file_in?/2`, against the file system.
-  """
-  @spec find_test_file(String.t(), String.t()) :: String.t() | nil
-  def find_test_file(source_path, project_path) do
-    rel =
-      case Regex.run(~r"(lib/.+)$", source_path) do
-        [_, match] -> match
-        nil -> source_path
-      end
-
-    base = Path.basename(rel, ".ex")
-    test_dir = rel |> String.replace_prefix("lib/", "test/") |> Path.dirname()
-    abs_test_dir = Path.join(project_path, test_dir)
-
-    # Strategy 1: exact mirror (fast path)
-    exact =
-      rel |> String.replace_prefix("lib/", "test/") |> String.replace_suffix(".ex", "_test.exs")
-
-    full_exact = Path.join(project_path, exact)
-
-    cond do
-      File.exists?(full_exact) ->
-        exact
-
-      # Strategy 2: variant glob — test/foo/bar_*_test.exs
-      (hits = Path.wildcard(Path.join(abs_test_dir, "#{base}_*_test.exs"))) != [] ->
-        Path.relative_to(hd(hits), project_path)
-
-      # Strategy 3: subdirectory glob — test/foo/bar/*_test.exs
-      (hits = Path.wildcard(Path.join([abs_test_dir, base, "*_test.exs"]))) != [] ->
-        Path.relative_to(hd(hits), project_path)
-
-      # Strategy 4: full tree scan — test/**/bar_*test.exs (catches weird locations)
-      (hits = Path.wildcard(Path.join(project_path, "test/**/#{base}_*test.exs"))) != [] ->
-        Path.relative_to(hd(hits), project_path)
-
-      true ->
-        nil
-    end
   end
 end

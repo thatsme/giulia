@@ -53,11 +53,6 @@ defmodule Giulia.Knowledge.Store do
           out_degree: non_neg_integer(),
           dependents: [vertex_id()]
         }
-  @type test_targets :: %{
-          direct: String.t() | nil,
-          dependents: [{vertex_id(), String.t()}],
-          all_paths: [String.t()]
-        }
 
   # ============================================================================
   # Client API — Writes (GenServer)
@@ -195,9 +190,6 @@ defmodule Giulia.Knowledge.Store do
 
   @spec change_risk_score(project_path()) :: {:ok, map()}
   defdelegate change_risk_score(project_path), to: Reader
-
-  @spec get_test_targets(project_path(), vertex_id()) :: {:ok, test_targets()} | {:error, term()}
-  defdelegate get_test_targets(project_path, module), to: Reader
 
   @spec check_behaviour_integrity(project_path(), vertex_id()) ::
           {:ok, :consistent} | {:error, :not_found | [map()]}

@@ -302,16 +302,6 @@ defmodule Giulia.Context.Store.Query do
     end)
   end
 
-  @doc """
-  List optional callbacks (where optional == true) in the project.
-  """
-  @spec list_optional_callbacks(project_path(), module_name() | nil) :: [map()]
-  def list_optional_callbacks(project_path, module_filter) do
-    Enum.filter(list_callbacks(project_path, module_filter), fn cb ->
-      Map.get(cb, :optional, false) == true
-    end)
-  end
-
   # ============================================================================
   # Struct Queries
   # ============================================================================

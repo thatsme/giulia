@@ -95,12 +95,6 @@ defmodule Giulia.Persistence.Writer do
     GenServer.cast(__MODULE__, {:persist_project_files, project_path, files})
   end
 
-  @doc "Persist the Merkle tree."
-  @spec persist_merkle(String.t(), term()) :: :ok
-  def persist_merkle(project_path, tree) do
-    GenServer.cast(__MODULE__, {:persist_merkle, project_path, tree})
-  end
-
   @doc """
   Synchronously drain any pending AST writes for `project_path` into
   CubDB before returning. Used by `Indexer.run_post_scan_pipeline/1`
@@ -203,22 +197,6 @@ defmodule Giulia.Persistence.Writer do
 
         {:error, reason} ->
           Logger.warning("Failed to persist project files: #{inspect(reason)}")
-      end
-    end)
-
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_cast({:persist_merkle, project_path, tree}, state) do
-    Task.Supervisor.start_child(Giulia.TaskSupervisor, fn ->
-      case Giulia.Persistence.Store.get_db(project_path) do
-        {:ok, db} ->
-          CubDB.put(db, {:merkle, :tree}, tree)
-          Logger.debug("Persisted Merkle tree for #{project_path}")
-
-        {:error, reason} ->
-          Logger.warning("Failed to persist Merkle tree: #{inspect(reason)}")
       end
     end)
 

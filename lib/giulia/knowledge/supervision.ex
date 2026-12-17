@@ -88,7 +88,7 @@ defmodule Giulia.Knowledge.Supervision do
   @doc """
   Build the supervision tree from extraction declarations.
 
-  This — not `tree/1` — is what the endpoint serves. The graph cannot carry
+  This is what the endpoint serves, not a tree read from the graph: the graph cannot carry
   supervision metadata: Pass 12 must never re-label an existing vertex (exact-
   equality filters would drop it), so any supervisor whose key collides with a
   vertex an earlier pass already created silently loses its `:supervisor` label
@@ -184,127 +184,6 @@ defmodule Giulia.Knowledge.Supervision do
         else
           node
         end
-    end
-  end
-
-  @doc """
-  Build the supervision tree from an already-built graph.
-
-  Retained for graph-shaped consumers. Prefer `tree_from_declarations/1` for the
-  endpoint — see its docs for why the graph cannot carry the flags.
-  """
-  @spec tree(Graph.t()) :: map()
-  def tree(graph) do
-    edges = supervises_edges(graph)
-    by_parent = Enum.group_by(edges, & &1.from)
-    child_keys = MapSet.new(edges, & &1.to)
-
-    # Roots are supervisors with no inbound edge — INCLUDING those with no edges
-    # at all. A supervisor whose child list could not be statically resolved has
-    # no edges by construction, so deriving roots from edge sources alone made
-    # it vanish from the response entirely: `children_unresolved: true` was
-    # computed and then silently discarded here.
-    #
-    # Plausible is the case that exposed this. Its `Supervisor.start_link` takes
-    # `List.flatten(children)` — a function call, outside the binding bound — so
-    # the whole tree came back as `supervisor_count: 1, roots: []`. A consumer
-    # sees an empty tree and no reason to doubt it. That is the exact
-    # gap-presented-as-fact this flag exists to prevent.
-    roots =
-      by_parent
-      |> Map.keys()
-      |> MapSet.new()
-      |> MapSet.union(labelled_supervisors(graph))
-      |> Enum.reject(&MapSet.member?(child_keys, &1))
-      |> Enum.sort()
-
-    # Counting edge sources alone undercounts: a DynamicSupervisor has no child
-    # edges by construction, so a tree containing two of them reported
-    # `supervisor_count: 2` while showing four supervisors — a count that
-    # contradicts the tree it describes.
-    #
-    # The union with `:supervisor`-labelled vertices is still a lower bound, and
-    # deliberately so: Pass 12 never re-labels an existing vertex, so a
-    # supervisor that is also a project module keeps `[:module]` alone and is
-    # only counted here if it has children. Under-reporting is the safe
-    # direction for a summary figure.
-    supervisors =
-      by_parent
-      |> Map.keys()
-      |> MapSet.new()
-      |> MapSet.union(labelled_supervisors(graph))
-
-    unresolved =
-      graph
-      |> Graph.vertices()
-      |> Enum.filter(&(:children_unresolved in Graph.vertex_labels(graph, &1)))
-      |> MapSet.new()
-
-    %{
-      roots: Enum.map(roots, &build_node(&1, by_parent, MapSet.new(), unresolved)),
-      edges: Enum.sort_by(edges, &{&1.from, &1.order}),
-      supervisor_count: MapSet.size(supervisors),
-      supervised_count: MapSet.size(child_keys)
-    }
-  end
-
-  defp labelled_supervisors(graph) do
-    graph
-    |> Graph.vertices()
-    |> Enum.filter(&(:supervisor in Graph.vertex_labels(graph, &1)))
-    |> MapSet.new()
-  end
-
-  defp supervises_edges(graph) do
-    graph
-    |> Graph.edges()
-    |> Enum.flat_map(fn
-      %Graph.Edge{v1: from, v2: to, label: {:supervises, meta}} ->
-        [
-          %{
-            from: from,
-            to: to,
-            restart: Map.get(meta, :restart, :unknown),
-            order: Map.get(meta, :order, 0),
-            strategy: Map.get(meta, :strategy),
-            conditional: Map.get(meta, :conditional, false)
-          }
-        ]
-
-      _other ->
-        []
-    end)
-  end
-
-  defp build_node(key, by_parent, visited, unresolved) do
-    if MapSet.member?(visited, key) do
-      %{key: key, children: [], cycle: true}
-    else
-      visited = MapSet.put(visited, key)
-
-      children =
-        by_parent
-        |> Map.get(key, [])
-        |> Enum.sort_by(& &1.order)
-        |> Enum.map(fn edge ->
-          edge.to
-          |> build_node(by_parent, visited, unresolved)
-          |> Map.merge(%{
-            restart: edge.restart,
-            order: edge.order,
-            conditional: edge.conditional
-          })
-        end)
-
-      node = %{key: key, children: children}
-
-      # Surfaced only when true, so a consumer never has to distinguish
-      # "resolved and empty" from "flag absent".
-      if MapSet.member?(unresolved, key) do
-        Map.put(node, :children_unresolved, true)
-      else
-        node
-      end
     end
   end
 

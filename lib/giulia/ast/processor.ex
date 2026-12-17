@@ -3,11 +3,10 @@ defmodule Giulia.AST.Processor do
   Facade for AST analysis — delegates to focused sub-modules.
 
   - `Giulia.AST.Extraction` — module/function/import/type/spec/callback/struct/doc extraction
-  - `Giulia.AST.Analysis` — analyze, summarize, complexity, debug helpers
-  - `Giulia.AST.Slicer` — function slicing, line-range slicing, error context
-  - `Giulia.AST.Patcher` — patch, insert, and locate functions in source
+  - `Giulia.AST.Analysis` — analyze, summarize, complexity
+  - `Giulia.AST.Slicer` — function slicing, line-range slicing
 
-  Parsing (`parse/1`, `parse_file/1`) and all type definitions live here.
+  Parsing (`parse/1`) and all type definitions live here.
   All public functions are delegated — zero breaking changes for callers.
   """
 
@@ -49,9 +48,6 @@ defmodule Giulia.AST.Processor do
 
   @spec parse(String.t()) :: parse_result()
   defdelegate parse(source), to: Giulia.AST.Parser
-
-  @spec parse_file(String.t()) :: parse_result()
-  defdelegate parse_file(path), to: Giulia.AST.Parser
 
   # ============================================================================
   # Extraction delegates
@@ -129,18 +125,6 @@ defmodule Giulia.AST.Processor do
   @spec estimate_complexity(Macro.t()) :: non_neg_integer()
   defdelegate estimate_complexity(ast), to: Giulia.AST.Analysis
 
-  @doc "Compute per-function cognitive complexity for all functions in a file AST."
-  @spec compute_function_complexities(Macro.t()) :: %{{atom(), non_neg_integer()} => non_neg_integer()}
-  defdelegate compute_function_complexities(ast), to: Giulia.AST.Complexity, as: :compute_all
-
-  @doc "Compute cognitive complexity for a single function body AST."
-  @spec cognitive_complexity(Macro.t()) :: non_neg_integer()
-  defdelegate cognitive_complexity(ast), to: Giulia.AST.Complexity
-
-  @doc "Quick test function to verify extraction works."
-  @spec test_extraction() :: %{modules: [module_info()], functions: [function_info()]} | {:error, term()}
-  defdelegate test_extraction(), to: Giulia.AST.Analysis
-
   # ============================================================================
   # Slicer delegates
   # ============================================================================
@@ -149,34 +133,10 @@ defmodule Giulia.AST.Processor do
   @spec slice_function(String.t(), atom(), non_neg_integer()) :: {:ok, String.t()} | {:error, term()}
   defdelegate slice_function(source, name, arity), to: Giulia.AST.Slicer
 
-  @doc "Extract a function and its direct dependencies."
-  @spec slice_function_with_deps(String.t(), atom(), non_neg_integer()) :: {:ok, String.t()} | {:error, term()}
-  defdelegate slice_function_with_deps(source, name, arity), to: Giulia.AST.Slicer
-
   @doc "Slice source to only include lines around an error location."
   # defdelegate doesn't forward default args — handle /2 explicitly
   @spec slice_around_line(String.t(), non_neg_integer(), non_neg_integer()) :: String.t()
   @spec slice_around_line(String.t(), non_neg_integer()) :: String.t()
   def slice_around_line(source, line), do: Giulia.AST.Slicer.slice_around_line(source, line, 10)
   defdelegate slice_around_line(source, line, context_lines), to: Giulia.AST.Slicer
-
-  @doc "Create a minimal context for a specific error."
-  @spec slice_for_error(String.t(), non_neg_integer(), String.t()) :: String.t()
-  defdelegate slice_for_error(source, error_line, error_message), to: Giulia.AST.Slicer
-
-  # ============================================================================
-  # Patcher delegates
-  # ============================================================================
-
-  @doc "Patch a specific function in the source code."
-  @spec patch_function(String.t(), atom(), non_neg_integer(), String.t()) :: {:ok, String.t()} | {:error, term()}
-  defdelegate patch_function(source, function_name, arity, new_body), to: Giulia.AST.Patcher
-
-  @doc "Insert a new function into a module."
-  @spec insert_function(String.t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
-  defdelegate insert_function(source, module_name, function_source), to: Giulia.AST.Patcher
-
-  @doc "Get the source range for a specific function."
-  @spec get_function_range(Macro.t(), atom(), non_neg_integer()) :: {:ok, {non_neg_integer(), non_neg_integer()}} | :not_found
-  defdelegate get_function_range(ast, function_name, arity), to: Giulia.AST.Patcher
 end

@@ -27,10 +27,8 @@ defmodule Giulia.Knowledge.TestReferences do
 
   Universal: relies only on the standard Mix `test/**/*_test.exs`
   convention (no per-codebase config). Works on any project that follows
-  it. The `RunTests.find_test_file/2` file-naming detector is preserved
-  separately because it answers a different question — *which test
-  file should mix run when I want to test this module?* — that does
-  require path correspondence.
+  it. `Giulia.Knowledge.TestFiles` answers a different question, by file
+  naming: whether a source file has a test file at all.
 
   The set is computed lazily per call. For the metrics path, it's
   computed once at the start of `heatmap_with_coupling` and reused

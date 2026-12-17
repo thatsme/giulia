@@ -422,50 +422,6 @@ defmodule Giulia.Storage.Arcade.Client do
     query("SELECT DISTINCT(project) AS project FROM Module ORDER BY project")
   end
 
-  @doc """
-  Cross-build dependency diff for a project.
-
-  Returns a list of `%{from, to, change}` where change is "added" or "removed".
-  """
-  @spec dependency_diff(String.t(), integer(), integer()) :: {:ok, list()} | {:error, term()}
-  def dependency_diff(project, build_a, build_b) do
-    {:ok, removed} =
-      query(
-        """
-        SELECT out.name AS `from`, in.name AS `to`, 'removed' AS change
-        FROM DEPENDS_ON
-        WHERE project = :project AND build_id = :b1
-        AND NOT EXISTS (
-          SELECT 1 FROM DEPENDS_ON
-          WHERE project = :project AND build_id = :b2
-          AND out.name = (SELECT name FROM Module WHERE @rid = $parent.out)
-          AND in.name  = (SELECT name FROM Module WHERE @rid = $parent.in)
-        )
-        """,
-        "sql",
-        %{project: project, b1: build_a, b2: build_b}
-      )
-
-    {:ok, added} =
-      query(
-        """
-        SELECT out.name AS `from`, in.name AS `to`, 'added' AS change
-        FROM DEPENDS_ON
-        WHERE project = :project AND build_id = :b2
-        AND NOT EXISTS (
-          SELECT 1 FROM DEPENDS_ON
-          WHERE project = :project AND build_id = :b1
-          AND out.name = (SELECT name FROM Module WHERE @rid = $parent.out)
-          AND in.name  = (SELECT name FROM Module WHERE @rid = $parent.in)
-        )
-        """,
-        "sql",
-        %{project: project, b1: build_a, b2: build_b}
-      )
-
-    {:ok, removed ++ added}
-  end
-
   @doc "Health check — can we reach ArcadeDB?"
   @spec health() :: {:ok, map()} | {:error, term()}
   def health do

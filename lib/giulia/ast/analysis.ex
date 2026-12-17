@@ -169,59 +169,6 @@ defmodule Giulia.AST.Analysis do
   end
 
   # ============================================================================
-  # Debug / Testing
-  # ============================================================================
-
-  @doc """
-  Quick test function to verify extraction works.
-  Call from iex: Giulia.AST.Analysis.test_extraction()
-  """
-  @spec test_extraction() :: %{modules: [Giulia.AST.Processor.module_info()], functions: [Giulia.AST.Processor.function_info()]} | {:error, term()}
-  def test_extraction do
-    require Logger
-
-    source = """
-    defmodule TestModule do
-      def hello(name), do: "Hello, \#{name}!"
-
-      defp private_func, do: :ok
-    end
-    """
-
-    Logger.info("=== TEST EXTRACTION ===")
-    Logger.info("Parsing source...")
-
-    case Giulia.AST.Parser.parse(source) do
-      {:ok, ast, _src} ->
-        Logger.info("AST parsed successfully")
-        Logger.info("AST structure: #{inspect(ast, pretty: true, limit: 5)}")
-
-        Logger.info("=== DIRECT PATTERN MATCH TEST ===")
-        case ast do
-          {:defmodule, _meta, [{:__aliases__, _, parts} | _]} ->
-            Logger.info("DIRECT MATCH SUCCESS: defmodule with aliases #{inspect(parts)}")
-          {:defmodule, _meta, args} ->
-            Logger.info("DIRECT MATCH PARTIAL: defmodule but args = #{inspect(args, limit: 3)}")
-          other ->
-            Logger.info("DIRECT MATCH FAILED: top level is #{inspect(other, limit: 3)}")
-        end
-
-        modules = Extraction.extract_modules(ast)
-        functions = Extraction.extract_functions(ast)
-
-        Logger.info("Extracted #{length(modules)} modules: #{inspect(modules)}")
-        Logger.info("Extracted #{length(functions)} functions: #{inspect(functions)}")
-
-        %{modules: modules, functions: functions}
-
-      {:error, reason} ->
-        Logger.error("Parse failed: #{inspect(reason)}")
-        {:error, reason}
-    end
-  end
-
-
-  # ============================================================================
   # Private
   # ============================================================================
 

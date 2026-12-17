@@ -1,7 +1,8 @@
 defmodule Giulia.Knowledge.TestFilesTest do
   @moduledoc """
-  `has_test_file_in?/2` (one walk of test/, used by heatmap) must answer
-  exactly as the glob-based `find_test_file/2` does, for every strategy.
+  `has_test_file_in?/2` (one walk of test/, used by the heatmap) finds a
+  test file by each of its four strategies, and nothing else: not a `.ex`
+  file in test/, not a module without one.
   """
   use ExUnit.Case, async: true
 
@@ -17,15 +18,21 @@ defmodule Giulia.Knowledge.TestFilesTest do
     "test/foo/near_test.ex"
   ]
 
-  @sources [
-    "lib/foo/exact.ex",
-    "lib/foo/variant.ex",
-    "lib/foo/subdir.ex",
-    "lib/other/tree.ex",
-    "lib/foo/near.ex",
-    "lib/foo/missing.ex",
-    "lib/foo/variant_race.ex"
-  ]
+  # Source file => whether it has a test file, and by which strategy.
+  @expected %{
+    # exact mirror
+    "lib/foo/exact.ex" => true,
+    "lib/foo/variant_race.ex" => true,
+    # variant: test/foo/variant_*_test.exs
+    "lib/foo/variant.ex" => true,
+    # subfolder: test/foo/subdir/*_test.exs
+    "lib/foo/subdir.ex" => true,
+    # anywhere in the tree: test/**/tree_*test.exs
+    "lib/other/tree.ex" => true,
+    # a .ex file under test/ is not a test file
+    "lib/foo/near.ex" => false,
+    "lib/foo/missing.ex" => false
+  }
 
   setup %{tmp_dir: dir} do
     for rel <- @tests do
@@ -37,19 +44,13 @@ defmodule Giulia.Knowledge.TestFilesTest do
     :ok
   end
 
-  test "agrees with has_test_file?/2 on every strategy and on misses", %{tmp_dir: dir} do
+  test "finds a test file by each strategy, and reports misses", %{tmp_dir: dir} do
     index = TestFiles.test_file_index(dir)
 
-    for rel <- @sources do
-      source = Path.join(dir, rel)
-
-      assert TestFiles.has_test_file_in?(source, index) ==
-               (TestFiles.find_test_file(source, dir) != nil),
-             "disagreement for #{rel}"
+    for {rel, expected} <- @expected do
+      assert TestFiles.has_test_file_in?(Path.join(dir, rel), index) == expected,
+             "wrong answer for #{rel}"
     end
-
-    assert TestFiles.has_test_file_in?(Path.join(dir, "lib/foo/exact.ex"), index)
-    refute TestFiles.has_test_file_in?(Path.join(dir, "lib/foo/missing.ex"), index)
   end
 
   test "a project without test/ has an empty index and no tests", %{tmp_dir: dir} do

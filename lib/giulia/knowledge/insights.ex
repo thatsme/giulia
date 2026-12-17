@@ -63,46 +63,6 @@ defmodule Giulia.Knowledge.Insights do
   end
 
   # ============================================================================
-  # Test Targets
-  # ============================================================================
-
-  @spec test_targets(term(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def test_targets(graph, module, project_path) do
-    if Graph.has_vertex?(graph, module) do
-      # Find the source file for this module
-      direct_test = module_to_test_path(module, project_path)
-
-      # Get direct dependents (in-neighbors = modules that depend on this one)
-      dependents =
-        Enum.filter(Graph.in_neighbors(graph, module), fn v -> Graph.vertex_labels(graph, v) == [:module] end)
-
-      # Map each dependent to its test file, keep only existing ones
-      dependent_tests =
-        dependents
-        |> Enum.map(fn dep_mod ->
-          test_path = module_to_test_path(dep_mod, project_path)
-          {dep_mod, test_path}
-        end)
-        |> Enum.filter(fn {_mod, path} -> path != nil end)
-
-      # Collect all unique test paths that actually exist
-      all_paths =
-        [direct_test | Enum.map(dependent_tests, &elem(&1, 1))]
-        |> Enum.reject(&is_nil/1)
-        |> Enum.uniq()
-
-      {:ok,
-       %{
-         direct: direct_test,
-         dependents: dependent_tests,
-         all_paths: all_paths
-       }}
-    else
-      {:error, :not_found}
-    end
-  end
-
-  # ============================================================================
   # Logic Flow (Function-level Dijkstra path)
   # ============================================================================
 
@@ -472,18 +432,6 @@ defmodule Giulia.Knowledge.Insights do
   end
 
   # --- Private helpers ---
-
-  # Convert a module name to its conventional test file path.
-  # Returns the path if the file exists, nil otherwise.
-  defp module_to_test_path(module_name, project_path) do
-    case Giulia.Context.Store.Query.find_module(project_path, module_name) do
-      {:ok, %{file: source_file}} ->
-        Giulia.Knowledge.TestFiles.find_test_file(source_file, project_path)
-
-      _ ->
-        nil
-    end
-  end
 
   # Safely convert AST alias parts to strings.
   defp safe_part_to_string(part) when is_atom(part), do: Atom.to_string(part)

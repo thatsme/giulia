@@ -43,44 +43,23 @@ defmodule Giulia.Knowledge.Analyzer do
   defdelegate fan_in_out(graph, project_path), to: Giulia.Knowledge.Topology
 
   # ============================================================================
-  # Metrics (13 functions)
+  # Metrics (6 functions)
   # ============================================================================
 
   @spec heatmap(Graph.t(), String.t()) :: {:ok, map()}
   defdelegate heatmap(graph, project_path), to: Giulia.Knowledge.Metrics
 
-  @spec heatmap_with_coupling(Graph.t(), String.t(), map(), map()) :: {:ok, map()}
-  defdelegate heatmap_with_coupling(graph, pp, asts, cm), to: Giulia.Knowledge.Metrics
-
   @spec change_risk(Graph.t(), String.t()) :: {:ok, map()}
   defdelegate change_risk(graph, project_path), to: Giulia.Knowledge.Metrics
-
-  @spec change_risk_with_coupling(Graph.t(), String.t(), map(), map()) :: {:ok, map()}
-  defdelegate change_risk_with_coupling(graph, pp, asts, cm), to: Giulia.Knowledge.Metrics
 
   @spec god_modules(Graph.t(), String.t()) :: {:ok, map()}
   defdelegate god_modules(graph, project_path), to: Giulia.Knowledge.Metrics
 
-  @spec god_modules_impl(Graph.t(), String.t(), map()) :: {:ok, map()}
-  defdelegate god_modules_impl(graph, project_path, all_asts), to: Giulia.Knowledge.Metrics
-
   @spec dead_code(Graph.t(), String.t()) :: {:ok, map()}
   defdelegate dead_code(graph, project_path), to: Giulia.Knowledge.Metrics
 
-  @spec dead_code_with_asts(Graph.t(), String.t(), map()) :: {:ok, map()}
-  defdelegate dead_code_with_asts(graph, project_path, all_asts), to: Giulia.Knowledge.Metrics
-
   @spec coupling(String.t()) :: {:ok, map()}
   defdelegate coupling(project_path), to: Giulia.Knowledge.Metrics
-
-  @spec coupling_from_calls([{String.t(), String.t(), String.t()}]) :: {:ok, map()}
-  defdelegate coupling_from_calls(call_triples), to: Giulia.Knowledge.Metrics
-
-  @spec build_coupling_map_from_calls([{String.t(), String.t(), String.t()}]) :: map()
-  defdelegate build_coupling_map_from_calls(call_triples), to: Giulia.Knowledge.Metrics
-
-  @spec collect_remote_calls(map()) :: [{String.t(), String.t(), String.t()}]
-  defdelegate collect_remote_calls(all_asts), to: Giulia.Knowledge.Metrics
 
   @spec compute_cached_metrics(Graph.t(), String.t()) :: map()
   defdelegate compute_cached_metrics(graph, project_path), to: Giulia.Knowledge.Metrics
@@ -102,9 +81,6 @@ defmodule Giulia.Knowledge.Analyzer do
 
   @spec orphan_specs(String.t()) :: {:ok, map()}
   defdelegate orphan_specs(project_path), to: Giulia.Knowledge.Insights
-
-  @spec test_targets(Graph.t(), String.t(), String.t()) :: {:ok, map()}
-  defdelegate test_targets(graph, module, project_path), to: Giulia.Knowledge.Insights
 
   @spec logic_flow(Graph.t(), String.t(), String.t(), String.t()) ::
           {:ok, :no_path | [map()]} | {:error, {:not_found, String.t()}}

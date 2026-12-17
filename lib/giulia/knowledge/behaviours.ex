@@ -17,12 +17,6 @@ defmodule Giulia.Knowledge.Behaviours do
   # priv/config/dispatch_invariants.json and Giulia.Config.DispatchInvariants.
 
   @doc """
-  List of behaviour module names recognized by the indexer.
-  """
-  @spec known_behaviours() :: [String.t()]
-  def known_behaviours, do: Giulia.Config.DispatchInvariants.known_behaviours()
-
-  @doc """
   Callback `{name, arity}` pairs for a known behaviour module name,
   or `[]` if the behaviour is unknown.
   """
