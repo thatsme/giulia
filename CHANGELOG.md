@@ -6,7 +6,20 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
-## [0.4.0 – Build 248] — 2026-12-17 — Local-chat subsystem removed: command, approval and transaction endpoints, LLM providers and the CLI client; no chat history written into analysed projects
+## [0.4.0 – Build 249] — 2026-12-17 — Local-chat subsystem removed: command, approval and transaction endpoints, LLM providers and the CLI client; no chat history written into analysed projects; project switching in the monitor shows its progress
+
+### Fixed — switching project in the monitor gave no feedback
+
+Choosing another project on the graph page (`/ui`) read its status,
+modules and graph before drawing anything: with a busy worker the page
+showed nothing for tens of seconds, and a second choice made meanwhile
+was redrawn back to the old project, so it had to be made two or three
+times. The project is now shown at once, the previous graph cleared,
+"Loading the graph of …" and "Reading…" shown, and the reads run in the
+background; a result that arrives after another project or a focus was
+chosen is dropped. The project list is read again on every graph-ready
+notice, so a project scanned while the page is open appears without a
+reload.
 
 ### Removed — the local-chat subsystem (breaking)
 

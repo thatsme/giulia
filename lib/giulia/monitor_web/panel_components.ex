@@ -60,12 +60,14 @@ defmodule Giulia.MonitorWeb.PanelComponents do
 
   @doc "Panel A: index status and graph counts."
   attr(:status, :map, default: nil)
+  attr(:loading, :boolean, default: false)
 
   @spec status_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def status_panel(assigns) do
     ~H"""
     <section id="panel-status" class="panel status">
       <h2 phx-click={toggle("status")} title="Fold or unfold">Project status</h2>
+      <p :if={!@status and @loading} class="muted">Reading…</p>
       <dl :if={@status}>
         <dt>Index</dt>
         <dd>
@@ -141,6 +143,7 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   attr(:error, :any, default: nil)
   attr(:preparing, :boolean, default: false)
   attr(:ready_at, :any, default: nil)
+  attr(:loading, :string, default: nil)
 
   @spec graph_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def graph_panel(assigns) do
@@ -205,6 +208,7 @@ defmodule Giulia.MonitorWeb.PanelComponents do
       <p :if={@left_out > 0} class="warn">
         {@left_out} loaded modules not shown (filters or node cap).
       </p>
+      <p :if={@loading} class="muted">Loading the graph of {@loading}…</p>
       <p :if={@error && @preparing} class="warn">
         Scan completed — preparing the graph metrics…
       </p>

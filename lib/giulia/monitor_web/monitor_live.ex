@@ -10,7 +10,9 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   (`Giulia.MonitorWeb.Remote`). The page follows the worker's notices
   (`Giulia.Monitor.Notices`): after a graph is published for the project
   shown, status, graph and analysis are read again and only the
-  difference is pushed to the canvas. The status is also read every
+  difference is pushed to the canvas; after a graph is published for any
+  project, the project list is read again. Opening a project shows it at
+  once and reads its status, modules and graph in the background. The status is also read every
   10 s, in the background; should a notice be missed, the page reloads
   when that status shows the project's metrics ready.
 
@@ -59,7 +61,8 @@ defmodule Giulia.MonitorWeb.MonitorLive do
        modules: [],
        sent: %{},
        ready_at: nil,
-       supervision: nil
+       supervision: nil,
+       loading: nil
      )
      |> reset_graph(nil)
      |> reset_analysis()}
@@ -72,13 +75,15 @@ defmodule Giulia.MonitorWeb.MonitorLive do
 
     cond do
       project == nil ->
-        {:noreply, socket |> assign(project: nil) |> reset_graph(nil) |> reset_analysis()}
+        {:noreply,
+         socket |> assign(project: nil, loading: nil) |> reset_graph(nil) |> reset_analysis()}
 
       project != socket.assigns.project ->
         {:noreply, open_project(socket, project, focus)}
 
       focus != nil and focus != socket.assigns.focus ->
-        {:noreply, socket |> reset_graph(focus) |> load_graph() |> show_focus()}
+        {:noreply,
+         socket |> assign(loading: nil) |> reset_graph(focus) |> load_graph() |> show_focus()}
 
       true ->
         {:noreply, socket}
@@ -96,7 +101,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
       error={if(@project, do: nil, else: @error)}
     />
     <main :if={@project} class="grid">
-      <PanelComponents.status_panel status={@status} />
+      <PanelComponents.status_panel status={@status} loading={@loading != nil} />
       <PanelComponents.graph_panel
         focus={@focus}
         depth={@depth}
@@ -114,6 +119,7 @@ defmodule Giulia.MonitorWeb.MonitorLive do
         error={@error}
         preparing={preparing?(@error, @status)}
         ready_at={@ready_at}
+        loading={@loading}
       />
       <PanelComponents.details_panel details={@details} unresolved={@unresolved} />
       <PanelComponents.analysis_panel
@@ -179,12 +185,15 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   # Notices, timers and background reads
   # ---------------------------------------------------------------------------
 
+  # A graph published for any project: the list may have a new project.
   @impl true
-  def handle_info({:graph_ready, project}, %{assigns: %{project: project}} = socket) do
-    {:noreply, reload_project(socket)}
-  end
+  def handle_info({:graph_ready, project}, socket) do
+    socket = refresh_projects(socket)
 
-  def handle_info({:graph_ready, _other_project}, socket), do: {:noreply, socket}
+    if project == socket.assigns.project,
+      do: {:noreply, reload_project(socket)},
+      else: {:noreply, socket}
+  end
 
   def handle_info(:refresh_status, socket) do
     schedule_status()
@@ -192,6 +201,26 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   end
 
   @impl true
+  # Applied only while this load is the current one: another project, or a
+  # focus chosen meanwhile, makes it stale.
+  def handle_async(:open, {:ok, {project, read}}, %{assigns: %{loading: project}} = socket) do
+    {:noreply,
+     socket
+     |> assign(loading: nil, focus: read.focus)
+     |> apply_read(:status, read.status)
+     |> apply_read(:modules, read.modules)
+     |> apply_graph(read.graph)
+     |> apply_details(read.focus, read.details)
+     |> start_unresolved()
+     |> start_supervision()}
+  end
+
+  def handle_async(:open, {:ok, _stale}, socket), do: {:noreply, socket}
+
+  def handle_async(:open, {:exit, reason}, socket) do
+    {:noreply, assign(socket, loading: nil, error: {:error, {:worker_unreachable, reason}})}
+  end
+
   def handle_async(
         :status,
         {:ok, {project, {:ok, status}}},
@@ -264,20 +293,77 @@ defmodule Giulia.MonitorWeb.MonitorLive do
   # Project
   # ---------------------------------------------------------------------------
 
+  # The project is shown at once and the previous graph cleared; its
+  # status, modules, focus neighbourhood and focus details are read in the
+  # background (`handle_async(:open, ...)`), so the page answers while a
+  # busy worker takes its time.
   defp open_project(socket, project, focus) do
     socket =
       socket
-      |> assign(project: project, error: nil, ready_at: nil)
+      |> assign(
+        project: project,
+        error: nil,
+        ready_at: nil,
+        status: nil,
+        modules: [],
+        supervision: nil,
+        loading: project
+      )
       |> reset_analysis()
-      |> load_status()
-      |> load_modules()
-      |> start_unresolved()
-      |> start_supervision()
+      |> reset_graph(focus)
+      |> push_view()
+
+    %{worker: worker, depth: depth, exclude: exclude, external: external} = socket.assigns
+    opts = [depth: depth, exclude: Remote.split_list(exclude), include_external: external]
+
+    start_async(socket, :open, fn -> {project, read_project(worker, project, focus, opts)} end)
+  end
+
+  defp read_project(worker, project, focus, opts) do
+    status = Remote.call(worker, Panels, :status, [project])
+    modules = Remote.call(worker, Panels, :modules, [project])
+    focus = focus || default_focus(%{status: ok_or(status, nil), modules: ok_or(modules, [])})
+    graph = if focus, do: Remote.call(worker, Panels, :neighbourhood, [project, focus, opts])
+
+    details =
+      if match?({:ok, _}, graph),
+        do: Remote.call(worker, Panels, :module_details, [project, focus])
+
+    %{status: status, modules: modules, focus: focus, graph: graph, details: details}
+  end
+
+  defp ok_or({:ok, value}, _default), do: value
+  defp ok_or(_error, default), do: default
+
+  defp apply_read(socket, :status, {:ok, status}), do: assign(socket, status: status)
+  defp apply_read(socket, :status, error), do: assign(socket, status: nil, error: error)
+  defp apply_read(socket, :modules, {:ok, modules}), do: assign(socket, modules: modules)
+  defp apply_read(socket, :modules, error), do: assign(socket, modules: [], error: error)
+
+  defp apply_graph(socket, nil), do: push_view(socket)
+
+  defp apply_graph(socket, {:ok, view}) do
+    {loaded, edges} = merge({%{}, []}, view)
 
     socket
-    |> reset_graph(focus || default_focus(socket.assigns))
-    |> load_graph()
-    |> show_focus()
+    |> assign(loaded: mark_focus(loaded, socket.assigns.focus), edges: edges, error: nil)
+    |> push_view()
+  end
+
+  defp apply_graph(socket, error), do: socket |> assign(error: error) |> push_view()
+
+  defp apply_details(socket, _focus, nil), do: socket
+
+  defp apply_details(socket, focus, {:ok, details}),
+    do: socket |> assign(selected: focus, details: {:ok, details}) |> push_view()
+
+  defp apply_details(socket, focus, error), do: assign(socket, selected: focus, details: error)
+
+  defp refresh_projects(socket) do
+    case Remote.call(socket.assigns.worker, Panels, :projects, []) do
+      projects when is_list(projects) -> assign(socket, projects: projects)
+      _error -> socket
+    end
   end
 
   # After a graph is published for the project: everything read again.

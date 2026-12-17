@@ -108,6 +108,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
   # shows it in the Module panel, not only in the graph.
   test "a new focus is also shown in the Module panel", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+    render_async(view)
 
     render_click(view, "focus", %{"module" => "LiveFx.Far"})
     html = render(view)
@@ -126,15 +127,16 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
   end
 
   test "an unknown focus is reported and the canvas stays empty", ctx do
-    {:ok, view, html} = live(ctx.conn, ui(ctx.project, "LiveFx.Nope"))
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Nope"))
 
-    assert html =~ "LiveFx.Nope is not in the graph."
+    assert render_async(view) =~ "LiveFx.Nope is not in the graph."
     refute_push_event(view, "graph:patch", %{}, 200)
   end
 
   test "a project never indexed is reported as not ready", %{conn: conn} do
     path = "/projects/never_indexed_live_#{System.unique_integer([:positive])}"
-    {:ok, _view, html} = live(conn, ui(path, nil))
+    {:ok, view, _html} = live(conn, ui(path, nil))
+    html = render_async(view)
 
     assert html =~ ~r/Not indexed|Scan in progress/
     assert html =~ "class=\"warn\""
@@ -238,7 +240,8 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
 
     on_exit(fn -> File.rm_rf!(project) end)
 
-    {:ok, view, html} = live(conn, ui(project, nil))
+    {:ok, view, _html} = live(conn, ui(project, nil))
+    html = render_async(view)
     assert html =~ "class=\"warn\""
     refute html =~ "Scan completed"
 
@@ -295,6 +298,63 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
 
     assert html =~ "Project status"
     assert html =~ ~r/class="ok">\s*idle/
+  end
+
+  # Protects the feedback on opening a project: the page used to read
+  # status, modules and graph before drawing anything, and showed nothing
+  # for as long as a busy worker took.
+  test "opening a project says the graph is loading, then draws it", ctx do
+    {:ok, view, html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    assert html =~ "Loading the graph of #{ctx.project}"
+    assert html =~ "Reading…"
+
+    html = render_async(view)
+    refute html =~ "Loading the graph of"
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+  end
+
+  test "switching project clears the graph at once and loads the new one", ctx do
+    other = "/projects/never_indexed_switch_#{System.unique_integer([:positive])}"
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+    render_async(view)
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+
+    html = render_change(view, "project", %{"project" => other})
+
+    assert html =~ "Loading the graph of #{other}"
+    assert_push_event(view, "graph:patch", %{remove: [_ | _]})
+    assert render_async(view) =~ ~r/Not indexed|Scan in progress/
+  end
+
+  # Protects the selection made while a project is still loading: the
+  # late result of the first project must not replace the second.
+  test "a project chosen while another is loading is the one shown", ctx do
+    other = "/projects/never_indexed_race_#{System.unique_integer([:positive])}"
+    {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
+
+    render_change(view, "project", %{"project" => other})
+    html = render_async(view)
+
+    assert html =~ ~r/Not indexed|Scan in progress/
+    refute html =~ "Loading the graph of"
+    refute html =~ "LiveFx.Hub"
+  end
+
+  test "a project scanned while the page is open joins the project list", %{conn: conn} do
+    project =
+      Path.join(System.tmp_dir!(), "giulia_live_new_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(Path.join(project, "lib"))
+    File.write!(Path.join(project, "GIULIA.md"), "# fixture\n")
+    File.write!(Path.join(project, "lib/a.ex"), "defmodule NewFx.A do\nend\n")
+    on_exit(fn -> File.rm_rf!(project) end)
+
+    {:ok, view, html} = live(conn, "/ui")
+    refute html =~ project
+
+    :ok = Indexer.scan(project)
+    wait_until(fn -> render(view) =~ project end)
   end
 
   defp ui(project, nil), do: "/ui?" <> URI.encode_query(%{"project" => project})

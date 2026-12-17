@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 248 · v0.4.0 · 2026-12-17
+> **Document version**: Build 249 · v0.4.0 · 2026-12-17
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1208,10 +1208,15 @@ and on the monitor; see Section 5). Both read
 the worker through `MonitorWeb.Remote`: the worker node is
 `Runtime.AutoConnect.target_node/0` (the local node when the daemon runs
 standalone), every read is one `:erpc` call, and an unreachable worker is
-shown as an error in the panel. The graph page subscribes to the worker's
-graph-ready notices: one for the project shown reads status, graph and
-the current analysis again; a page opened before the project was ready
-chooses its focus then. Its status is also read every 10 s in the
+shown as an error in the panel. Choosing a project shows it at once,
+clears the previous graph and says the graph is loading; its status,
+modules, focus neighbourhood and focus details are read in one
+background task, whose result is dropped if another project or a focus
+was chosen meanwhile. The graph page subscribes to the worker's
+graph-ready notices: any notice reads the project list again (a project
+scanned elsewhere appears without a reload); one for the project shown
+reads status, graph and the current analysis again; a page opened before
+the project was ready chooses its focus then. Its status is also read every 10 s in the
 background; if the page still waits for the project and that status shows
 the metrics ready (a notice missed), the page reloads as on a notice. A
 project ready whose metrics are still being computed is shown as such. A project not
@@ -1397,7 +1402,8 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
-| Builds 244–248 / v0.4.0 | 2026-12-17 | Local-chat subsystem removed: `inference/`, `provider/`, `tools/`, `prompt/`, `structured_output`, the CLI client, their boot children (Tier 3 gone; four tiers), the command, approval and transaction endpoints and the deprecation section of Section 18. Code search, template and test references moved to `Context.SearchCode` and `Knowledge.*`. `Monitor.Telemetry` records HTTP events only (248). Counts: 82 REST endpoints, 76 skills, 75 MCP tools, 7 sub-routers (Sections 1, 2, 3, 10, 12, 13, 18). |
+| Build 249 / v0.4.0 | 2026-12-17 | Monitor graph page: a chosen project is shown at once with a loading message and read in the background, a stale read is dropped, and graph-ready notices refresh the project list (Section 16). |
+| Builds 244–248 (v0.4.0) | 2026-12-17 | Local-chat subsystem removed: `inference/`, `provider/`, `tools/`, `prompt/`, `structured_output`, the CLI client, their boot children (Tier 3 gone; four tiers), the command, approval and transaction endpoints and the deprecation section of Section 18. Code search, template and test references moved to `Context.SearchCode` and `Knowledge.*`. `Monitor.Telemetry` records HTTP events only (248). Counts: 82 REST endpoints, 76 skills, 75 MCP tools, 7 sub-routers (Sections 1, 2, 3, 10, 12, 13, 18). |
 | Build 243 / v0.3.17 | 2026-12-17 | A burst needs two capture samples above the baseline to produce a profile; the monitor's `profiles_count` counts the saved profiles (Section 6). |
 | Build 242 (unreleased after v0.3.16) | 2026-12-17 | The runtime page shows the running observation's samples and the finished observations; observation samples report reductions per second (Section 16). |
 | Build 240 (unreleased after v0.3.16) | 2026-12-17 | Burst detection waits for six idle samples before it can detect a burst, and a capture ends after 240 samples, then learns its baseline again (Section 6). |

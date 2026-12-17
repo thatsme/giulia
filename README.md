@@ -1,6 +1,6 @@
 # Giulia
 
-> **Build 248** · v0.4.0 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-17 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
+> **Build 249** · v0.4.0 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-17 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
 ![Giulia monitor interface: page menu, project status with the recent scans opened, dependency graph with edge-kind and fan-in/fan-out filters, and module details with the index details opened](docs/screenshot/new_monitor_04.png)
 
