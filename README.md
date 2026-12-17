@@ -173,6 +173,8 @@ Every panel folds to its title on a click of the title.
 
 **Requests page** (`/ui/requests`): the worker's REST calls as they happen, filtered to the selected project and by path prefixes to hide, with each response body on demand.
 
+![Requests page: the worker's REST calls for the selected project, with status and duration](docs/screenshot/requests_monitor_01.png)
+
 **Runtime page** (`/ui/runtime`): the worker's pulse, alerts, a trend of memory, processes and run queue, and its top processes by reductions, memory or message queue; the burst profiles the monitor records when the worker's activity spikes (peak usage, hot modules); the monitor's connection phase, and an observation of another BEAM node started and stopped from the page. Refreshed every 5 seconds.
 
 ![Runtime page: worker pulse, alerts, trends and top processes, burst profiles, connection and observation](docs/screenshot/runtime_monitor_01.png)
