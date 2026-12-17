@@ -21,7 +21,10 @@ metrics being prepared, an error) is written in the middle of the
 canvas, not as a line above it; a result that arrives after another project or a focus was
 chosen is dropped. The project list is read again on every graph-ready
 notice, so a project scanned while the page is open appears without a
-reload.
+reload. The page's script and style sheet are linked with the build
+number (`/ui/assets/app.js?v=249`), so after an upgrade the browser
+fetches the new ones instead of keeping the previous build's copies,
+which left the canvas empty until a forced reload.
 
 ### Removed — the local-chat subsystem (breaking)
 

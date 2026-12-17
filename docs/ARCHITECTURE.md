@@ -1183,7 +1183,9 @@ socket (`/live`) and the page assets, and passes every other path to
 (`secret_key_base`, session and LiveView signing salts) are drawn at each
 boot; open pages reconnect after a restart. There is no asset build: the
 Phoenix and LiveView browser scripts are served from their packages, and
-Cytoscape.js is vendored under `priv/static/ui/vendor/`.
+Cytoscape.js is vendored under `priv/static/ui/vendor/`. Every asset
+address carries the build number (`?v=<build>`), so an upgraded monitor is
+not shown with a browser's cached copies of the previous build's files.
 
 Five pages share a header with a menu: `MonitorWeb.MonitorLive` (`/ui`,
 the graph page), `MonitorWeb.RequestsLive` (`/ui/requests`, the

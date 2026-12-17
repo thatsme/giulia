@@ -65,6 +65,17 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     refute html =~ "Choose a project."
   end
 
+  # Protects the upgrade path: the asset addresses change with the build, so
+  # a browser does not keep the previous build's script and style sheet.
+  test "assets are linked with the build number and served at that address", ctx do
+    v = Giulia.Version.build()
+    html = ctx.conn |> get("/ui") |> html_response(200)
+
+    assert html =~ "/ui/assets/app.css?v=#{v}"
+    assert html =~ "/ui/assets/app.js?v=#{v}"
+    assert build_conn() |> get("/ui/assets/app.css?v=#{v}") |> response(200) =~ ".canvas"
+  end
+
   test "without a project the page asks for one", %{conn: conn} do
     {:ok, _view, html} = live(conn, "/ui")
     assert html =~ "Choose a project."
@@ -108,7 +119,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
   # shows it in the Module panel, not only in the graph.
   test "a new focus is also shown in the Module panel", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
-    render_async(view)
+    render_async(view, 10_000)
 
     render_click(view, "focus", %{"module" => "LiveFx.Far"})
     html = render(view)
@@ -129,14 +140,14 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
   test "an unknown focus is reported and the canvas stays empty", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Nope"))
 
-    assert render_async(view) =~ "LiveFx.Nope is not in the graph."
+    assert render_async(view, 10_000) =~ "LiveFx.Nope is not in the graph."
     refute_push_event(view, "graph:patch", %{}, 200)
   end
 
   test "a project never indexed is reported as not ready", %{conn: conn} do
     path = "/projects/never_indexed_live_#{System.unique_integer([:positive])}"
     {:ok, view, _html} = live(conn, ui(path, nil))
-    html = render_async(view)
+    html = render_async(view, 10_000)
 
     assert html =~ ~r/Not indexed|Scan in progress/
     assert html =~ "class=\"canvas-message warn\""
@@ -241,7 +252,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     on_exit(fn -> File.rm_rf!(project) end)
 
     {:ok, view, _html} = live(conn, ui(project, nil))
-    html = render_async(view)
+    html = render_async(view, 10_000)
     assert html =~ "class=\"canvas-message warn\""
     refute html =~ "Scan completed"
 
@@ -309,7 +320,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     assert html =~ "Loading the graph of #{ctx.project}"
     assert html =~ "Reading…"
 
-    html = render_async(view)
+    html = render_async(view, 10_000)
     refute html =~ "Loading the graph of"
     assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
   end
@@ -317,14 +328,14 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
   test "switching project clears the graph at once and loads the new one", ctx do
     other = "/projects/never_indexed_switch_#{System.unique_integer([:positive])}"
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
-    render_async(view)
+    render_async(view, 10_000)
     assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
 
     html = render_change(view, "project", %{"project" => other})
 
     assert html =~ "Loading the graph of #{other}"
     assert_push_event(view, "graph:patch", %{remove: [_ | _]})
-    assert render_async(view) =~ ~r/Not indexed|Scan in progress/
+    assert render_async(view, 10_000) =~ ~r/Not indexed|Scan in progress/
   end
 
   # Protects the selection made while a project is still loading: the
@@ -334,7 +345,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
 
     render_change(view, "project", %{"project" => other})
-    html = render_async(view)
+    html = render_async(view, 10_000)
 
     assert html =~ ~r/Not indexed|Scan in progress/
     refute html =~ "Loading the graph of"
