@@ -6,6 +6,23 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — the observed node on the runtime page
+
+The Connection and observation panel of `/ui/runtime` shows, while an
+observation runs, the observed node's latest sample (memory, processes,
+run queue, reductions per second, ETS tables), a trend of the last 20
+samples and its hottest processes with their message queues; and lists
+the finished observations the worker holds, each opening its profile
+(peak, notes, hottest modules). Before, the panel showed only the number
+of samples sent.
+
+### Fixed — observation samples reported reductions wrongly
+
+The `reductions_per_sec` metric of the samples an observation sends to the
+worker (`POST /api/runtime/ingest`) was always 0, and since build 239 the
+node's total reductions. It is now the reductions per second since the
+previous sample (0 for the first).
+
 ### Fixed — the monitor never recorded a burst profile
 
 The monitor's collector detects a burst on the worker from its reductions,

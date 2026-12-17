@@ -30,6 +30,8 @@ defmodule Giulia.Runtime.Observer do
   require Logger
 
   @default_interval_ms 5_000
+  # Samples of the running observation kept for the monitor interface.
+  @recent_samples 20
 
   # ============================================================================
   # Public API
@@ -64,6 +66,16 @@ defmodule Giulia.Runtime.Observer do
     GenServer.call(__MODULE__, :status)
   end
 
+  @doc """
+  The last samples of the running observation, oldest first (at most 20):
+  each `%{timestamp, metrics, hot_processes}`, as sent to the worker. Empty
+  when no observation is running.
+  """
+  @spec recent_samples() :: [map()]
+  def recent_samples do
+    GenServer.call(__MODULE__, :recent_samples)
+  end
+
   # ============================================================================
   # GenServer Callbacks
   # ============================================================================
@@ -80,7 +92,9 @@ defmodule Giulia.Runtime.Observer do
       session_id: nil,
       snapshots_pushed: 0,
       last_observation: nil,
-      timer_ref: nil
+      timer_ref: nil,
+      recent: [],
+      last_reductions: nil
     }
 
     {:ok, state}
@@ -138,7 +152,9 @@ defmodule Giulia.Runtime.Observer do
               started_at: now,
               session_id: session_id,
               snapshots_pushed: 0,
-              timer_ref: timer_ref
+              timer_ref: timer_ref,
+              recent: [],
+              last_reductions: nil
           }
 
           reply = %{
@@ -210,11 +226,15 @@ defmodule Giulia.Runtime.Observer do
         session_id: nil,
         snapshots_pushed: 0,
         timer_ref: nil,
-        last_observation: last_observation
+        last_observation: last_observation,
+        recent: [],
+        last_reductions: nil
     }
 
     {:reply, {:ok, reply}, new_state}
   end
+
+  def handle_call(:recent_samples, _from, state), do: {:reply, state.recent, state}
 
   def handle_call(:status, _from, state) do
     reply =
@@ -254,7 +274,10 @@ defmodule Giulia.Runtime.Observer do
     node_atom = Giulia.Daemon.Helpers.safe_to_node_atom(state.node)
 
     # Collect pulse + top processes
-    snapshot = collect_snapshot(node_atom)
+    {snapshot, reductions_total} = collect_snapshot(node_atom)
+    now = System.monotonic_time(:millisecond)
+    {rate, last_reductions} = reductions_rate(state.last_reductions, reductions_total, now)
+    snapshot = put_in(snapshot.metrics.reductions_per_sec, rate)
 
     # Collect trace data for specified modules (async, bounded)
     trace_data = collect_traces(node_atom, state.trace_modules, state.interval_ms)
@@ -268,7 +291,20 @@ defmodule Giulia.Runtime.Observer do
     # Schedule next collection
     timer_ref = Process.send_after(self(), :collect, state.interval_ms)
 
-    {:noreply, %{state | snapshots_pushed: count, timer_ref: timer_ref}}
+    sample = %{
+      timestamp: DateTime.to_iso8601(DateTime.utc_now()),
+      metrics: snapshot.metrics,
+      hot_processes: snapshot.hot_processes
+    }
+
+    {:noreply,
+     %{
+       state
+       | snapshots_pushed: count,
+         timer_ref: timer_ref,
+         recent: Enum.take(state.recent ++ [sample], -@recent_samples),
+         last_reductions: last_reductions
+     }}
   end
 
   def handle_info(:collect, state) do
@@ -344,14 +380,14 @@ defmodule Giulia.Runtime.Observer do
 
     beam = pulse_data[:beam] || %{}
 
-    %{
+    snapshot = %{
       metrics: %{
         process_count: beam[:processes] || 0,
         memory_mb: beam[:memory_mb] || 0,
         atom_count: 0,
         ets_tables: get_in(pulse_data, [:ets, :tables]) || 0,
         message_queue_total: 0,
-        reductions_per_sec: beam[:reductions] || 0,
+        reductions_per_sec: 0,
         schedulers_online: beam[:schedulers] || 0,
         run_queue: beam[:run_queue] || 0
       },
@@ -367,7 +403,18 @@ defmodule Giulia.Runtime.Observer do
         end),
       ets_snapshot: get_in(pulse_data, [:ets, :god_tables]) || []
     }
+
+    {snapshot, beam[:reductions]}
   end
+
+  # The pulse gives the node's total reductions; a sample reports them per
+  # second since the previous sample (0 for the first, or when the pulse
+  # failed).
+  defp reductions_rate(nil, total, now) when is_integer(total), do: {0, {total, now}}
+  defp reductions_rate(previous, nil, _now), do: {0, previous}
+
+  defp reductions_rate({prev_total, prev_ts}, total, now),
+    do: {div(max(total - prev_total, 0) * 1000, max(now - prev_ts, 1)), {total, now}}
 
   # ============================================================================
   # HTTP Push to Worker

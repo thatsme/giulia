@@ -175,7 +175,7 @@ Every panel folds to its title on a click of the title.
 
 ![Requests page: the worker's REST calls for the selected project, with status and duration](docs/screenshot/requests_monitor_01.png)
 
-**Runtime page** (`/ui/runtime`): the worker's pulse, alerts, a trend of memory, processes and run queue, and its top processes by reductions, memory or message queue; the burst profiles the monitor records when the worker's activity spikes (peak usage, hot modules); the monitor's connection phase, and an observation of another BEAM node started and stopped from the page. Refreshed every 5 seconds.
+**Runtime page** (`/ui/runtime`): the worker's pulse, alerts, a trend of memory, processes and run queue, and its top processes by reductions, memory or message queue; the burst profiles the monitor records when the worker's activity spikes (peak usage, hot modules); the monitor's connection phase, and an observation of another BEAM node started and stopped from the page, showing that node's latest sample, trend and hottest processes while it runs, and the finished observations with their profiles. Refreshed every 5 seconds.
 
 ![Runtime page: worker pulse, alerts, trends and top processes, a recorded burst profile with its peak and hottest modules, connection and observation](docs/screenshot/runtime_burst_monitor_01.png)
 

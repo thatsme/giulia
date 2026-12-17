@@ -183,9 +183,14 @@ defmodule Giulia.MonitorWeb.RuntimeComponents do
     """
   end
 
-  @doc "Panel J: the monitor's link to the worker and observation sessions."
+  @doc """
+  Panel J: the monitor's link to the worker and observation sessions: the
+  samples of the running observation and the finished ones, one opening
+  its profile on a click.
+  """
   attr(:runtime, :any, required: true)
   attr(:observe, :any, default: nil)
+  attr(:observation, :string, default: nil)
 
   @spec connection_panel(map()) :: Phoenix.LiveView.Rendered.t()
   def connection_panel(assigns) do
@@ -221,9 +226,94 @@ defmodule Giulia.MonitorWeb.RuntimeComponents do
       <p :if={@observe == :working} class="muted">Working…</p>
       <p :if={match?({:ok, _}, @observe)} class="ok">{observe_result(@observe)}</p>
       <p :if={match?({:error, _}, @observe)} class="error">{observe_result(@observe)}</p>
+      <.observed
+        :if={observing?(@runtime) and @runtime.samples != []}
+        node={@runtime.observation.node}
+        samples={@runtime.samples}
+      />
+      <.finished :if={is_map(@runtime)} observations={@runtime.observations} open={@observation} />
     </section>
     """
   end
+
+  attr(:node, :string, required: true)
+  attr(:samples, :list, required: true)
+
+  # The latest sample of the running observation, its trend and its
+  # hottest processes.
+  defp observed(assigns) do
+    assigns = assign(assigns, :m, List.last(assigns.samples).metrics)
+
+    ~H"""
+    <div class="observed">
+      <h3>{@node}</h3>
+      <dl class="pulse">
+        <dt>Memory</dt>
+        <dd>{@m.memory_mb} MB</dd>
+        <dt>Processes</dt>
+        <dd>{@m.process_count}</dd>
+        <dt>Run queue</dt>
+        <dd>{@m.run_queue} · {@m.schedulers_online} schedulers</dd>
+        <dt>Reductions/s</dt>
+        <dd>{@m.reductions_per_sec}</dd>
+        <dt>ETS</dt>
+        <dd>{@m.ets_tables} tables</dd>
+      </dl>
+      <h3>Trend (last {length(@samples)} samples)</h3>
+      <div class="trends">
+        <.trend label="Memory (MB)" points={points(@samples, :memory_mb)} />
+        <.trend label="Processes" points={points(@samples, :process_count)} />
+        <.trend label="Reductions/s" points={points(@samples, :reductions_per_sec)} />
+      </div>
+      <h3>Top processes</h3>
+      <table class="table">
+        <tr>
+          <th>Process</th>
+          <th>Reductions</th>
+          <th>Memory (KB)</th>
+          <th>Queue</th>
+        </tr>
+        <tr :for={p <- List.last(@samples).hot_processes}>
+          <td>{p.module || p.pid}</td>
+          <td>{p.reductions}</td>
+          <td>{p.memory_kb}</td>
+          <td class={p.message_queue > 0 && "warn"}>{p.message_queue}</td>
+        </tr>
+      </table>
+    </div>
+    """
+  end
+
+  attr(:observations, :any, required: true)
+  attr(:open, :string, default: nil)
+
+  # Observations the worker finalised, newest first.
+  defp finished(assigns) do
+    ~H"""
+    <div class="finished">
+      <h3>Finished observations</h3>
+      <p :if={match?({:error, _}, @observations)} class="error">
+        Unavailable: {inspect(elem(@observations, 1))}
+      </p>
+      <p :if={@observations == []} class="muted">
+        None yet: a stopped observation is summarised here.
+      </p>
+      <ul :if={is_list(@observations)} class="modules">
+        <li :for={o <- @observations}>
+          <a href="#" phx-click="observation" phx-value-id={o.session_id}>
+            {o.node} · {o.started_at} · {seconds(o[:duration_ms])} · {o[:snapshots_processed]} samples
+          </a>
+          <.profile_body :if={o.session_id == @open and is_map(o[:profile])} p={o.profile} />
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  defp points(samples, key), do: Enum.map(samples, &%{value: &1.metrics[key]})
+
+  defp seconds(ms) when is_integer(ms), do: "#{div(ms, 1000)} s"
+  defp seconds(_ms), do: "–"
 
   # ---------------------------------------------------------------------------
   # Formatting

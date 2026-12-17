@@ -7,17 +7,18 @@ defmodule Giulia.MonitorWeb.RuntimeLive do
   Unlike the other pages it reads this node, the monitor: its
   `Giulia.Runtime.Collector` samples the worker and keeps the trend and
   alerts, `Giulia.Runtime.Monitor` keeps the burst profiles, and
-  `Giulia.Runtime.Observer` runs observations of another node. The pulse
-  and top processes are read from the worker with
-  `Giulia.Runtime.Inspector`. Everything is read again every 5 s, in the
-  background.
+  `Giulia.Runtime.Observer` runs observations of another node and keeps
+  the samples of the running one. The pulse and top processes are read
+  from the worker with `Giulia.Runtime.Inspector`, and the finished
+  observations from the worker's `Giulia.Runtime.IngestStore`. Everything
+  is read again every 5 s, in the background.
   """
 
   use Phoenix.LiveView
 
   alias Giulia.Monitor.Panels
   alias Giulia.MonitorWeb.{PanelComponents, Remote, RuntimeComponents}
-  alias Giulia.Runtime.{Collector, Inspector, Observer}
+  alias Giulia.Runtime.{Collector, IngestStore, Inspector, Observer}
 
   @refresh_ms 5_000
   @metrics %{
@@ -45,6 +46,7 @@ defmodule Giulia.MonitorWeb.RuntimeLive do
         metric: :reductions,
         runtime: nil,
         profile: nil,
+        observation: nil,
         observe: nil
       )
 
@@ -69,7 +71,11 @@ defmodule Giulia.MonitorWeb.RuntimeLive do
     <main class="runtime-grid">
       <RuntimeComponents.health_panel runtime={@runtime} metric={@metric} worker={@worker} />
       <RuntimeComponents.profiles_panel runtime={@runtime} profile={@profile} />
-      <RuntimeComponents.connection_panel runtime={@runtime} observe={@observe} />
+      <RuntimeComponents.connection_panel
+        runtime={@runtime}
+        observe={@observe}
+        observation={@observation}
+      />
     </main>
     """
   end
@@ -94,6 +100,11 @@ defmodule Giulia.MonitorWeb.RuntimeLive do
   # A second click on the open profile closes it.
   def handle_event("profile", %{"id" => id}, socket) do
     {:noreply, assign(socket, profile: if(socket.assigns.profile == id, do: nil, else: id))}
+  end
+
+  def handle_event("observation", %{"id" => id}, socket) do
+    {:noreply,
+     assign(socket, observation: if(socket.assigns.observation == id, do: nil, else: id))}
   end
 
   def handle_event("observe_start", params, socket) do
@@ -180,6 +191,8 @@ defmodule Giulia.MonitorWeb.RuntimeLive do
       trends: Map.new(@trends, &{&1, Collector.trend(worker, &1)}),
       monitor: monitor,
       observation: Observer.observation_status(),
+      samples: Observer.recent_samples(),
+      observations: Remote.call(worker, IngestStore, :list_observations, []),
       profiles: profiles(monitor)
     }
   end

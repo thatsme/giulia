@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 240 · v0.3.16 and later unreleased builds · 2026-12-17
+> **Document version**: Build 242 · v0.3.16 and later unreleased builds · 2026-12-17
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1208,9 +1208,12 @@ worker's request feed, filtered by project and path prefixes),
 `MonitorWeb.RuntimeLive` (`/ui/runtime`: the worker's pulse, alerts, a
 trend of memory, processes and run queue, and top processes; the burst
 profiles; the monitor's phase and observation sessions, started and
-stopped from a form; read every 5 s in the background, from this node's
+stopped from a form, with the running observation's last 20 samples
+(memory, processes, run queue, reductions per second, ETS, trend and
+hottest processes) and the finished observations, each opening its
+profile; read every 5 s in the background, from this node's
 `Runtime.Collector`, `Runtime.Monitor` and `Runtime.Observer`, and from
-the worker with `Runtime.Inspector`), `MonitorWeb.StorageLive`
+the worker with `Runtime.Inspector` and `Runtime.IngestStore`), `MonitorWeb.StorageLive`
 (`/ui/storage`: on demand, for a project ready on the worker, the L2 Merkle
 check, L1 against L2, L1 against L3 and the L2 compaction, optionally with
 ArcadeDB pruning, through `Monitor.Storage`; compaction is confirmed in the
@@ -1449,6 +1452,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 242 (unreleased after v0.3.16) | 2026-12-17 | The runtime page shows the running observation's samples and the finished observations; observation samples report reductions per second (Section 16). |
 | Build 240 (unreleased after v0.3.16) | 2026-12-17 | Burst detection waits for six idle samples before it can detect a burst, and a capture ends after 240 samples, then learns its baseline again (Section 6). |
 | Build 239 (unreleased after v0.3.16) | 2026-12-17 | Burst detection compares reductions per second, read from the pulse's new `beam.reductions` total; before, the pulse had no reductions and no burst was ever detected (Section 6). |
 | Build 238 / v0.3.16 | 2026-12-16 | Static pages `/api/monitor` and `/api/monitor/graph` removed; Section 16 describes the request events and the monitor interface; endpoint counts 91 REST, 81 skills, 80 MCP tools (Sections 1, 2, 10, 12, 16). |
