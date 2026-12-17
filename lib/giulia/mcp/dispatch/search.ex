@@ -12,7 +12,7 @@ defmodule Giulia.MCP.Dispatch.Search do
 
   alias Giulia.Core.{PathMapper, PathSandbox}
   alias Giulia.Intelligence.SemanticIndex
-  alias Giulia.Tools.SearchCode
+  alias Giulia.Context.SearchCode
 
   @spec text(map()) :: {:ok, term()} | {:error, String.t()}
   def text(args) do

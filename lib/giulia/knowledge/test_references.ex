@@ -1,4 +1,4 @@
-defmodule Giulia.Tools.TestReferences do
+defmodule Giulia.Knowledge.TestReferences do
   @moduledoc """
   Reference-based test-coverage detection.
 

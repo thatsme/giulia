@@ -179,7 +179,7 @@ defmodule Giulia.Tools.Registry do
       # Context around errors
       Giulia.Tools.GetContext,
       # Grep-like search
-      Giulia.Tools.SearchCode,
+      Giulia.Context.SearchCode,
 
       # Build/Test
       # Safe mix commands only

@@ -32,14 +32,14 @@ defmodule Giulia.Knowledge.DeadCodeClassifier do
 
   > Note: prior versions had a `:template_pending` category as a
   > placeholder for the deferred `.heex` slice. That slice is now
-  > built (`Giulia.Tools.TemplateReferences`) — template-referenced
+  > built (`Giulia.Knowledge.TemplateReferences`) — template-referenced
   > functions are exempted from the dead-code list at detection time
   > rather than reaching the classifier. The category was retired in
   > v0.3.1.
   """
 
   alias Giulia.Context.ScanConfig
-  alias Giulia.Tools.TestReferences
+  alias Giulia.Knowledge.TestReferences
 
   @type category ::
           :test_only

@@ -201,7 +201,7 @@ defmodule Giulia.StructuredOutput do
   end
 
   defp tool_schema("search_code") do
-    Giulia.Tools.SearchCode
+    Giulia.Context.SearchCode
   end
 
   defp tool_schema("run_mix") do

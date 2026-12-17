@@ -1,7 +1,7 @@
-defmodule Giulia.Tools.TemplateReferencesTest do
+defmodule Giulia.Knowledge.TemplateReferencesTest do
   use ExUnit.Case, async: true
 
-  alias Giulia.Tools.TemplateReferences
+  alias Giulia.Knowledge.TemplateReferences
 
   defp with_project(files, callback) do
     dir = Path.join(System.tmp_dir!(), "tpl_refs_#{:erlang.unique_integer([:positive])}")

@@ -1,11 +1,11 @@
-defmodule Giulia.Tools.RunTestsIndexTest do
+defmodule Giulia.Knowledge.TestFilesTest do
   @moduledoc """
   `has_test_file_in?/2` (one walk of test/, used by heatmap) must answer
-  exactly as the glob-based `has_test_file?/2` does, for every strategy.
+  exactly as the glob-based `find_test_file/2` does, for every strategy.
   """
   use ExUnit.Case, async: true
 
-  alias Giulia.Tools.RunTests
+  alias Giulia.Knowledge.TestFiles
 
   @moduletag :tmp_dir
 
@@ -38,24 +38,25 @@ defmodule Giulia.Tools.RunTestsIndexTest do
   end
 
   test "agrees with has_test_file?/2 on every strategy and on misses", %{tmp_dir: dir} do
-    index = RunTests.test_file_index(dir)
+    index = TestFiles.test_file_index(dir)
 
     for rel <- @sources do
       source = Path.join(dir, rel)
 
-      assert RunTests.has_test_file_in?(source, index) == RunTests.has_test_file?(source, dir),
+      assert TestFiles.has_test_file_in?(source, index) ==
+               (TestFiles.find_test_file(source, dir) != nil),
              "disagreement for #{rel}"
     end
 
-    assert RunTests.has_test_file_in?(Path.join(dir, "lib/foo/exact.ex"), index)
-    refute RunTests.has_test_file_in?(Path.join(dir, "lib/foo/missing.ex"), index)
+    assert TestFiles.has_test_file_in?(Path.join(dir, "lib/foo/exact.ex"), index)
+    refute TestFiles.has_test_file_in?(Path.join(dir, "lib/foo/missing.ex"), index)
   end
 
   test "a project without test/ has an empty index and no tests", %{tmp_dir: dir} do
     File.rm_rf!(Path.join(dir, "test"))
-    index = RunTests.test_file_index(dir)
+    index = TestFiles.test_file_index(dir)
 
     assert MapSet.size(index) == 0
-    refute RunTests.has_test_file_in?(Path.join(dir, "lib/foo/exact.ex"), index)
+    refute TestFiles.has_test_file_in?(Path.join(dir, "lib/foo/exact.ex"), index)
   end
 end

@@ -1,4 +1,4 @@
-defmodule Giulia.Tools.SearchCodeTest do
+defmodule Giulia.Context.SearchCodeTest do
   @moduledoc """
   `SearchCode.execute/2` file-pattern filtering over a project's indexed
   file list. Protects the brace form (`*.{ex,exs}`), which previously
@@ -8,7 +8,7 @@ defmodule Giulia.Tools.SearchCodeTest do
 
   alias Giulia.Context.Store
   alias Giulia.Core.PathSandbox
-  alias Giulia.Tools.SearchCode
+  alias Giulia.Context.SearchCode
 
   setup do
     sandbox =

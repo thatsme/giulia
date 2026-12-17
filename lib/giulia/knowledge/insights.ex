@@ -226,9 +226,9 @@ defmodule Giulia.Knowledge.Insights do
 
     # Reference-based test detection (slice E2). See heatmap_with_coupling
     # for rationale. The set is computed once for the whole hubs query.
-    test_refs = Giulia.Tools.TestReferences.referenced_modules(project_path)
+    test_refs = Giulia.Knowledge.TestReferences.referenced_modules(project_path)
     # One walk of test/ for the filename fallback, not globs per hub.
-    test_index = Giulia.Tools.RunTests.test_file_index(project_path)
+    test_index = Giulia.Knowledge.TestFiles.test_file_index(project_path)
 
     # Get module vertices with sufficient in-degree
     module_vertices =
@@ -261,7 +261,7 @@ defmodule Giulia.Knowledge.Insights do
           MapSet.member?(test_refs, mod) or
             case Giulia.Context.Store.Query.find_module(project_path, mod) do
               {:ok, %{file: file}} ->
-                Giulia.Tools.RunTests.has_test_file_in?(file, test_index)
+                Giulia.Knowledge.TestFiles.has_test_file_in?(file, test_index)
 
               _ ->
                 false
@@ -478,7 +478,7 @@ defmodule Giulia.Knowledge.Insights do
   defp module_to_test_path(module_name, project_path) do
     case Giulia.Context.Store.Query.find_module(project_path, module_name) do
       {:ok, %{file: source_file}} ->
-        Giulia.Tools.RunTests.find_test_file(source_file, project_path)
+        Giulia.Knowledge.TestFiles.find_test_file(source_file, project_path)
 
       _ ->
         nil

@@ -1,4 +1,4 @@
-defmodule Giulia.Tools.TemplateReferences do
+defmodule Giulia.Knowledge.TemplateReferences do
   @moduledoc """
   Reference-based template-call detection.
 

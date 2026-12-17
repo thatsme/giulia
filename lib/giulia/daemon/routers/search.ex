@@ -46,7 +46,7 @@ defmodule Giulia.Daemon.Routers.Search do
         |> Map.take(["file_pattern", "max_results"])
         |> Map.put("pattern", pattern)
 
-      case Giulia.Tools.SearchCode.execute(params, opts) do
+      case Giulia.Context.SearchCode.execute(params, opts) do
         {:ok, result} -> send_json(conn, 200, %{status: "ok", results: result})
         {:error, reason} -> send_json(conn, 400, %{error: inspect(reason)})
       end

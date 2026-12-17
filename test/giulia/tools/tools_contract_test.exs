@@ -26,7 +26,7 @@ defmodule Giulia.Tools.ContractTest do
     Giulia.Tools.Respond,
     Giulia.Tools.RunMix,
     Giulia.Tools.RunTests,
-    Giulia.Tools.SearchCode,
+    Giulia.Context.SearchCode,
     Giulia.Tools.SearchMeaning,
     Giulia.Tools.Think,
     Giulia.Tools.TracePath,

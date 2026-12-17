@@ -1,7 +1,7 @@
-defmodule Giulia.Tools.TestReferencesTest do
+defmodule Giulia.Knowledge.TestReferencesTest do
   use ExUnit.Case, async: true
 
-  alias Giulia.Tools.TestReferences
+  alias Giulia.Knowledge.TestReferences
 
   defp with_project(test_files, callback) do
     dir = Path.join(System.tmp_dir!(), "test_refs_#{:erlang.unique_integer([:positive])}")

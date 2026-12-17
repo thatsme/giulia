@@ -141,95 +141,9 @@ defmodule Giulia.Tools.RunTests do
     find_test_file(source_path, project_path) != nil
   end
 
-  @doc """
-  Every `.exs` file under `<project>/test`, as project-relative paths, for
-  `has_test_file_in?/2`. One directory walk.
-  """
-  @spec test_file_index(String.t()) :: MapSet.t(String.t())
-  def test_file_index(project_path) do
-    project_path
-    |> Path.join("test/**/*.exs")
-    |> Path.wildcard()
-    |> MapSet.new(&Path.relative_to(&1, project_path))
-  end
-
-  @doc """
-  `has_test_file?/2` against a precomputed `test_file_index/1`: the same
-  four strategies, without touching the filesystem.
-  """
-  @spec has_test_file_in?(String.t(), MapSet.t(String.t())) :: boolean()
-  def has_test_file_in?(source_path, index) do
-    rel =
-      case Regex.run(~r"(lib/.+)$", source_path) do
-        [_, match] -> match
-        nil -> source_path
-      end
-
-    base = Path.basename(rel, ".ex")
-    test_dir = rel |> String.replace_prefix("lib/", "test/") |> Path.dirname()
-    exact = rel |> String.replace_prefix("lib/", "test/") |> String.replace_suffix(".ex", "_test.exs")
-
-    MapSet.member?(index, exact) or
-      Enum.any?(index, fn test_path ->
-        dir = Path.dirname(test_path)
-        name = Path.basename(test_path)
-
-        # 2: test/foo/bar_*_test.exs   3: test/foo/bar/*_test.exs
-        # 4: test/**/bar_*test.exs
-        (dir == test_dir and glob_match?(name, base <> "_", "_test.exs")) or
-          (dir == Path.join(test_dir, base) and String.ends_with?(name, "_test.exs")) or
-          glob_match?(name, base <> "_", "test.exs")
-      end)
-  end
-
-  # `prefix*suffix` with non-overlapping prefix and suffix.
-  defp glob_match?(name, prefix, suffix) do
-    byte_size(name) >= byte_size(prefix) + byte_size(suffix) and
-      String.starts_with?(name, prefix) and String.ends_with?(name, suffix)
-  end
-
-  @doc """
-  Find the test file path for a source file, using broad detection.
-
-  Returns the relative test path (e.g. `"test/foo/bar_test.exs"`) or nil.
-  Same strategy as `has_test_file?/2` but returns the path for use in test runners.
-  """
-  @spec find_test_file(String.t(), String.t()) :: String.t() | nil
-  def find_test_file(source_path, project_path) do
-    rel =
-      case Regex.run(~r"(lib/.+)$", source_path) do
-        [_, match] -> match
-        nil -> source_path
-      end
-
-    base = Path.basename(rel, ".ex")
-    test_dir = rel |> String.replace_prefix("lib/", "test/") |> Path.dirname()
-    abs_test_dir = Path.join(project_path, test_dir)
-
-    # Strategy 1: exact mirror (fast path)
-    exact = rel |> String.replace_prefix("lib/", "test/") |> String.replace_suffix(".ex", "_test.exs")
-    full_exact = Path.join(project_path, exact)
-
-    cond do
-      File.exists?(full_exact) ->
-        exact
-
-      # Strategy 2: variant glob — test/foo/bar_*_test.exs
-      (hits = Path.wildcard(Path.join(abs_test_dir, "#{base}_*_test.exs"))) != [] ->
-        Path.relative_to(hd(hits), project_path)
-
-      # Strategy 3: subdirectory glob — test/foo/bar/*_test.exs
-      (hits = Path.wildcard(Path.join([abs_test_dir, base, "*_test.exs"]))) != [] ->
-        Path.relative_to(hd(hits), project_path)
-
-      # Strategy 4: full tree scan — test/**/bar_*test.exs (catches weird locations)
-      (hits = Path.wildcard(Path.join(project_path, "test/**/#{base}_*test.exs"))) != [] ->
-        Path.relative_to(hd(hits), project_path)
-
-      true ->
-        nil
-    end
-  end
+  defdelegate test_file_index(project_path), to: Giulia.Knowledge.TestFiles
+  defdelegate has_test_file_in?(source_path, index), to: Giulia.Knowledge.TestFiles
+  defdelegate find_test_file(source_path, project_path), to: Giulia.Knowledge.TestFiles
 
   # ============================================================================
   # Test Execution

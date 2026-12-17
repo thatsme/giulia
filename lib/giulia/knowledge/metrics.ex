@@ -41,11 +41,11 @@ defmodule Giulia.Knowledge.Metrics do
     # yellow zones on every library codebase tested. Fallback to the
     # filename-based detector remains for projects with non-standard test
     # directory layouts that this set wouldn't catch.
-    test_refs = Giulia.Tools.TestReferences.referenced_modules(project_path)
+    test_refs = Giulia.Knowledge.TestReferences.referenced_modules(project_path)
 
     # One walk of test/ for the filename-based fallback, instead of up to
     # three globs (one a full-tree `test/**`) per module.
-    test_index = Giulia.Tools.RunTests.test_file_index(project_path)
+    test_index = Giulia.Knowledge.TestFiles.test_file_index(project_path)
 
     # Get all module vertices
     module_vertices =
@@ -74,7 +74,7 @@ defmodule Giulia.Knowledge.Metrics do
         # layouts where neither approach catches everything).
         has_test =
           MapSet.member?(test_refs, mod) or
-            (path != nil and Giulia.Tools.RunTests.has_test_file_in?(path, test_index))
+            (path != nil and Giulia.Knowledge.TestFiles.has_test_file_in?(path, test_index))
 
         # Factor 4: Max coupling
         max_coupling = Map.get(coupling_map, mod, 0)
@@ -706,7 +706,7 @@ defmodule Giulia.Knowledge.Metrics do
     # conventional View module via path conventions (older
     # `templates/<view>/...` → `<View>View`; newer colocated
     # `path/foo.html.heex` → module declared in `path/foo.ex`).
-    template_refs = Giulia.Tools.TemplateReferences.scan(project_path)
+    template_refs = Giulia.Knowledge.TemplateReferences.scan(project_path)
 
     module_index =
       all_asts
@@ -720,7 +720,7 @@ defmodule Giulia.Knowledge.Metrics do
     template_locals_per_module =
       template_refs.local_per_file
       |> Enum.reduce(%{}, fn {file_path, fns}, acc ->
-        case Giulia.Tools.TemplateReferences.conventional_view_module(file_path, module_index) do
+        case Giulia.Knowledge.TemplateReferences.conventional_view_module(file_path, module_index) do
           nil -> acc
           mod -> Map.update(acc, mod, fns, &MapSet.union(&1, fns))
         end

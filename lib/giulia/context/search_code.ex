@@ -1,4 +1,4 @@
-defmodule Giulia.Tools.SearchCode do
+defmodule Giulia.Context.SearchCode do
   @moduledoc """
   Search for patterns in project source files.
 
