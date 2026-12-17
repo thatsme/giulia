@@ -177,7 +177,7 @@ Every panel folds to its title on a click of the title.
 
 **Runtime page** (`/ui/runtime`): the worker's pulse, alerts, a trend of memory, processes and run queue, and its top processes by reductions, memory or message queue; the burst profiles the monitor records when the worker's activity spikes (peak usage, hot modules); the monitor's connection phase, and an observation of another BEAM node started and stopped from the page. Refreshed every 5 seconds.
 
-![Runtime page: worker pulse, alerts, trends and top processes, burst profiles, connection and observation](docs/screenshot/runtime_monitor_01.png)
+![Runtime page: worker pulse, alerts, trends and top processes, a recorded burst profile with its peak and hottest modules, connection and observation](docs/screenshot/runtime_burst_monitor_01.png)
 
 **Storage page** (`/ui/storage`): for the selected project, on demand, the L2 cache check (Merkle tree), L1 against L2, L1 against L3 (ArcadeDB), and the compaction of the L2 cache (confirmed first, optionally pruning old ArcadeDB builds), each with its verdict and full report.
 
