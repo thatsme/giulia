@@ -63,6 +63,7 @@ a { color: #8ab4f8; }
 }
 .graph { grid-area: graph; }
 .details { grid-area: details; }
+.details pre { max-height: calc(100vh - 300px); }
 .analysis { grid-area: analysis; }
 .supervision { grid-area: supervision; }
 .tree, .tree ul { list-style: none; margin: 0; padding-left: 16px; }
