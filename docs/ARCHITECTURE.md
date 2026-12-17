@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 238 · v0.3.16 · 2026-12-16
+> **Document version**: Build 239 · v0.3.16 and later unreleased builds · 2026-12-17
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -616,8 +616,9 @@ Runtime.Inspector               :erlang.memory/0, Process.info/2,
 Runtime.Collector               periodic snapshots (configurable interval)
     |
     v
-Burst detection                 spike in reductions/memory triggers
-    |                           high-frequency capture mode
+Burst detection                 reductions per second above 3x the idle
+    |                           baseline trigger high-frequency capture
+    |                           mode; 3 samples under 1.5x end it
     v
 Performance profiling           function-level trace during burst window
 ```
@@ -1447,6 +1448,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 239 (unreleased after v0.3.16) | 2026-12-17 | Burst detection compares reductions per second, read from the pulse's new `beam.reductions` total; before, the pulse had no reductions and no burst was ever detected (Section 6). |
 | Build 238 / v0.3.16 | 2026-12-16 | Static pages `/api/monitor` and `/api/monitor/graph` removed; Section 16 describes the request events and the monitor interface; endpoint counts 91 REST, 81 skills, 80 MCP tools (Sections 1, 2, 10, 12, 16). |
 | Build 237 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: storage page `/ui/storage` (`StorageLive`, `Monitor.Storage`) (Section 16). |
 | Build 236 (unreleased after v0.3.15) | 2026-12-16 | Monitor interface: runtime page `/ui/runtime` (`RuntimeLive`): worker health, burst profiles, connection and observation (Section 16). |

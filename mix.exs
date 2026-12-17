@@ -9,7 +9,7 @@ defmodule Giulia.MixProject do
 
   @version "0.3.16"
   # Build number - increment on each release
-  @build 238
+  @build 239
 
   def project do
     [

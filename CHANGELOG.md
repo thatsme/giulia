@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — the monitor never recorded a burst profile
+
+The monitor's collector detects a burst on the worker from its reductions,
+but the runtime pulse did not report reductions: every sample read 0, no
+burst was ever detected, and the Runtime page's burst profiles stayed
+empty. `GET /api/runtime/pulse` (and the MCP pulse tool) now reports
+`beam.reductions`, the node's total since it started. The collector
+compares reductions per second rather than per sample, so its 500 ms
+capture samples are measured against the same baseline as its 5 s idle
+samples; per sample, a capture would have ended after three samples
+however long the activity lasted.
+
 ## [0.3.16 – Build 238] — 2026-12-16 — Monitor interface at /ui with configuration editing; static monitor pages removed; live re-indexing; facade detection and unused arity variants; scan and compile fixes
 
 ### Removed — the static Logic Monitor and Graph Explorer pages

@@ -60,6 +60,7 @@ defmodule Giulia.Runtime.Inspector do
          {:ok, process_count} <- safe_rpc(node, :erlang, :system_info, [:process_count]),
          {:ok, scheduler_count} <- safe_rpc(node, :erlang, :system_info, [:schedulers_online]),
          {:ok, run_queue} <- safe_rpc(node, :erlang, :statistics, [:run_queue]),
+         {:ok, {reductions, _}} <- safe_rpc(node, :erlang, :statistics, [:reductions]),
          {:ok, uptime_ms} <- safe_rpc(node, :erlang, :statistics, [:wall_clock]) do
       {uptime_total_ms, _since_last} = uptime_ms
       memory_mb = Float.round(memory[:total] / (1024 * 1024), 2)
@@ -87,7 +88,8 @@ defmodule Giulia.Runtime.Inspector do
            },
            schedulers: scheduler_count,
            uptime_seconds: div(uptime_total_ms, 1000),
-           run_queue: run_queue
+           run_queue: run_queue,
+           reductions: reductions
          },
          ets: %{
            tables: length(ets_tables),

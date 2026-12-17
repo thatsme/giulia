@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 238 · v0.3.16 · 2026-12-16
+> **Document version**: Build 239 · v0.3.16 and later unreleased builds · 2026-12-17
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -3237,7 +3237,7 @@ BEAM runtime introspection endpoints. Managed by `Giulia.Daemon.Routers.Runtime`
 
 ### GET /api/runtime/pulse
 
-BEAM health snapshot: memory breakdown, process count, scheduler utilization, ETS table count.
+BEAM health snapshot: memory breakdown, process count, scheduler utilization, ETS table count. `beam.reductions` (build 239) is the node's total reductions since it started (`:erlang.statistics(:reductions)`); the monitor's burst detection compares it between samples as reductions per second.
 
 **Parameters (query string):**
 
@@ -3279,6 +3279,7 @@ curl http://localhost:4000/api/runtime/pulse
     "run_queue": 0,
     "schedulers": 24,
     "uptime_seconds": 1735,
+    "reductions": 1462033871,
     "memory_mb": 166.42,
     "memory_breakdown": {
       "atom_mb": 1.46,

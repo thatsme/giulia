@@ -275,7 +275,7 @@ defmodule Giulia.Runtime.Collector do
         # Burst detection (only for remote nodes, not :local)
         state =
           if node_ref != :local and node_ref != node() do
-            detect_burst(state, node_ref, pulse, snapshot)
+            detect_burst(state, node_ref, pulse, snapshot, ts)
           else
             state
           end
@@ -292,13 +292,28 @@ defmodule Giulia.Runtime.Collector do
   # Burst Detection
   # ============================================================================
 
-  defp detect_burst(state, node_ref, pulse, snapshot) do
-    current_reductions = get_in(pulse, [:beam, :reductions]) || 0
-    last_reductions = Map.get(state.last_reductions, node_ref, current_reductions)
-    reductions_delta = current_reductions - last_reductions
+  # Reductions are compared per second: idle samples are 5 s apart and
+  # capture samples 500 ms apart, so a per-sample difference would make a
+  # capture sample look like a tenth of the idle baseline. The first sample
+  # of a node only records its total.
+  @doc false
+  @spec detect_burst(map(), atom(), map(), map(), integer()) :: map()
+  def detect_burst(state, node_ref, pulse, snapshot, ts) do
+    current = {pulse.beam.reductions, ts}
+    previous = Map.get(state.last_reductions, node_ref)
+    state = put_in(state.last_reductions[node_ref], current)
 
-    state = put_in(state.last_reductions[node_ref], current_reductions)
+    case previous do
+      nil -> state
+      previous -> step_burst(state, node_ref, snapshot, reductions_per_second(previous, current))
+    end
+  end
 
+  defp reductions_per_second({prev_total, prev_ts}, {total, ts}) do
+    div(max(total - prev_total, 0) * 1000, max(ts - prev_ts, 1))
+  end
+
+  defp step_burst(state, node_ref, snapshot, reductions_delta) do
     case state.mode do
       :idle ->
         # Update baseline (rolling average of idle reductions/s)
