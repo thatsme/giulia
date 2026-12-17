@@ -98,30 +98,6 @@ defmodule Giulia.Core.ProjectContext.ConstitutionTest do
   end
 
   # ============================================================================
-  # determine_provider/1
-  # ============================================================================
-
-  describe "determine_provider/1" do
-    test "returns :cloud for Phoenix projects" do
-      constitution = %{tech_stack: %{framework: "Phoenix"}}
-      assert Constitution.determine_provider(constitution) == :cloud
-    end
-
-    test "returns :auto for non-Phoenix projects" do
-      constitution = %{tech_stack: %{framework: "Nerves"}}
-      assert Constitution.determine_provider(constitution) == :auto
-    end
-
-    test "returns :auto for nil tech_stack" do
-      assert Constitution.determine_provider(%{}) == :auto
-    end
-
-    test "returns :auto for nil constitution" do
-      assert Constitution.determine_provider(nil) == :auto
-    end
-  end
-
-  # ============================================================================
   # Adversarial inputs
   # ============================================================================
 

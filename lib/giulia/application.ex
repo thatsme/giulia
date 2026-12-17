@@ -1,61 +1,18 @@
 defmodule Giulia.Application do
   @moduledoc """
-  Giulia OTP Application.
+  Giulia OTP application: the daemon's supervision tree.
 
-  Architecture: Daemon-Client Model
-
-  When started normally (via mix or iex):
-  - Core services start (Registry, Tools, Providers)
-  - Context services are lazy (started when daemon runs)
-
-  When started as daemon:
-  - Full supervision tree including ProjectContexts
-  - Persistent across terminal sessions
-
-  Supervision tree:
-  - Registry for named process lookup
-  - Context.Store (ETS) for codebase state
-  - Tools.Registry for auto-discovered tools
-  - Context.Indexer for background AST scanning
-  - Provider.Supervisor for API/Local connections
-  - Agent.Supervisor for task-specific agents
-
-  Daemon-specific (started by Giulia.Daemon.start/0):
-  - Core.ProjectSupervisor for per-project contexts
-  - Core.ContextManager for routing requests
+  The children depend on the node's role (`Giulia.Role`): the worker and a
+  standalone daemon run the index, the knowledge graph, the L2 and L3
+  stores, embeddings and the HTTP API; the monitor skips L3 and the
+  embedding model, and serves the API and the monitor interface through
+  the Phoenix endpoint. The MCP server starts only when `GIULIA_MCP_KEY`
+  is set.
   """
   use Application
 
   @impl true
   def start(_type, _args) do
-    # Check if running as thin client (escript) - don't start daemon services
-    # The client only needs Req HTTP client, no supervision tree
-    if client_mode?() do
-      # Empty supervision tree - client just makes HTTP calls
-      Supervisor.start_link([], strategy: :one_for_one, name: Giulia.Supervisor)
-    else
-      start_daemon_mode()
-    end
-  end
-
-  # Detect if we're running as the thin client (escript)
-  # Client mode = NOT in container AND NOT explicitly running as daemon
-  defp client_mode? do
-    explicit_client = System.get_env("GIULIA_CLIENT_MODE") == "true"
-    explicit_daemon = System.get_env("GIULIA_DAEMON_MODE") == "true"
-    in_container = System.get_env("GIULIA_IN_CONTAINER") == "true"
-
-    cond do
-      explicit_client -> true
-      explicit_daemon -> false
-      # Container = daemon mode
-      in_container -> false
-      # Default outside container = client mode
-      true -> true
-    end
-  end
-
-  defp start_daemon_mode do
     port =
       case Integer.parse(System.get_env("GIULIA_PORT", "4000")) do
         {n, _} -> n
@@ -90,9 +47,6 @@ defmodule Giulia.Application do
 
       # Async write-behind for CubDB (100ms debounce batching)
       Giulia.Persistence.Writer,
-
-      # Tool registry (auto-discovers tools on boot)
-      Giulia.Tools.Registry,
 
       # Cached comparison of each project's index with its files on disk
       Giulia.Context.Freshness,
@@ -139,28 +93,6 @@ defmodule Giulia.Application do
         ]
       end
 
-    inference_children =
-      if role == :monitor do
-        []
-      else
-        [
-          # Dynamic supervisor for provider connections
-          {DynamicSupervisor, strategy: :one_for_one, name: Giulia.Provider.Supervisor},
-
-          # Trace storage for debugging inference runs
-          Giulia.Inference.Trace,
-
-          # Event broadcaster for SSE streaming
-          Giulia.Inference.Events,
-
-          # Approval manager for interactive consent gate
-          Giulia.Inference.Approval,
-
-          # Inference subsystem (pools with back-pressure)
-          Giulia.Inference.Supervisor
-        ]
-      end
-
     tail_children = [
       # Logic Monitor event buffer (Build 95)
       Giulia.Monitor.Store,
@@ -199,7 +131,7 @@ defmodule Giulia.Application do
     all_children =
       base_children ++
         l3_children ++
-        heavy_children ++ inference_children ++ tail_children ++ mcp_children
+        heavy_children ++ tail_children ++ mcp_children
 
     # The monitor serves the daemon API and its interface (/ui) through the
     # Phoenix endpoint; the worker and a standalone daemon serve the API only.

@@ -324,8 +324,7 @@ defmodule Giulia.Core.ContextManager do
     folder = Path.join(path, ".giulia")
 
     with :ok <- File.mkdir_p(folder),
-         :ok <- File.mkdir_p(Path.join(folder, "cache")),
-         :ok <- File.mkdir_p(Path.join(folder, "history")) do
+         :ok <- File.mkdir_p(Path.join(folder, "cache")) do
       # Create .gitignore for .giulia folder
       gitignore = Path.join(folder, ".gitignore")
       File.write(gitignore, "*\n!.gitignore\n")

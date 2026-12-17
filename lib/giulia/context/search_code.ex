@@ -14,8 +14,6 @@ defmodule Giulia.Context.SearchCode do
 
   alias Giulia.Core.PathSandbox
 
-  @behaviour Giulia.Tools.Registry
-
   @primary_key false
   embedded_schema do
     field :pattern, :string
@@ -25,45 +23,6 @@ defmodule Giulia.Context.SearchCode do
     field :max_results, :integer, default: 20
   end
 
-  @impl true
-  @spec name() :: String.t()
-  def name, do: "search_code"
-
-  @impl true
-  @spec description() :: String.t()
-  def description, do: "Search for a pattern in project source files. Returns matching lines with file paths."
-
-  @impl true
-  @spec parameters() :: map()
-  def parameters do
-    %{
-      type: "object",
-      properties: %{
-        pattern: %{
-          type: "string",
-          description: "Text or regex pattern to search for"
-        },
-        file_pattern: %{
-          type: "string",
-          description: "Glob pattern for files to search (default: '*.ex')"
-        },
-        case_sensitive: %{
-          type: "boolean",
-          description: "Case-sensitive search (default: false)"
-        },
-        include_deps: %{
-          type: "boolean",
-          description: "Include deps/ in search (default: false). Never includes _build/."
-        },
-        max_results: %{
-          type: "integer",
-          description: "Maximum number of results (default: 20)"
-        }
-      },
-      required: ["pattern"]
-    }
-  end
-
   @spec changeset(map()) :: Ecto.Changeset.t()
   def changeset(params) do
     %__MODULE__{}
@@ -71,7 +30,6 @@ defmodule Giulia.Context.SearchCode do
     |> validate_required([:pattern])
   end
 
-  @impl true
   @spec execute(map() | %__MODULE__{}, keyword()) :: {:ok, String.t()} | {:error, :invalid_params | :pattern_too_expensive}
   def execute(params, opts \\ [])
 

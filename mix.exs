@@ -9,7 +9,7 @@ defmodule Giulia.MixProject do
 
   @version "0.3.17"
   # Build number - increment on each release
-  @build 245
+  @build 246
 
   def project do
     [
@@ -19,7 +19,6 @@ defmodule Giulia.MixProject do
       elixir: "~> 1.19",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
-      escript: escript(),
       releases: releases(),
       aliases: aliases(),
       dialyzer: dialyzer(),
@@ -47,13 +46,6 @@ defmodule Giulia.MixProject do
     ]
   end
 
-  defp escript do
-    [
-      main_module: Giulia.Client,
-      name: "giulia"
-    ]
-  end
-
   defp releases do
     [
       # The Daemon Release (for Docker)
@@ -66,22 +58,6 @@ defmodule Giulia.MixProject do
         cookie: System.get_env("GIULIA_COOKIE", "giulia_dev"),
         steps: [:assemble],
         rel_templates_path: "rel"
-      ],
-
-      # The Thin Client Release (for Burrito binary)
-      # This is compiled to a native binary and distributed to users
-      giulia_client: [
-        include_executables_for: [:unix, :windows],
-        applications: [runtime_tools: :temporary],
-        steps: [:assemble, &Burrito.wrap/1],
-        burrito: [
-          targets: [
-            windows: [os: :windows, cpu: :x86_64],
-            linux: [os: :linux, cpu: :x86_64],
-            macos: [os: :darwin, cpu: :x86_64],
-            macos_arm: [os: :darwin, cpu: :aarch64]
-          ]
-        ]
       ]
     ]
   end
@@ -116,9 +92,6 @@ defmodule Giulia.MixProject do
       # AST parsing (pure Elixir)
       {:sourceror, "~> 1.7"},
 
-      # SQLite for conversation history
-      {:exqlite, "~> 0.20"},
-
       # Knowledge graph (pure Elixir, no NIFs)
       {:libgraph, "~> 0.16"},
 
@@ -130,9 +103,6 @@ defmodule Giulia.MixProject do
 
       # Persistent key-value store (pure Elixir, crash-safe)
       {:cubdb, "~> 2.0"},
-
-      # Binary compilation (client only)
-      {:burrito, "~> 1.0", runtime: false},
 
       # MCP (Model Context Protocol) server
       {:anubis_mcp, "~> 2.2"},

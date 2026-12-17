@@ -67,7 +67,7 @@ defmodule Giulia.Daemon.Routers.Index do
     endpoint: "GET /api/index/module_details",
     params: %{
       path: %{required: true, in: "query", doc: "Absolute project path"},
-      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Tools.Registry)"}
+      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Context.Store)"}
     },
     returns: "JSON with module metadata including all API surface",
     notes:

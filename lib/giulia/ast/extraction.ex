@@ -656,7 +656,7 @@ defmodule Giulia.AST.Extraction do
     {:ok_multi, entries}
   end
 
-  # @behaviour Giulia.Tools.Registry — a hard dependency. Kept distinct
+  # @behaviour Some.Behaviour — a hard dependency. Kept distinct
   # from `use`: it declares callbacks, it injects nothing.
   defp extract_import_info({:@, meta, [{:behaviour, _, [{:__aliases__, _, parts}]}]})
        when is_list(parts) do

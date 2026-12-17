@@ -3,7 +3,7 @@ defmodule Giulia.Core.ProjectContext.Constitution do
   Constitution (GIULIA.md) loading and parsing.
 
   Extracts structured data from the project's GIULIA.md file:
-  rules, taboos, preferred patterns, tech stack, and provider preference.
+  rules, taboos, preferred patterns and tech stack.
 
   All functions are pure — no state, no side effects beyond file reads.
 
@@ -33,14 +33,6 @@ defmodule Giulia.Core.ProjectContext.Constitution do
       patterns: extract_section(content, "Preferred Patterns"),
       tech_stack: extract_tech_stack(content)
     }
-  end
-
-  @spec determine_provider(map() | nil) :: :cloud | :auto
-  def determine_provider(constitution) do
-    case constitution[:tech_stack] do
-      %{framework: "Phoenix"} -> :cloud
-      _ -> :auto
-    end
   end
 
   # ============================================================================

@@ -101,7 +101,7 @@ defmodule Giulia.Daemon.Routers.Runtime do
       module: %{
         required: true,
         in: "query",
-        doc: "Module to trace (e.g. Giulia.Inference.Engine)"
+        doc: "Module to trace (e.g. Giulia.Context.Indexer)"
       },
       duration: %{required: false, in: "query", default: "5000", doc: "Trace window in ms"},
       node: %{required: false, in: "query", doc: "Target node (defaults to self)"}

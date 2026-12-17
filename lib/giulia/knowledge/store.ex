@@ -11,10 +11,10 @@ defmodule Giulia.Knowledge.Store do
   bypassing the GenServer mailbox entirely.
 
   Vertex types (via labels):
-  - :module    — e.g. "Giulia.Tools.EditFile"
-  - :function  — e.g. "Giulia.Tools.EditFile.execute/2"
-  - :struct    — e.g. "Giulia.Tools.EditFile" (same name, different label)
-  - :behaviour — e.g. "Giulia.Tools.Registry" (defines @callback)
+  - :module    — e.g. "Giulia.Context.SearchCode"
+  - :function  — e.g. "Giulia.Context.SearchCode.execute/2"
+  - :struct    — e.g. "Giulia.Context.SearchCode" (same name, different label)
+  - :behaviour — e.g. "Giulia.Enrichment.Source" (defines @callback)
 
   Edge types (via labels):
   - :depends_on  — Module A imports/aliases/uses Module B

@@ -41,7 +41,7 @@ defmodule Giulia.Daemon.Routers.Knowledge do
     endpoint: "GET /api/knowledge/dependents",
     params: %{
       path: %{required: true, in: "query", doc: "Absolute project path"},
-      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Tools.Registry)"}
+      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Context.Store)"}
     },
     returns: "JSON list of dependent modules with count",
     category: "knowledge"
@@ -76,7 +76,7 @@ defmodule Giulia.Daemon.Routers.Knowledge do
     endpoint: "GET /api/knowledge/dependencies",
     params: %{
       path: %{required: true, in: "query", doc: "Absolute project path"},
-      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Tools.Registry)"}
+      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Context.Store)"}
     },
     returns: "JSON list of dependency modules with count",
     category: "knowledge"
@@ -111,7 +111,7 @@ defmodule Giulia.Daemon.Routers.Knowledge do
     endpoint: "GET /api/knowledge/centrality",
     params: %{
       path: %{required: true, in: "query", doc: "Absolute project path"},
-      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Tools.Registry)"}
+      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Context.Store)"}
     },
     returns: "JSON centrality data with in/out degree and dependents list",
     category: "knowledge"
@@ -146,7 +146,7 @@ defmodule Giulia.Daemon.Routers.Knowledge do
     endpoint: "GET /api/knowledge/impact",
     params: %{
       path: %{required: true, in: "query", doc: "Absolute project path"},
-      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Tools.Registry)"},
+      module: %{required: true, in: "query", doc: "Module name (e.g. Giulia.Context.Store)"},
       depth: %{
         required: false,
         in: "query",

@@ -3,25 +3,26 @@ defmodule Giulia.Knowledge.SupervisionTest do
 
   alias Giulia.Knowledge.Supervision
 
-  # Giulia's own application.ex is the acceptance fixture: five tiers, three of
-  # them conditional, two DynamicSupervisors, and — critically — two separate
-  # `Supervisor.start_link` call sites sharing one registered name.
-  @application_ex "lib/giulia/application.ex"
+  # The acceptance fixture is Giulia's application.ex as it was before v0.4.0,
+  # modules renamed to OldApp.*: five tiers, three of them conditional, two
+  # DynamicSupervisors, and — critically — two separate `Supervisor.start_link`
+  # call sites sharing one registered name.
+  @application_ex "test/fixtures/supervision/application.ex"
 
   defp extract_application do
     Supervision.extract(%{@application_ex => %{}})
   end
 
-  defp root(decls), do: Enum.find(decls, &(&1.key == "Giulia.Supervisor"))
+  defp root(decls), do: Enum.find(decls, &(&1.key == "OldApp.Supervisor"))
 
   defp child_keys(decl), do: Enum.map(decl.children, & &1.key)
 
-  describe "extract/1 on Giulia's own application.ex" do
+  describe "extract/1 on the application.ex fixture" do
     test "finds the root supervisor by registered name, not by module" do
-      # `Giulia.Supervisor` has no defmodule anywhere in the codebase. Keying by
+      # `OldApp.Supervisor` has no defmodule anywhere in the codebase. Keying by
       # module would leave the tree with no root at all.
       assert root = root(extract_application())
-      assert root.registered_name == "Giulia.Supervisor"
+      assert root.registered_name == "OldApp.Supervisor"
       assert root.strategy == "one_for_one"
     end
 
@@ -42,27 +43,27 @@ defmodule Giulia.Knowledge.SupervisionTest do
       keys = child_keys(root)
 
       # Tier 1 (unconditional), tier 3 (conditional on role), tier 5 (env-gated)
-      assert "Giulia.Context.Store" in keys
-      assert "Giulia.Inference.Trace" in keys
-      assert "Giulia.MCP.Server" in keys
+      assert "OldApp.Context.Store" in keys
+      assert "OldApp.Inference.Trace" in keys
+      assert "OldApp.MCP.Server" in keys
     end
 
     test "keys named children by registered name, not module" do
-      # {Registry, name: Giulia.Registry} and {Task.Supervisor, name:
-      # Giulia.TaskSupervisor} have the same identity problem as the
+      # {Registry, name: OldApp.Registry} and {Task.Supervisor, name:
+      # OldApp.TaskSupervisor} have the same identity problem as the
       # supervisors: the module is external and shared.
       keys = extract_application() |> root() |> child_keys()
 
-      assert "Giulia.Registry" in keys
-      assert "Giulia.TaskSupervisor" in keys
+      assert "OldApp.Registry" in keys
+      assert "OldApp.TaskSupervisor" in keys
     end
 
     test "keeps the two DynamicSupervisors distinct" do
       # Both are `{DynamicSupervisor, name: X}`. Keying by module collapses them.
       keys = extract_application() |> root() |> child_keys()
 
-      assert "Giulia.Provider.Supervisor" in keys
-      assert "Giulia.Core.ProjectSupervisor" in keys
+      assert "OldApp.Provider.Supervisor" in keys
+      assert "OldApp.Core.ProjectSupervisor" in keys
     end
 
     test "flags conditional-tier children and leaves unconditional ones clean" do
@@ -70,10 +71,10 @@ defmodule Giulia.Knowledge.SupervisionTest do
       by_key = Map.new(root.children, &{&1.key, &1})
 
       # Tier 1 is unconditional in every branch.
-      refute by_key["Giulia.Context.Store"].conditional
+      refute by_key["OldApp.Context.Store"].conditional
 
       # Tier 3 is skipped entirely when GIULIA_ROLE=monitor.
-      assert by_key["Giulia.Inference.Trace"].conditional
+      assert by_key["OldApp.Inference.Trace"].conditional
 
       # Bandit is appended only when Mix.env() != :test.
       assert by_key["Bandit"].conditional

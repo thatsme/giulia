@@ -113,7 +113,7 @@ defmodule Giulia.Context.Store.Query do
   ## Examples
 
       list_functions(project_path, nil)                          # All functions
-      list_functions(project_path, "Giulia.StructuredOutput")    # Single module
+      list_functions(project_path, "Giulia.Context.Store")       # Single module
   """
   @spec list_functions(project_path(), module_name() | nil) :: [function_entry()]
   def list_functions(project_path, module_filter) do

@@ -151,47 +151,6 @@ defmodule Giulia.Core.PathMapper do
     :ok
   end
 
-  @doc """
-  Get the LM Studio base URL (without endpoint path).
-
-  Environment variable priority:
-  1. GIULIA_LM_STUDIO_URL (explicit full URL like http://192.168.1.52:1234)
-  2. Auto-detect based on container status
-  """
-  @spec lm_studio_base_url() :: String.t()
-  def lm_studio_base_url do
-    case System.get_env("GIULIA_LM_STUDIO_URL") do
-      nil ->
-        if in_container?() do
-          "http://host.docker.internal:1234"
-        else
-          "http://127.0.0.1:1234"
-        end
-
-      url ->
-        url = String.trim_trailing(url, "/")
-
-        if String.contains?(url, "/v1/") do
-          uri = URI.parse(url)
-          "#{uri.scheme}://#{uri.host}:#{uri.port || 1234}"
-        else
-          url
-        end
-    end
-  end
-
-  @doc "Get the LM Studio chat completions URL."
-  @spec lm_studio_url() :: String.t()
-  def lm_studio_url do
-    "#{lm_studio_base_url()}/v1/chat/completions"
-  end
-
-  @doc "Get the LM Studio models endpoint URL (for availability check)."
-  @spec lm_studio_models_url() :: String.t()
-  def lm_studio_models_url do
-    "#{lm_studio_base_url()}/v1/models"
-  end
-
   # ============================================================================
   # Private
   # ============================================================================

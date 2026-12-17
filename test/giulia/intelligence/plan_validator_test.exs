@@ -87,9 +87,9 @@ defmodule Giulia.Intelligence.PlanValidatorTest do
     test "touching a high-centrality hub triggers warning" do
       plan = %{
         "modules_touched" => [
-          "Giulia.Tools.Registry",
+          "Giulia.Context.Indexer",
           "Giulia.Context.Store",
-          "Giulia.Inference.Engine"
+          "Giulia.Knowledge.Metrics"
         ],
         "actions" => []
       }
@@ -164,8 +164,8 @@ defmodule Giulia.Intelligence.PlanValidatorTest do
   describe "risk_score bounds" do
     test "risk score is capped at 100" do
       plan = %{
-        "modules_touched" => ["Giulia.Tools.Registry", "Giulia.Context.Store",
-                               "Giulia.Inference.Engine", "Giulia.Knowledge.Store"],
+        "modules_touched" => ["Giulia.Context.Indexer", "Giulia.Context.Store",
+                               "Giulia.Knowledge.Metrics", "Giulia.Knowledge.Store"],
         "actions" => []
       }
 
