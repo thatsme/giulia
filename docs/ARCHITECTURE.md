@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 243 · v0.3.16 and later unreleased builds · 2026-12-17
+> **Document version**: Build 243 · v0.3.17 · 2026-12-17
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1454,7 +1454,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
-| Build 243 (unreleased after v0.3.16) | 2026-12-17 | A burst needs two capture samples above the baseline to produce a profile; the monitor's `profiles_count` counts the saved profiles (Section 6). |
+| Build 243 / v0.3.17 | 2026-12-17 | A burst needs two capture samples above the baseline to produce a profile; the monitor's `profiles_count` counts the saved profiles (Section 6). |
 | Build 242 (unreleased after v0.3.16) | 2026-12-17 | The runtime page shows the running observation's samples and the finished observations; observation samples report reductions per second (Section 16). |
 | Build 240 (unreleased after v0.3.16) | 2026-12-17 | Burst detection waits for six idle samples before it can detect a burst, and a capture ends after 240 samples, then learns its baseline again (Section 6). |
 | Build 239 (unreleased after v0.3.16) | 2026-12-17 | Burst detection compares reductions per second, read from the pulse's new `beam.reductions` total; before, the pulse had no reductions and no burst was ever detected (Section 6). |

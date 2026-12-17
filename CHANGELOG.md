@@ -6,6 +6,8 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+## [0.3.17 – Build 243] — 2026-12-17 — Burst profiles recorded and the observed node shown on the runtime page; observation and burst-detection fixes
+
 ### Added — the observed node on the runtime page
 
 The Connection and observation panel of `/ui/runtime` shows, while an
