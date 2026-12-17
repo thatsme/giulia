@@ -36,6 +36,9 @@ defmodule Giulia.Runtime.ObserverTest do
   test "the first sample reports no rate; the next one a rate, not the total", %{state: state} do
     state = collect(state, 1)
     Enum.each(1..20_000, &Integer.to_string/1)
+    # Over a second apart, the rate is below the difference between the two
+    # totals, itself below the total: a total reported as the rate fails.
+    Process.sleep(1_100)
     state = collect(state, 1)
 
     [first, second] = state.recent
