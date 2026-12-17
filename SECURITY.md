@@ -17,16 +17,16 @@ accessible only on localhost. There is no authentication layer by design —
 the threat model assumes the operator controls the host.
 
 This does NOT mean security is ignored. Giulia handles untrusted input
-(file contents, LLM responses, HTTP query parameters) and must defend
+(file contents, HTTP query parameters and bodies, MCP tool arguments) and must defend
 against injection, resource exhaustion, and path traversal.
 
 ---
 
 ## Path Sandbox
 
-Giulia can ONLY access files under the project root (the directory containing
-`GIULIA.md`, the project constitution). All file operations go through
-`Giulia.Core.PathSandbox`:
+Text search (`GET /api/search` and its MCP tool) reads files only under the
+project root (the directory containing `mix.exs` or `GIULIA.md`). Its file
+reads go through `Giulia.Core.PathSandbox`:
 
 ```elixir
 PathSandbox.validate(sandbox, path)
@@ -34,9 +34,8 @@ PathSandbox.validate(sandbox, path)
 # Rejects: "../", symlink escape, null bytes
 ```
 
-The LLM cannot request files outside the sandbox. If a tool call tries to
-read `/etc/passwd` or `~/.ssh/config`, the sandbox rejects it before any
-I/O occurs.
+A search that would read `/etc/passwd` or `~/.ssh/config` is rejected by
+the sandbox before any I/O occurs.
 
 ---
 
@@ -66,9 +65,6 @@ All external credentials are resolved through environment variables:
 
 | Secret | Variable | Required |
 |--------|----------|----------|
-| Anthropic API key | `ANTHROPIC_API_KEY` | For cloud provider |
-| Groq API key | `GROQ_API_KEY` | For Groq provider |
-| Gemini API key | `GEMINI_API_KEY` | For Gemini provider |
 | Erlang cookie | `GIULIA_COOKIE` | For distributed Erlang auth |
 | ArcadeDB password | `ARCADEDB_PASSWORD` | Giulia's HTTP auth to ArcadeDB. Must match `rootPassword` in ArcadeDB's `JAVA_OPTS`. |
 | MCP key | `GIULIA_MCP_KEY` | For MCP bearer token auth. If unset or empty, MCP is disabled. `docker-compose.yml` sets no default, so MCP is off until a key is set. |
@@ -79,20 +75,13 @@ change this in production or multi-user environments.
 
 ---
 
-## LLM Prompt Security (deprecated subsystem)
+## No Outbound LLM Calls
 
-Giulia's REST and MCP surface never calls an LLM. The deprecated local-chat
-subsystem (`POST /api/command`, removed in v0.4.0) does send project code to
-LLM providers (Anthropic, Gemini, Groq, LM Studio) when it is used. Be aware:
-
-- **Cloud providers** (Anthropic, Gemini, Groq): project source code is sent
-  over HTTPS to external servers. Review provider data retention policies.
-- **Local providers** (LM Studio, Ollama): all data stays on your machine.
-- The **Provider Router** classifies tasks and selects the appropriate provider.
-  High-intensity tasks go to cloud; micro-tasks stay local.
-
-Giulia never sends data to any provider without an explicit tool call from
-the inference engine. There is no background telemetry or analytics.
+Giulia calls no language model and sends no project code to any external
+service. The only outbound connections are ArcadeDB (L3, configured by
+`ARCADEDB_URL`), the embedding model download from Hugging Face at first
+start, and `mix deps.get` in the xref compile of an analysed project. There
+is no background telemetry or analytics.
 
 ---
 
@@ -110,8 +99,7 @@ Defenses against malicious input:
 - **Path traversal**: `?path=` values are translated by `PathMapper`; index and
   knowledge endpoints serve data only for projects that have been scanned, and a
   scan requires a project marker file (`mix.exs`, `GIULIA.md`, ...). Text search
-  (`GET /api/search`) and the file tools of the deprecated subsystem go through
-  `PathSandbox`
+  (`GET /api/search`) goes through `PathSandbox`
 
 ---
 
@@ -160,7 +148,6 @@ use a VPN or SSH tunnel. Never expose EPMD (4369) or distribution ports
 - Change the ArcadeDB root password from the default `playwithdata` — set it in both places: ArcadeDB's `JAVA_OPTS` (`-Darcadedb.server.rootPassword=...`) and Giulia's `ARCADEDB_PASSWORD` env var
 - Set `GIULIA_MCP_KEY` to a strong random value (e.g., `openssl rand -hex 24`) when MCP is wanted; leave it empty to keep MCP off
 - Do not expose EPMD (4369) or distribution ports (19100-19105, 19110-19115) publicly
-- Review which LLM providers are enabled before processing sensitive code
 - ArcadeDB REST API (port 2480) has its own auth — do not expose without password
 
 ---

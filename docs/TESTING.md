@@ -190,10 +190,7 @@ end
 ### What it covers
 
 End-to-end paths through the index, knowledge, monitor and persistence
-pipelines, error propagation from bad HTTP input, and the dispatcher modules of
-the deprecated local-chat subsystem (`POST /api/command`, `/api/transaction`,
-`/api/approval`) that cannot be unit-tested without mocking their downstream
-dependencies.
+pipelines, and error propagation from bad HTTP input.
 
 ## Writing New Tests
 

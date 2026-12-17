@@ -3,7 +3,6 @@ defmodule Giulia.Monitor.TelemetryAdversarialTest do
   Adversarial tests for Monitor.Telemetry handlers and serialization.
 
   Targets:
-  - handle_inference_event with nil/empty/non-standard metadata
   - handle_http_event with malformed conn
   - extract_response_body with iodata, nil, non-binary
   - serialize_event with non-standard event shapes
@@ -15,12 +14,11 @@ defmodule Giulia.Monitor.TelemetryAdversarialTest do
   alias Giulia.Monitor.Store
   alias Giulia.Monitor.Telemetry
 
-  # Protects: both handlers are attached as remote captures. A local
-  # capture makes telemetry log a performance warning at attach and pay a
-  # penalty on every event.
+  # Protects: the handler is attached as a remote capture. A local capture
+  # makes telemetry log a performance warning at attach and pay a penalty
+  # on every event.
   describe "attach/0" do
-    test "attaches both handlers without telemetry's local-function warning" do
-      :telemetry.detach("giulia-monitor-inference")
+    test "attaches the HTTP handler without telemetry's local-function warning" do
       :telemetry.detach("giulia-monitor-http")
 
       log = ExUnit.CaptureLog.capture_log(fn -> assert :ok = Telemetry.attach() end)
@@ -28,90 +26,12 @@ defmodule Giulia.Monitor.TelemetryAdversarialTest do
       refute log =~ "is a local function"
 
       ids = Enum.map(:telemetry.list_handlers([:giulia]), & &1.id)
-      assert "giulia-monitor-inference" in ids
       assert "giulia-monitor-http" in ids
     end
   end
 
   # ============================================================================
-  # 1. handle_inference_event adversarial
-  # ============================================================================
-
-  describe "handle_inference_event" do
-    test "nil measurements and metadata" do
-      # Should not crash — just pushes whatever it gets
-      Telemetry.handle_inference_event(
-        [:giulia, :inference, :start],
-        nil,
-        nil,
-        nil
-      )
-
-      Process.sleep(20)
-      events = Store.history(5)
-      assert Enum.any?(events, fn
-        %{event: "giulia.inference.start"} -> true
-        _ -> false
-      end)
-    end
-
-    test "empty event name list" do
-      Telemetry.handle_inference_event([], %{}, %{}, nil)
-      Process.sleep(20)
-      events = Store.history(5)
-      assert Enum.any?(events, fn
-        %{event: ""} -> true
-        _ -> false
-      end)
-    end
-
-    test "measurements with non-numeric values" do
-      Telemetry.handle_inference_event(
-        [:giulia, :test, :event],
-        %{duration: "not_a_number", count: nil},
-        %{tool: "read_file"},
-        nil
-      )
-
-      Process.sleep(20)
-      events = Store.history(5)
-      assert Enum.any?(events, fn
-        %{event: "giulia.test.event"} -> true
-        _ -> false
-      end)
-    end
-
-    test "metadata with PID and reference values" do
-      Telemetry.handle_inference_event(
-        [:giulia, :llm, :call],
-        %{},
-        %{pid: self(), ref: make_ref()},
-        nil
-      )
-
-      Process.sleep(20)
-      events = Store.history(5)
-      assert Enum.any?(events, fn
-        %{event: "giulia.llm.call"} -> true
-        _ -> false
-      end)
-    end
-
-    test "very long event name" do
-      long_event = Enum.map(1..100, fn i -> :"segment_#{i}" end)
-      Telemetry.handle_inference_event(long_event, %{}, %{}, nil)
-      Process.sleep(20)
-
-      events = Store.history(5)
-      assert Enum.any?(events, fn
-        %{event: ev} when is_binary(ev) -> String.contains?(ev, "segment_")
-        _ -> false
-      end)
-    end
-  end
-
-  # ============================================================================
-  # 2. handle_http_event adversarial
+  # 1. handle_http_event adversarial
   # ============================================================================
 
   describe "handle_http_event" do
@@ -242,7 +162,7 @@ defmodule Giulia.Monitor.TelemetryAdversarialTest do
   end
 
   # ============================================================================
-  # 3. Serialization adversarial (via Monitor router's safe_encode)
+  # 2. Serialization adversarial (via Monitor router's safe_encode)
   # ============================================================================
 
   describe "serialization via history endpoint" do

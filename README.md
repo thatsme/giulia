@@ -4,9 +4,7 @@
 
 ![Giulia monitor interface: page menu, project status with the recent scans opened, dependency graph with edge-kind and fan-in/fan-out filters, and module details with the index details opened](docs/screenshot/new_monitor_04.png)
 
-> **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM in production, never edits your source, never runs autonomously. In your project folders it writes only its own cache (`.giulia/cache/`); the `mix deps.get` of its xref compile can rewrite `mix.lock`, and the lock is put back as it was once the compile is done.
->
-> *Legacy note*: a self-hosted local-chat inference layer (`POST /api/command`, internal LLM-provider tree) shipped in early v0.x and still loads, but is **deprecated as of v0.3.8** and will be removed in v0.4.0. The shipped product is the read-only data surface — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) Section 18.
+> **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM, never edits your source, never runs autonomously. In your project folders it writes only its own cache (`.giulia/cache/`); the `mix deps.get` of its xref compile can rewrite `mix.lock`, and the lock is put back as it was once the compile is done.
 
 Giulia is a persistent, local-first code intelligence daemon built in Elixir/OTP. It runs as a long-lived background process with multi-project awareness, providing AST-level code intelligence, a Property Graph, runtime BEAM introspection, and semantic search -- via both a REST API and native MCP (Model Context Protocol) integration.
 
@@ -101,12 +99,12 @@ Add Giulia as an MCP server in your client config (`.mcp.json`):
 }
 ```
 
-Set `GIULIA_MCP_KEY` in your env / compose before starting; the MCP server only loads if it's set. Once wired, your LLM client sees 80 tools — every read-only Giulia endpoint becomes a tool call without HTTP plumbing.
+Set `GIULIA_MCP_KEY` in your env / compose before starting; the MCP server only loads if it's set. Once wired, your LLM client sees 75 tools — the API's endpoints become tool calls without HTTP plumbing.
 
 ## Architecture
 
 ```
-LLM client / CLI client
+LLM client / scripts
          |
          | HTTP (REST) or MCP
          v
@@ -146,12 +144,12 @@ LLM client / CLI client
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | Prerequisites, setup, configuration, troubleshooting |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, OTP supervision tree, data flow, scan lifecycle, 12 graph-builder passes |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Per-variable reference for `priv/config/*.json` (scoring and enrichment caps, dispatch patterns, scan roots, OTP checks) and the cache-invalidation contract |
-| [docs/API.md](docs/API.md) | REST API and MCP reference (91 endpoints across 10 categories) |
+| [docs/API.md](docs/API.md) | REST API and MCP reference (82 endpoints across 8 categories) |
 | [docs/REPORT_RULES.md](docs/REPORT_RULES.md) | Standard report-generation procedure for AI agents and humans |
 | [docs/TESTING.md](docs/TESTING.md) | Test environment setup, running tests, conventions |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow, build counter rules, PR process |
 | [docs/CODING_CONVENTIONS.md](docs/CODING_CONVENTIONS.md) | Code style, patterns, naming conventions |
-| [SECURITY.md](SECURITY.md) | Path sandboxing, constitution enforcement, threat model |
+| [SECURITY.md](SECURITY.md) | Path sandboxing, input validation, threat model |
 
 ## Visual Dashboards
 
@@ -215,8 +213,8 @@ Highlights from the Build 146 snapshot:
 
 ### Capabilities
 
-- **API**: 91 endpoints across 10 categories (core, discovery, index, knowledge, intelligence, runtime, search, transaction, approval, monitor)
-- **MCP**: native server exposing 80 tools + 5 resource templates, bearer-token auth
+- **API**: 82 endpoints across 8 categories (core, discovery, index, knowledge, intelligence, runtime, search, monitor)
+- **MCP**: native server exposing 75 tools + 5 resource templates, bearer-token auth
 - **Storage**: three-tier (ETS L1 + CubDB L2 + ArcadeDB L3) with startup warm-restore from L2 so `/api/projects` stays populated across `docker compose restart`. L2 cache auto-invalidates on code-tier or config-file edits via the CodeDigest envelope.
 - **Containers**: dual-container (worker + monitor)
 - **Visualization**: monitor interface (Phoenix LiveView on the monitor container: graph, requests, runtime, storage, configuration editing)
@@ -240,18 +238,6 @@ Tunable behaviour lives in JSON (no recompile). The files in `priv/config/` are 
 - [`priv/config/relevance.json`](priv/config/relevance.json) — bucket boundaries for `?relevance=high|medium|all` on `dead_code` / `conventions` / `duplicates` *(v0.3.8+)* ([form view](docs/screenshot/config_relevance_monitor_01.png))
 - [`priv/config/otp_checks.json`](priv/config/otp_checks.json) — patterns and thresholds of the OTP process-architecture checks (`otp_risks`) ([form view](docs/screenshot/config_otp_checks_monitor_01.png))
 - [`priv/config/live_reindex.json`](priv/config/live_reindex.json) — when projects in use are refreshed after their files change ([form view](docs/screenshot/config_live_reindex_monitor_01.png))
-
-### Deprecated — will be removed in v0.4.0
-
-The early-v0.x local-chat inference layer (Giulia ran an internal Observe-Orient-Decide-Act loop calling LM Studio / Anthropic / etc., dispatching write-tools behind interactive approval gates):
-
-- `Giulia.Inference.*` (32 modules), `Giulia.Provider.*` (6 LLM providers)
-- HTTP endpoints `POST /api/command`, `POST /api/command/stream`, `/api/approval/*`, `/api/transaction/*`
-- MCP tools under `approval_*` / `transaction_*` prefixes
-- Write-tools `patch_function`, `bulk_replace`, `rename_mfa`
-- Compose env vars `LM_STUDIO_URL`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`
-
-Canonical LLM integration is now external clients calling Giulia over REST or MCP. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) Section 18 for the full deprecation set.
 
 ## License
 

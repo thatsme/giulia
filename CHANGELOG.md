@@ -6,6 +6,44 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Removed — the local-chat subsystem (breaking)
+
+The self-hosted assistant deprecated since v0.3.8 is gone: Giulia's own
+language-model loop, its providers (LM Studio, Anthropic, Groq, Gemini,
+Ollama), the code-editing tools it called, and the command-line client
+that drove it. Giulia calls no language model and never edits the
+analysed source.
+
+- REST: `POST /api/command`, `POST /api/command/stream`,
+  `GET /api/agent/last_trace`, `GET /api/approvals`, `/api/approval/*`
+  and `/api/transaction/*` answer 404. The daemon now has 82 REST
+  endpoints (76 skills, 6 core routes).
+- MCP: the `approval_*` and `transaction_*` tools are gone; 75 tools
+  remain. Every other REST endpoint and MCP tool answers as before.
+- The `giulia` command-line client (escript and the `giulia_client`
+  Burrito release) is removed. REST and MCP are the interfaces.
+- The environment variables `LM_STUDIO_URL`, `LM_STUDIO_MODEL`,
+  `GIULIA_LM_STUDIO_URL`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`,
+  `GEMINI_API_KEY`, `GIULIA_CLIENT_MODE` and `GIULIA_DAEMON_MODE` are no
+  longer read. Started outside a container, the application now always
+  starts the daemon (standalone role) instead of an empty client tree.
+- The request event stream and history (`/api/monitor/stream`,
+  `/api/monitor/history`) carry HTTP request events only; the inference,
+  LLM and tool events no longer exist.
+- Dependencies `burrito` and `exqlite` are dropped.
+
+### Fixed — a project context wrote a chat-history database into the project
+
+Starting a project context (on `/api/init`, `/api/ping` or the architect
+brief of a project with a `GIULIA.md`) opened a SQLite database at
+`.giulia/history/chat.db` inside the analysed project, and `/api/init`
+created a `.giulia/history/` folder. Neither happens any more: in a
+project folder Giulia writes only `.giulia/cache/` (and `GIULIA.md` on
+`/api/init`). Existing `.giulia/history/` folders are left as they are.
+
+Cache compatibility: the code digest changes, so every project's cache is
+re-indexed once on its first load.
+
 ## [0.3.17 – Build 243] — 2026-12-17 — Burst profiles recorded and the observed node shown on the runtime page; observation and burst-detection fixes
 
 ### Added — the observed node on the runtime page

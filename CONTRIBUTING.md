@@ -10,13 +10,13 @@ how to contribute and what to expect from the process.
 Giulia is a local-first code intelligence daemon built on Elixir/OTP. Contributions
 are welcome, but please understand the project's philosophy before proposing changes:
 
-- **OTP first** — state lives in GenServers and ETS, not in chat history
+- **OTP first** — state lives in GenServers and ETS
 - **Daemon-client** — persistent background service, not a CLI that restarts
 - **Native AST** — Sourceror (pure Elixir) for code analysis, not tree-sitter NIFs
-- **The eyes, not the brain** — Giulia serves structured data over REST and MCP; the reasoning happens in the client. The local-chat inference subsystem (LLM providers, OODA loop, write-tools) is deprecated since v0.3.8 and will be removed in v0.4.0
+- **The eyes, not the brain** — Giulia serves structured data over REST and MCP; the reasoning happens in the client. Giulia calls no language model and never edits the analysed source
 - **Observable** — telemetry on every HTTP request, SSE dashboard
 - **MCP native** — Model Context Protocol server alongside REST, auto-generated from skill annotations
-- **Sandboxed** — Giulia can only access files under the project root
+- **Sandboxed** — text search reads files only under the project root
 
 If your contribution aligns with these principles, it's likely a good fit.
 
@@ -29,7 +29,7 @@ If your contribution aligns with these principles, it's likely a good fit.
 By submitting a pull request, you automatically agree to the CLA for minor
 contributions (documentation, typos, small fixes).
 
-For significant contributions (new tools, architectural changes, new providers),
+For significant contributions (new endpoints, architectural changes),
 you must explicitly sign the CLA by including this statement in your PR:
 
 > I have read the Giulia CLA and agree to its terms.
@@ -53,7 +53,7 @@ your right to use your own contributions however you wish.
 - **Docker improvements** — build performance, multi-platform support
 - **Test coverage** — especially integration tests
 
-New LLM providers, inference tools and other work on the deprecated local-chat subsystem will not be merged.
+Work that makes Giulia call a language model or edit the analysed source will not be merged.
 
 ## What We Don't Want
 
@@ -72,42 +72,6 @@ New LLM providers, inference tools and other work on the deprecated local-chat s
 4. **Add tests** — see [docs/TESTING.md](docs/TESTING.md) for the test infrastructure
 5. **Run tests** — `docker compose -f docker-compose.test.yml run --rm giulia-test`
 6. **Open a pull request** — describe what you built and why
-
-### Tool Contributions (deprecated subsystem)
-
-Tools are part of the deprecated local-chat subsystem; this section documents the existing contract for maintenance only. Tools implement this behaviour:
-
-```elixir
-defmodule Giulia.Tools.MyTool do
-  @moduledoc "One-line description of what this tool does."
-
-  @doc "Tool name as used in LLM tool calls."
-  def name, do: "my_tool"
-
-  @doc "Human-readable description for the tool registry."
-  def description, do: "Short description for tool discovery"
-
-  @doc "JSON Schema for tool parameters."
-  def parameters do
-    %{
-      "type" => "object",
-      "properties" => %{
-        "input" => %{"type" => "string", "description" => "What the tool needs"}
-      },
-      "required" => ["input"]
-    }
-  end
-
-  @doc "Execute the tool. Returns {:ok, result} or {:error, reason}."
-  def execute(params, opts) do
-    project_path = Keyword.fetch!(opts, :project_path)
-    # Tool logic here
-    {:ok, "result"}
-  end
-end
-```
-
-Tools are auto-discovered by `Giulia.Tools.Registry` on boot.
 
 ### Router/Endpoint Contributions
 

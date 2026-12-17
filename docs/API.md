@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 243 · v0.3.17 · 2026-12-17
+> **Document version**: Build 248 · v0.3.17 and later unreleased builds · 2026-12-17
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -18,17 +18,15 @@ Complete reference for all REST API endpoints exposed by the Giulia daemon on po
 
 ## Table of Contents
 
-1. [Core](#core) (10 endpoints)
+1. [Core](#core) (6 endpoints)
 2. [Index](#index) (10 endpoints)
 3. [Knowledge](#knowledge) (31 endpoints)
 4. [Intelligence](#intelligence) (6 endpoints)
 5. [Runtime](#runtime) (16 endpoints)
 6. [Search](#search) (3 endpoints)
-7. [Transaction](#transaction) (3 endpoints)
-8. [Approval](#approval) (2 endpoints)
-9. [Monitor](#monitor) (7 endpoints)
-10. [Discovery](#discovery) (4 endpoints)
-11. [MCP](#mcp) (Model Context Protocol)
+7. [Monitor](#monitor) (5 endpoints, and the monitor interface pages)
+8. [Discovery](#discovery) (5 endpoints)
+9. [MCP](#mcp) (Model Context Protocol)
 
 ---
 
@@ -70,74 +68,6 @@ curl http://localhost:4000/health
 message when the daemon runs in a container with no mapping to translate
 against — the condition under which host paths sent by clients resolve to
 themselves and every scan silently returns nothing.
-
----
-
-### POST /api/command
-
-Main command endpoint. Accepts either a structured command or a free-text chat message for LLM inference.
-
-**Parameters (JSON body):**
-
-| Field     | Required | Description                                    |
-|-----------|----------|------------------------------------------------|
-| `message` | Yes*     | Free-text prompt for LLM inference             |
-| `command` | Yes*     | Structured command (`init`, `status`, `projects`) |
-| `path`    | Yes      | Host-side project path                         |
-
-*One of `message` or `command` is required.
-
-**Example (chat):**
-
-```bash
-curl -X POST http://localhost:4000/api/command \
-  -H "Content-Type: application/json" \
-  -d '{"message": "List all modules", "path": "/projects/Giulia"}'
-```
-
-**Response:**
-
-```json
-{
-  "status": "ok",
-  "response": "Indexed modules:\n- Giulia.Application\n- Giulia.Client\n...",
-  "trace": {}
-}
-```
-
----
-
-### POST /api/command/stream
-
-SSE streaming inference. Returns a chunked `text/event-stream` response with real-time inference steps.
-
-**Parameters (JSON body):**
-
-| Field     | Required | Description                |
-|-----------|----------|----------------------------|
-| `message` | Yes      | Free-text prompt           |
-| `path`    | Yes      | Host-side project path     |
-
-**Example:**
-
-```bash
-curl -N -X POST http://localhost:4000/api/command/stream \
-  -H "Content-Type: application/json" \
-  -d '{"message": "Explain the supervision tree", "path": "/projects/Giulia"}'
-```
-
-**Response (SSE):**
-
-```
-event: start
-data: {"request_id": "#Ref<0.1234.5.6>"}
-
-event: step
-data: {"type": "think", "content": "..."}
-
-event: complete
-data: {"type": "complete", "response": "The supervision tree..."}
-```
 
 ---
 
@@ -289,55 +219,6 @@ curl http://localhost:4000/api/debug/paths
 
 ---
 
-### GET /api/agent/last_trace
-
-Returns the last inference trace (OODA loop steps, tool calls, timing).
-
-**Parameters:** None.
-
-**Example:**
-
-```bash
-curl http://localhost:4000/api/agent/last_trace
-```
-
-**Response:**
-
-```json
-{
-  "trace": {
-    "steps": ["think", "validate", "execute"],
-    "tool_calls": [...],
-    "duration_ms": 2340
-  }
-}
-```
-
----
-
-### GET /api/approvals
-
-List all pending approval requests from the inference consent gate.
-
-**Parameters:** None.
-
-**Example:**
-
-```bash
-curl http://localhost:4000/api/approvals
-```
-
-**Response:**
-
-```json
-{
-  "pending": [],
-  "count": 0
-}
-```
-
----
-
 ## Index
 
 AST index endpoints backed by ETS. Managed by `Giulia.Daemon.Routers.Index`.
@@ -389,40 +270,40 @@ List functions in a project, optionally filtered by module.
 | Param    | Required | Description                        |
 |----------|----------|------------------------------------|
 | `path`   | Yes      | Host-side project path             |
-| `module` | No       | Filter by module name (e.g., `Giulia.Tools.Registry`) |
+| `module` | No       | Filter by module name (e.g., `Giulia.Context.ScanLog`) |
 
 **Example:**
 
 ```bash
-curl "http://localhost:4000/api/index/functions?path=/projects/Giulia&module=Giulia.Tools.Registry"
+curl "http://localhost:4000/api/index/functions?path=/projects/Giulia&module=Giulia.Context.ScanLog"
 ```
 
 **Response:**
 
 ```json
 {
-  "count": 12,
+  "count": 7,
   "functions": [
     {
-      "arity": 0,
-      "line": 83,
-      "module": "Giulia.Tools.Registry",
-      "name": "discover_tools",
-      "type": "def",
-      "file": "/projects/Giulia/lib/giulia/tools/registry.ex",
+      "arity": 3,
+      "line": 87,
+      "module": "Giulia.Context.ScanLog",
+      "name": "add",
+      "type": "defp",
+      "file": "/projects/Giulia/lib/giulia/context/scan_log.ex",
       "complexity": 0
     },
     {
-      "arity": 0,
-      "line": 159,
-      "module": "Giulia.Tools.Registry",
-      "name": "do_discover_tools",
-      "type": "defp",
-      "file": "/projects/Giulia/lib/giulia/tools/registry.ex",
+      "arity": 2,
+      "line": 74,
+      "module": "Giulia.Context.ScanLog",
+      "name": "entries",
+      "type": "def",
+      "file": "/projects/Giulia/lib/giulia/context/scan_log.ex",
       "complexity": 0
     }
   ],
-  "module": "Giulia.Tools.Registry"
+  "module": "Giulia.Context.ScanLog"
 }
 ```
 
@@ -444,7 +325,7 @@ Full module metadata including file path, moduledoc, functions, types, specs, ca
 **Example:**
 
 ```bash
-curl "http://localhost:4000/api/index/module_details?path=/projects/Giulia&module=Giulia.Tools.Registry"
+curl "http://localhost:4000/api/index/module_details?path=/projects/Giulia&module=Giulia.Enrichment.Source"
 ```
 
 **Response:**
@@ -815,11 +696,11 @@ curl "http://localhost:4000/api/index/complexity?path=/projects/Giulia&min=5&lim
     },
     {
       "arity": 3,
-      "line": 29,
-      "module": "Giulia.Inference.RenameMFA",
-      "name": "execute",
+      "line": 181,
+      "module": "Giulia.Knowledge.Insights",
+      "name": "find_unprotected_hubs",
       "type": "def",
-      "file": "/projects/Giulia/lib/giulia/inference/rename_mfa.ex",
+      "file": "/projects/Giulia/lib/giulia/knowledge/insights.ex",
       "complexity": 15
     }
   ],
@@ -992,7 +873,7 @@ Full impact map: upstream and downstream dependencies at a given depth, with fun
 **Example:**
 
 ```bash
-curl "http://localhost:4000/api/knowledge/impact?path=/projects/Giulia&module=Giulia.Tools.Registry&depth=2"
+curl "http://localhost:4000/api/knowledge/impact?path=/projects/Giulia&module=Giulia.Context.Freshness&depth=2"
 ```
 
 **Response:**
@@ -1000,38 +881,38 @@ curl "http://localhost:4000/api/knowledge/impact?path=/projects/Giulia&module=Gi
 ```json
 {
   "depth": 2,
-  "vertex": "Giulia.Tools.Registry",
+  "vertex": "Giulia.Context.Freshness",
   "upstream": [
     {
-      "module": "Giulia.Tools.BulkReplace",
+      "module": "Giulia.Context.Generation",
       "depth": 1
     },
     {
-      "module": "Giulia.Tools.CommitChanges",
+      "module": "Giulia.Context.Indexer",
       "depth": 1
     }
   ],
   "downstream": [
     {
-      "module": "Giulia.Tools.Respond",
+      "module": "Giulia.MCP.Server",
       "depth": 1
     },
     {
-      "module": "Giulia.Tools.CycleCheck",
+      "module": "Giulia.Daemon.Endpoint",
       "depth": 1
     }
   ],
   "function_edges": [
     {
-      "function": "handle_cast/2",
+      "function": "stored_lookup/1",
       "calls": [
-        "Giulia.Tools.Registry.do_discover_tools/0"
+        "Giulia.Persistence.Store.get_db/1"
       ]
     },
     {
-      "function": "init/1",
+      "function": "check/3",
       "calls": [
-        "Giulia.Tools.Registry.do_discover_tools/0"
+        "Giulia.Context.Freshness.changes/3"
       ]
     }
   ]
@@ -1075,9 +956,9 @@ curl "http://localhost:4000/api/knowledge/integrity?path=/projects/Giulia&includ
   "status": "fractured",
   "fractures": [
     {
-      "behaviour": "Giulia.Provider",
+      "behaviour": "MyApp.Notifier",
       "fractures": [
-        {"implementor": "Giulia.Provider.Ollama", "missing": ["stream/3"], "extra": []}
+        {"implementor": "MyApp.Notifier.Email", "missing": ["deliver/2"], "extra": []}
       ]
     }
   ],
@@ -1138,24 +1019,24 @@ curl "http://localhost:4000/api/knowledge/dead_code?path=/projects/Giulia&group_
   "total": 2657,
   "dead": [
     {
-      "arity": 1,
-      "line": 25,
-      "module": "Giulia",
-      "name": "status",
+      "arity": 2,
+      "line": 109,
+      "module": "Giulia.Core.PathMapper",
+      "name": "add_mapping",
       "type": "def",
-      "file": "/projects/Giulia/lib/giulia.ex",
-      "mfa": "Giulia.status/1",
+      "file": "/projects/Giulia/lib/giulia/core/path_mapper.ex",
+      "mfa": "Giulia.Core.PathMapper.add_mapping/2",
       "category": "genuine",
       "enrichments": {}
     },
     {
-      "arity": 1,
-      "line": 37,
-      "module": "Giulia",
-      "name": "use_provider",
+      "arity": 0,
+      "line": 48,
+      "module": "Giulia.Storage.Arcade.Consolidator",
+      "name": "consolidate",
       "type": "def",
-      "file": "/projects/Giulia/lib/giulia.ex",
-      "mfa": "Giulia.use_provider/1",
+      "file": "/projects/Giulia/lib/giulia/storage/arcade/consolidator.ex",
+      "mfa": "Giulia.Storage.Arcade.Consolidator.consolidate/0",
       "category": "genuine",
       "enrichments": {}
     }
@@ -1442,19 +1323,11 @@ curl "http://localhost:4000/api/knowledge/api_surface?path=/projects/Giulia"
   "count": 380,
   "modules": [
     {
-      "module": "Giulia.Inference.ToolDispatch.Guards",
+      "module": "Giulia.Config.Files",
       "private": 0,
-      "public": 10,
-      "total": 10,
-      "file": "/projects/Giulia/lib/giulia/inference/tool_dispatch/guards.ex",
-      "ratio": 1.0
-    },
-    {
-      "module": "Giulia.Tools.WriteFile",
-      "private": 0,
-      "public": 5,
-      "total": 5,
-      "file": "/projects/Giulia/lib/giulia/tools/write_file.ex",
+      "public": 6,
+      "total": 6,
+      "file": "/projects/Giulia/lib/giulia/config/files.ex",
       "ratio": 1.0
     }
   ]
@@ -1672,30 +1545,49 @@ Analyze rename/remove risk with callers, risk score, and phased migration plan.
 ```bash
 curl -X POST http://localhost:4000/api/knowledge/pre_impact_check \
   -H "Content-Type: application/json" \
-  -d '{"path": "/projects/Giulia", "module": "Giulia.Tools.Registry", "action": "rename_function", "target": "register/1", "new_name": "register_tool"}'
+  -d '{"path": "/projects/Giulia", "module": "Giulia.Context.ScanLog", "action": "rename_function", "target": "entries/2", "new_name": "history"}'
 ```
 
 **Response:**
 
 ```json
 {
-  "target": "Giulia.Tools.Registry.register/1",
+  "target": "Giulia.Context.ScanLog.entries/2",
   "action": "rename_function",
-  "warnings": [],
-  "new_name": "Giulia.Tools.Registry.register_tool/1",
-  "schema_version": 10,
+  "warnings": [
+    "HUB CALLER: Giulia.Context.Indexer has 41 dependents"
+  ],
+  "new_name": "Giulia.Context.ScanLog.history/2",
+  "schema_version": 11,
   "risk_level": "low",
-  "risk_score": 0,
-  "affected_callers": [],
-  "affected_count": 0,
-  "affected_modules": 0,
+  "risk_score": 17,
+  "affected_callers": [
+    {
+      "arity": 3,
+      "function": "handle_call",
+      "line": 875,
+      "module": "Giulia.Context.Indexer",
+      "file": "/projects/Giulia/lib/giulia/context/indexer.ex",
+      "mfa": "Giulia.Context.Indexer.handle_call/3",
+      "enrichments": {}
+    }
+  ],
+  "affected_count": 1,
+  "affected_modules": 1,
   "phases": [
     {
       "description": "Update target definition",
       "modules": [
-        "Giulia.Tools.Registry"
+        "Giulia.Context.ScanLog"
       ],
       "phase": 1
+    },
+    {
+      "description": "Update leaf callers",
+      "modules": [
+        "Giulia.Context.Indexer"
+      ],
+      "phase": 2
     }
   ]
 }
@@ -1802,7 +1694,7 @@ curl "http://localhost:4000/api/knowledge/supervision?path=/projects/Giulia"
       "key": "Giulia.Supervisor",
       "children": [
         {"key": "Giulia.Context.Store", "order": 0, "restart": "unknown", "conditional": false, "children": []},
-        {"key": "Giulia.Inference.Trace", "order": 1, "restart": "unknown", "conditional": true, "children": []}
+        {"key": "Giulia.Intelligence.EmbeddingServing", "order": 1, "restart": "unknown", "conditional": true, "children": []}
       ]
     }
   ],
@@ -2070,34 +1962,34 @@ curl "http://localhost:4000/api/knowledge/unprotected_hubs?path=/projects/Giulia
 
 ```json
 {
-  "count": 9,
+  "count": 10,
   "modules": [
     {
-      "module": "Giulia.Tools.ReadFile",
-      "severity": "red",
-      "in_degree": 6,
+      "module": "Giulia.Monitor.Store",
+      "severity": "yellow",
+      "in_degree": 12,
       "has_test": true,
-      "public_functions": 5,
-      "spec_ratio": 0.2,
-      "doc_count": 1,
-      "doc_ratio": 0.2,
-      "spec_count": 1
+      "public_functions": 9,
+      "spec_ratio": 0.56,
+      "doc_count": 4,
+      "doc_ratio": 0.44,
+      "spec_count": 5
     },
     {
-      "module": "Giulia.Tools.Think",
-      "severity": "red",
-      "in_degree": 5,
+      "module": "Giulia.Knowledge.Topology",
+      "severity": "yellow",
+      "in_degree": 6,
       "has_test": true,
-      "public_functions": 4,
-      "spec_ratio": 0.25,
+      "public_functions": 11,
+      "spec_ratio": 0.73,
       "doc_count": 0,
       "doc_ratio": 0.0,
-      "spec_count": 1
+      "spec_count": 8
     }
   ],
   "severity_counts": {
-    "red": 3,
-    "yellow": 6
+    "red": 1,
+    "yellow": 9
   }
 }
 ```
@@ -2125,41 +2017,32 @@ curl "http://localhost:4000/api/knowledge/struct_lifecycle?path=/projects/Giulia
 
 ```json
 {
-  "count": 8,
+  "count": 5,
   "structs": [
     {
       "fields": [
-        "mode",
-        "staging_buffer"
+        "running",
+        "entries"
       ],
-      "struct": "Giulia.Inference.Transaction",
-      "leak_count": 6,
-      "defining_module": "Giulia.Inference.Transaction",
-      "logic_leaks": [
-        "Giulia.Inference.BulkReplaceTest",
-        "Giulia.Inference.OrchestratorTest"
-      ],
-      "user_count": 6,
-      "users": [
-        "Giulia.Inference.BulkReplaceTest",
-        "Giulia.Inference.OrchestratorTest"
-      ]
+      "struct": "Giulia.Context.ScanLog",
+      "leak_count": 0,
+      "defining_module": "Giulia.Context.ScanLog",
+      "logic_leaks": [],
+      "user_count": 0,
+      "users": []
     },
     {
       "fields": [
-        "task",
-        "project_path"
+        "path",
+        "constitution",
+        "started_at"
       ],
-      "struct": "Giulia.Inference.State",
-      "leak_count": 1,
-      "defining_module": "Giulia.Inference.State",
-      "logic_leaks": [
-        "Giulia.Inference.OrchestratorTest"
-      ],
-      "user_count": 1,
-      "users": [
-        "Giulia.Inference.OrchestratorTest"
-      ]
+      "struct": "Giulia.Core.ProjectContext",
+      "leak_count": 0,
+      "defining_module": "Giulia.Core.ProjectContext",
+      "logic_leaks": [],
+      "user_count": 0,
+      "users": []
     }
   ]
 }
@@ -2223,23 +2106,23 @@ curl "http://localhost:4000/api/knowledge/duplicates?path=/projects/Giulia&thres
       "avg_similarity": 0.988,
       "members": [
         {
-          "id": "Giulia.Core.ProjectContext.toggle_transaction_preference/1",
+          "id": "Giulia.Daemon.SkillRouter.__using__/1",
           "metadata": {
             "arity": 1,
-            "function": "toggle_transaction_preference",
-            "line": 215,
-            "module": "Giulia.Core.ProjectContext",
-            "file": "/projects/Giulia/lib/giulia/core/project_context.ex"
+            "function": "__using__",
+            "line": 87,
+            "module": "Giulia.Daemon.SkillRouter",
+            "file": "/projects/Giulia/lib/giulia/daemon/skill_router.ex"
           }
         },
         {
-          "id": "Giulia.Core.ProjectContext.transaction_preference/1",
+          "id": "Giulia.Daemon.SkillRouter.__before_compile__/1",
           "metadata": {
             "arity": 1,
-            "function": "transaction_preference",
-            "line": 223,
-            "module": "Giulia.Core.ProjectContext",
-            "file": "/projects/Giulia/lib/giulia/core/project_context.ex"
+            "function": "__before_compile__",
+            "line": 114,
+            "module": "Giulia.Daemon.SkillRouter",
+            "file": "/projects/Giulia/lib/giulia/daemon/skill_router.ex"
           }
         }
       ]
@@ -2614,15 +2497,15 @@ curl "http://localhost:4000/api/knowledge/topology?path=/projects/Giulia"
     {
       "data": {
         "label": "depends_on",
-        "source": "Giulia.Inference.ToolDispatchTest",
-        "target": "Giulia.Inference.ToolDispatch"
+        "source": "Giulia.Context.IndexerTest",
+        "target": "Giulia.Context.Indexer"
       }
     },
     {
       "data": {
         "label": "depends_on",
-        "source": "Giulia.Inference.ToolDispatchTest",
-        "target": "Giulia.Inference.State"
+        "source": "Giulia.Context.IndexerTest",
+        "target": "Giulia.Context.Store"
       }
     }
   ],
@@ -2661,7 +2544,7 @@ curl "http://localhost:4000/api/intelligence/briefing?path=/projects/Giulia&prom
 ```json
 {
   "status": "ok",
-  "briefing": "--- SURGICAL BRIEFING (auto-generated) ---\n\nRelevant modules for your request:\n1. Giulia.Inference.ToolDispatch (relevance: 0.84)\n   - Hub score: 4 in / 7 ou…"
+  "briefing": "--- SURGICAL BRIEFING (auto-generated) ---\n\nRelevant modules for your request:\n1. Giulia.Context.Indexer (relevance: 0.84)\n   - Hub score: 4 in / 7 ou…"
 }
 ```
 
@@ -3015,26 +2898,26 @@ curl "http://localhost:4000/api/brief/architect?path=/projects/Giulia"
       "count": 26,
       "modules": [
         {
-          "module": "Giulia.Tools.ReadFile",
-          "severity": "red",
-          "in_degree": 6,
+          "module": "Giulia.Monitor.Store",
+          "severity": "yellow",
+          "in_degree": 12,
           "has_test": true,
-          "public_functions": 5,
-          "spec_ratio": 0.2,
-          "doc_count": 1,
-          "doc_ratio": 0.2,
-          "spec_count": 1
+          "public_functions": 9,
+          "spec_ratio": 0.56,
+          "doc_count": 4,
+          "doc_ratio": 0.44,
+          "spec_count": 5
         },
         {
-          "module": "Giulia.Tools.Think",
-          "severity": "red",
-          "in_degree": 5,
+          "module": "Giulia.Knowledge.Topology",
+          "severity": "yellow",
+          "in_degree": 6,
           "has_test": true,
-          "public_functions": 4,
-          "spec_ratio": 0.25,
+          "public_functions": 11,
+          "spec_ratio": 0.73,
           "doc_count": 0,
           "doc_ratio": 0.0,
-          "spec_count": 1
+          "spec_count": 8
         }
       ]
     },
@@ -3951,7 +3834,7 @@ curl "http://localhost:4000/api/search?pattern=defmodule.*Router&path=/projects/
 ```json
 {
   "status": "ok",
-  "results": "lib/giulia/daemon/routers/approval.ex:1: defmodule Giulia.Daemon.Routers.Approval do\nlib/giulia/daemon/routers/discovery.ex:1: defmodule Giulia.Daemon.Router…"
+  "results": "lib/giulia/daemon/routers/discovery.ex:1: defmodule Giulia.Daemon.Routers.Discovery do\nlib/giulia/daemon/routers/index.ex:1: defmodule Giulia.Daemon.Router…"
 }
 ```
 
@@ -3983,26 +3866,26 @@ curl "http://localhost:4000/api/search/semantic?concept=file%20reading&path=/pro
   "functions": [
     {
       "arity": 2,
-      "function": "execute",
-      "line": 58,
-      "module": "Giulia.Tools.ReadFile",
-      "file": "/projects/Giulia/lib/giulia/tools/read_file.ex",
-      "score": 0.7868
+      "function": "fetch",
+      "line": 37,
+      "module": "Giulia.Intelligence.BundledDocs",
+      "file": "/projects/Giulia/lib/giulia/intelligence/bundled_docs.ex",
+      "score": 0.777
     },
     {
       "arity": 0,
-      "function": "description",
-      "line": 29,
-      "module": "Giulia.Tools.ReadFile",
-      "file": "/projects/Giulia/lib/giulia/tools/read_file.ex",
-      "score": 0.7734
+      "function": "names",
+      "line": 23,
+      "module": "Giulia.Intelligence.BundledDocs",
+      "file": "/projects/Giulia/lib/giulia/intelligence/bundled_docs.ex",
+      "score": 0.747
     }
   ],
   "modules": [
     {
-      "module": "Giulia.Tools.ReadFile",
-      "moduledoc": "Structured tool for reading files.\n\nUses Ecto schema for structured LLM tool calls.\nAll file operations use native Elixir File module - no shell piping.\n\nSEC…",
-      "score": 0.7996
+      "module": "Giulia.Intelligence.BundledDocs",
+      "moduledoc": "The client-facing documents the daemon serves through\n`GET /api/discovery/docs` and the `discovery_docs` MCP tool: `SKILL.md`\n(how to use the API) and `docs/REPORT_RULES.md` (how to write a report).\n\nBoth are embedded at compile time…",
+      "score": 0.8111
     },
     {
       "module": "Giulia.Knowledge.Conventions",
@@ -4041,165 +3924,6 @@ curl "http://localhost:4000/api/search/semantic/status?path=/projects/Giulia"
   "module_vectors": 403,
   "function_vectors": 1338,
   "embedding_in_progress": false
-}
-```
-
----
-
-## Transaction
-
-Transactional exoskeleton endpoints for safe write operations. Managed by `Giulia.Daemon.Routers.Transaction`.
-
-### POST /api/transaction/enable
-
-Toggle transaction mode for a project. When enabled, file writes are staged for approval before committing.
-
-**Parameters (JSON body):**
-
-| Field  | Required | Description            |
-|--------|----------|------------------------|
-| `path` | Yes      | Host-side project path |
-
-**Example:**
-
-```bash
-curl -X POST http://localhost:4000/api/transaction/enable \
-  -H "Content-Type: application/json" \
-  -d '{"path": "/projects/Giulia"}'
-```
-
-**Response:**
-
-```json
-{
-  "status": "enabled",
-  "transaction_mode": true
-}
-```
-
----
-
-### GET /api/transaction/staged
-
-View transaction preference and staged files. Staged files exist only during active inference sessions.
-
-**Parameters (query string):**
-
-| Param  | Required | Description            |
-|--------|----------|------------------------|
-| `path` | No       | Host-side project path |
-
-**Example:**
-
-```bash
-curl "http://localhost:4000/api/transaction/staged?path=/projects/Giulia"
-```
-
-**Response:**
-
-```json
-{
-  "transaction_mode": true,
-  "staged_files": [],
-  "count": 0,
-  "note": "Staged files exist only during active inference sessions"
-}
-```
-
----
-
-### POST /api/transaction/rollback
-
-Reset transaction mode (disable). Reverts to direct write behavior.
-
-**Parameters (JSON body):**
-
-| Field  | Required | Description            |
-|--------|----------|------------------------|
-| `path` | Yes      | Host-side project path |
-
-**Example:**
-
-```bash
-curl -X POST http://localhost:4000/api/transaction/rollback \
-  -H "Content-Type: application/json" \
-  -d '{"path": "/projects/Giulia"}'
-```
-
-**Response:**
-
-```json
-{
-  "status": "reset",
-  "transaction_mode": false
-}
-```
-
----
-
-## Approval
-
-Consent gate for tool execution during inference. Managed by `Giulia.Daemon.Routers.Approval`.
-
-### POST /api/approval/:approval_id
-
-Respond to an approval request (approve or deny).
-
-**Parameters:**
-
-| Location | Param         | Required | Description                      |
-|----------|---------------|----------|----------------------------------|
-| Path     | `approval_id` | Yes      | Approval request identifier      |
-| Body     | `approved`    | Yes      | Boolean: `true` to approve, `false` to deny |
-
-**Example:**
-
-```bash
-curl -X POST http://localhost:4000/api/approval/abc123 \
-  -H "Content-Type: application/json" \
-  -d '{"approved": true}'
-```
-
-**Response:**
-
-```json
-{
-  "status": "ok",
-  "approval_id": "abc123",
-  "approved": true
-}
-```
-
----
-
-### GET /api/approval/:approval_id
-
-Get details of a pending approval request.
-
-**Parameters (path):**
-
-| Param         | Required | Description                 |
-|---------------|----------|-----------------------------|
-| `approval_id` | Yes      | Approval request identifier |
-
-**Example:**
-
-```bash
-curl http://localhost:4000/api/approval/abc123
-```
-
-**Response:**
-
-```json
-{
-  "tool": "write_file",
-  "params": {
-    "path": "lib/my_app/new_module.ex",
-    "content": "defmodule MyApp.NewModule do\nend\n"
-  },
-  "preview": "New file lib/my_app/new_module.ex (2 lines)",
-  "requested_at": "2026-12-14T15:23:01.123456Z",
-  "expires_at": "2026-12-14T15:28:01.123456Z"
 }
 ```
 
@@ -4532,17 +4256,15 @@ curl http://localhost:4000/api/discovery/categories
 ```json
 {
   "categories": [
-    {"category": "approval", "count": 2},
-    {"category": "discovery", "count": 3},
-    {"category": "index", "count": 9},
-    {"category": "intelligence", "count": 5},
-    {"category": "knowledge", "count": 23},
-    {"category": "monitor", "count": 6},
+    {"category": "discovery", "count": 5},
+    {"category": "index", "count": 10},
+    {"category": "intelligence", "count": 6},
+    {"category": "knowledge", "count": 31},
+    {"category": "monitor", "count": 5},
     {"category": "runtime", "count": 16},
-    {"category": "search", "count": 3},
-    {"category": "transaction", "count": 3}
+    {"category": "search", "count": 3}
   ],
-  "total": 9
+  "total": 7
 }
 ```
 
@@ -4767,7 +4489,7 @@ The MCP server only starts if `GIULIA_MCP_KEY` is set to a non-empty value. With
 
 ### How It Works
 
-The 81 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint (see [Excluded Endpoints](#excluded-endpoints) below) — 80 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
+The 76 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint (see [Excluded Endpoints](#excluded-endpoints) below) — 75 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
 
 **Tool naming convention** — endpoint path maps to tool name:
 
@@ -4823,7 +4545,7 @@ Five resource templates are available via the `giulia://` URI scheme:
 
 The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model.
 
-The gap between the 91 REST endpoints and the 80 MCP tools is the 10 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
+The gap between the 82 REST endpoints and the 75 MCP tools is the 6 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
 
 ---
 
@@ -4831,17 +4553,15 @@ The gap between the 91 REST endpoints and the 80 MCP tools is the 10 core endpoi
 
 | Category     | Count | Prefix               |
 |--------------|-------|-----------------------|
-| Core         | 10    | `/health`, `/api/*`   |
+| Core         | 6     | `/health`, `/api/*`   |
 | Index        | 10    | `/api/index/*`        |
 | Knowledge    | 31    | `/api/knowledge/*`    |
 | Intelligence | 6     | `/api/intelligence/*`, `/api/briefing/*`, `/api/brief/*`, `/api/plan/*` |
 | Runtime      | 16    | `/api/runtime/*`      |
 | Search       | 3     | `/api/search/*`       |
-| Transaction  | 3     | `/api/transaction/*`  |
-| Approval     | 2     | `/api/approval/*`     |
 | Monitor      | 5     | `/api/monitor/*`      |
 | Discovery    | 5     | `/api/discovery/*`    |
-| MCP          | 80    | `/mcp` (tools) + `giulia://` (resources) |
-| **Total**    | **91 REST + 80 MCP tools** |                |
+| MCP          | 75    | `/mcp` (tools) + `giulia://` (resources) |
+| **Total**    | **82 REST + 75 MCP tools** |                |
 
-Note: The 91 REST total includes 10 core endpoints defined in the Endpoint module. The 9 sub-routers contribute 81 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 80 MCP tools are auto-generated from these same skills (minus the SSE endpoint; core endpoints are not exposed via MCP).
+Note: The 82 REST total includes 6 core endpoints defined in the Endpoint module. The 7 sub-routers contribute 76 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 75 MCP tools are auto-generated from these same skills (minus the SSE endpoint; core endpoints are not exposed via MCP).

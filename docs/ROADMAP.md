@@ -28,7 +28,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | CubDB persistence (L2) | 104 | Warm starts, Merkle tree verification |
 | Dual-container architecture | 131 | Worker + monitor via distributed Erlang |
 | ArcadeDB (L3) | 137 | Graph snapshots per build, consolidation queries |
-| MCP server | 155 | 80 tools + 5 resource templates, bearer auth, generated from `@skill` annotations |
+| MCP server | 155 | 75 tools + 5 resource templates, bearer auth, generated from `@skill` annotations |
 | OTP process-architecture analysis | 2026-07 | Builder Pass 12 (supervision topology), `GET /api/knowledge/supervision`, `GET /api/knowledge/otp_risks` |
 | Undefined-call detection | 172–176 | `GET /api/knowledge/undefined_calls`: compiled route (xref) and source route (lexical scope, `use`/`@before_compile` expansion) |
 | Compiled-route freshness | 202 | A source touched but unchanged stays on the compiled route once a compile has run after the touch |
@@ -102,8 +102,8 @@ The Property Graph schema is language-agnostic — only the parser changes.
 
 | Item | Reason |
 |---|---|
-| Owl TUI for streaming inference responses | Part of the deprecated local-chat subsystem, removed in v0.4.0 |
-| Constitution enforcement in the inference REFLECT step | Part of the deprecated local-chat subsystem, removed in v0.4.0 |
+| Owl TUI for streaming inference responses | Part of the local-chat subsystem, removed in v0.4.0 |
+| Constitution enforcement in the inference REFLECT step | Part of the local-chat subsystem, removed in v0.4.0 |
 
 ## Out of Scope
 

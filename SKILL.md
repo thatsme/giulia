@@ -24,7 +24,7 @@ Giulia supports two access methods:
 | **REST API** | `http://localhost:4000/api/*` | None | curl, scripts, direct HTTP clients |
 | **MCP** | `http://localhost:4000/mcp` | Bearer token (`GIULIA_MCP_KEY`) | AI assistants with MCP support |
 
-**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token, and connect from the MCP client. All 80 skill endpoints (the 81 `@skill` routes minus the SSE stream) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
+**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token, and connect from the MCP client. All 75 skill endpoints (the 76 `@skill` routes minus the SSE stream) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
 
 **MCP tool naming:** `GET /api/knowledge/stats` → tool name `knowledge_stats`. Strip method, strip `/api/`, replace `/` with `_`.
 
@@ -36,7 +36,7 @@ Every endpoint carries a `@skill` annotation. Instead of memorizing routes, disc
 
 | Intent | Endpoint | Returns |
 |--------|----------|---------|
-| List all skills | `GET /api/discovery/skills` | All 81 skills with intent, endpoint, params, returns, category |
+| List all skills | `GET /api/discovery/skills` | All 76 skills with intent, endpoint, params, returns, category |
 | Filter by category | `GET /api/discovery/skills?category=knowledge` | Skills in one category |
 | List categories | `GET /api/discovery/categories` | All 9 categories with endpoint counts |
 | Search by keyword | `GET /api/discovery/search?q=blast+radius` | Skills matching keyword in intent |
@@ -65,7 +65,7 @@ Lifecycle, status, and project management endpoints. These are core daemon route
 |--------|----------|---------|
 | Health check | `GET /health` | `{"status":"ok","node":"...","version":"v0.3.14.206","paths":{...}}` — confirms daemon is running and reports the running build and path mappings |
 | Daemon status | `GET /api/status` | Node name, started_at, uptime, active project count |
-| Ping project | `POST /api/ping` | Check if a project is initialized without triggering inference. Body: `{"path":"P"}`. Returns `ok`, `needs_init`, or `error` |
+| Ping project | `POST /api/ping` | Check whether a project is initialized (has a `GIULIA.md`). Body: `{"path":"P"}`. Returns `ok`, `needs_init`, or `error` |
 | List active projects | `GET /api/projects` | All projects currently loaded in the daemon |
 | Initialize project | `POST /api/init` | Load a project into the daemon. Body: `{"path":"P"}` — creates a ProjectContext, which reads GIULIA.md and scans the project if it is not indexed yet (409 until done). Returns 422 if `:path` is missing or does not resolve to a real directory. |
 | Debug path mappings | `GET /api/debug/paths` | Shows host↔container path translations and `in_container` flag |
@@ -132,7 +132,7 @@ Giulia's intelligence layer runs **before** the LLM. It combines semantic search
 
 **Preflight Contract Checklist** (`POST /api/briefing/preflight`) is the primary planning endpoint. Body:
 ```json
-{"prompt": "Refactor the approval flow", "path": "/projects/Giulia", "top_k": 5, "depth": 2}
+{"prompt": "Refactor the scan scheduling", "path": "/projects/Giulia", "top_k": 5, "depth": 2}
 ```
 
 Given a natural language prompt, it:
@@ -150,7 +150,7 @@ Given a natural language prompt, it:
 
 One call replaces the 4 separate queries previously required for planning mode.
 
-**Surgical Briefing** (`GET /api/intelligence/briefing`) is the lighter alternative, used automatically during inference:
+**Surgical Briefing** (`GET /api/intelligence/briefing`) is the lighter alternative:
 1. **Layer 1** (Bumblebee): Finds the top 3 most relevant modules and top 5 functions via cosine similarity
 2. **Layer 2** (Property Graph): Enriches each module with centrality (hub score), dependents count, and file path
 3. Returns a formatted briefing with hub warnings for high-centrality modules (in_degree >= 3)
@@ -200,17 +200,17 @@ Observations combine Monitor-pushed runtime snapshots with Worker static analysi
 
 ### 7. Monitor (Build 95)
 
-Event stream and history of API requests (and of the deprecated OODA pipeline, LLM calls and tool executions), and observation sessions. The browser interface is the monitor node's `/ui` (port 4001).
+Event stream and history of API requests, and observation sessions. The browser interface is the monitor node's `/ui` (port 4001).
 
 | Intent | Endpoint | Returns |
 |--------|----------|---------|
-| SSE event stream | `GET /api/monitor/stream` | Server-Sent Events stream of telemetry data (OODA steps, LLM calls, tool invocations, API requests) |
+| SSE event stream | `GET /api/monitor/stream` | Server-Sent Events stream of API request events |
 | Recent events | `GET /api/monitor/history?n=N` | Last N telemetry events from the rolling 50-event buffer |
 | Start observation | `POST /api/monitor/observe/start` | Begin observing a target BEAM node. Body: `{"node":"N","cookie":"C","worker_url":"URL","interval_ms":1000,"trace_modules":["M1"]}` |
 | Stop observation | `POST /api/monitor/observe/stop` | Stop observing and trigger Worker finalization. Optional body: `{"node":"N"}` |
 | Observation status | `GET /api/monitor/observe/status` | Current observation state: idle or observing, with elapsed time and snapshot count |
 
-**When to use:** The SSE stream is useful during inference to watch OODA steps in real time. The observation endpoints are used by the Monitor container to coordinate with the Worker for fused profiling (Sections 5-6).
+**When to use:** The SSE stream shows API requests as they happen. The observation endpoints are used by the Monitor container to coordinate with the Worker for fused profiling (Sections 5-6).
 
 ### 8. Plan Validation Gate (Build 93)
 
@@ -246,72 +246,7 @@ Event stream and history of API requests (and of the deprecated OODA pipeline, L
 - `warning` — acknowledge each warning and explain why you're proceeding
 - `rejected` — **do not write code**, revise the plan first
 
-### 9. Modifying Code (deprecated)
-
-> The local-chat inference subsystem behind sections 9–11 (`/api/command`, approvals, transactions) is deprecated since v0.3.8 and will be removed in v0.4.0. Prefer editing files directly and re-indexing with `POST /api/index/scan`.
-
-Send natural language commands through Giulia's OODA orchestrator. Two endpoints available (not `@skill`-annotated — daemon core routes):
-
-| Intent | Endpoint | Returns |
-|--------|----------|---------|
-| Streaming command (preferred) | `POST /api/command/stream` | SSE stream with real-time OODA steps (tool calls, approvals, completion). Body: `{"message":"...","path":"P"}` |
-| Synchronous command | `POST /api/command` | Blocking JSON response. Body: `{"message":"...","path":"P"}` or `{"command":"init\|status\|projects","path":"P"}` |
-
-**Request format:**
-```json
-{"message": "your instruction here", "path": "/projects/ProjectName"}
-```
-
-**Good commands** (specific, actionable, name the tool when possible):
-```
-"In Giulia.Tools.Registry, rename the function 'execute' to 'dispatch'. Use rename_mfa."
-"Add a @spec to all public functions in Giulia.Context.Store."
-"Extract the private helpers parse_args/1 and validate_opts/1 from Giulia.Inference.Orchestrator into a new module Giulia.Inference.Utils."
-"In Giulia.Tools.ReadFile, add a max_lines parameter with default 1000. Update the execute/2 function to respect it."
-"Replace all occurrences of 'alias Giulia.Old.Module' with 'alias Giulia.New.Module' across the codebase."
-```
-
-**Poor commands** (vague, the orchestrator will loop):
-```
-"Make the code better."
-"Fix all the bugs."
-"Refactor everything."
-```
-
-**Boundaries**: The orchestrator works best with single, concrete tasks. It can handle multi-file changes atomically but struggles with open-ended exploration. For tasks like "understand this codebase" or "find all performance bottlenecks," use the read-only endpoints directly.
-
-**SSE event types** returned by the stream:
-- `model_detected` — which LLM model is handling the request
-- `tool_call` / `tool_result` — tool invoked and its outcome
-- `transaction_auto_enabled` — staging mode activated (hub module detected)
-- `commit_started` / `commit_compiling` / `commit_compile_passed` / `commit_integrity_passed` / `commit_success` — transactional commit lifecycle
-- `tool_requires_approval` — dangerous operation needs approval (see Approval Flow below)
-- `complete` — final response with result
-
-### 10. Approval Flow (deprecated)
-
-When the orchestrator encounters a high-risk operation (writing to a hub module with centrality > 3), it emits `tool_requires_approval` with an `approval_id`. To proceed:
-1. Present the operation details to the user (tool name, parameters, preview diff)
-2. If the user approves: `POST /api/approval/:approval_id` with `{"approved": true}`
-3. If the user rejects: `POST /api/approval/:approval_id` with `{"approved": false}`
-4. Do NOT auto-approve — the approval gate exists to catch destructive changes to critical modules
-
-| Intent | Endpoint | Returns |
-|--------|----------|---------|
-| Get approval details | `GET /api/approval/:approval_id` | Info about a specific pending approval request |
-| Respond to approval | `POST /api/approval/:approval_id` | Approve or reject. Body: `{"approved": true\|false}` |
-
-### 11. Transaction Mode (deprecated)
-
-Staging buffer for atomic multi-file changes with compile-check gates.
-
-| Intent | Endpoint | Returns |
-|--------|----------|---------|
-| Toggle transaction mode | `POST /api/transaction/enable` | Toggles on/off, returns new state. Body: `{"path":"P"}` |
-| View staging status | `GET /api/transaction/staged?path=P` | Transaction mode flag and staged files |
-| Reset (rollback) | `POST /api/transaction/rollback` | Disables transaction mode. Body: `{"path":"P"}` |
-
-### 12. Verifying Changes
+### 9. Verifying Changes
 
 | Intent | Method |
 |--------|--------|
@@ -322,7 +257,6 @@ Staging buffer for atomic multi-file changes with compile-check gates.
 | **Ingest external tool findings** | `POST /api/index/enrichment` with `{"tool":"credo\|dialyzer\|...","project":"P","payload_path":"/path/to/output"}`. Replace-on-ingest: prior findings for `{tool, project}` are deleted before the new set is written. `payload_path` must fall under `enrichment_payload_roots` allowlist (`/tmp`, `/var/tmp`, project-relative `tmp`/`_build`); 422 otherwise. Returns `{tool, ingested, targets, replaced}`. Findings persist across source rescans (decoupled from extractor lifecycle) and surface inline in `pre_impact_check` and `dead_code` |
 | Compact cache | `POST /api/index/compact` with `{"path":"P"}` — reclaim CubDB disk space. Add `"include":"arcade"` to also prune stale build_id rows from ArcadeDB (`CALLS` + `DEPENDS_ON` edges older than `arcade_history_builds`, default 10) |
 | Check behaviour contracts | `GET /api/knowledge/integrity?path=P` |
-| Debug last inference | `GET /api/agent/last_trace` |
 | Compile check | `mix compile --all-warnings` (shell) |
 | Run tests | `mix test` (shell) |
 
@@ -444,4 +378,4 @@ Use the host path (e.g., `path=/path/to/Giulia`), which the daemon translates vi
 
 Example: `GET /api/knowledge/stats?path=/projects/Giulia`
 
-The `POST /api/index/scan` and `POST /api/command/stream` endpoints take `path` in the JSON body instead (unchanged).
+The `POST /api/index/scan` endpoint takes `path` in the JSON body instead.

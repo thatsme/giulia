@@ -1,31 +1,13 @@
 defmodule Giulia.Monitor.Telemetry do
   @moduledoc """
-  Attaches `:telemetry` handlers for the Giulia daemon.
-
-  Two handler groups:
-  1. **HTTP Skin** — `[:giulia, :http, :start | :stop]` from `Plug.Telemetry`.
-     Captures every REST call crossing the HTTP boundary: method, path,
-     query params, status, duration, and response body (truncated at 5 KB).
-
-  2. **Inference Pipeline** — 7 internal events from Engine + ToolDispatch.
-     Captures inference lifecycle, LLM calls, tool executions.
-
-  Build 95: Logic Monitor (inference events).
-  Build 96: Global Logic Tap (HTTP skin events).
+  Attaches the `:telemetry` handler for the Giulia daemon's HTTP events,
+  `[:giulia, :http, :start | :stop]` from `Plug.Telemetry`: every REST call
+  crossing the HTTP boundary is recorded in `Giulia.Monitor.Store` with its
+  method, path, query params, status, duration and response body
+  (truncated at 5 KB).
   """
 
   @max_response_size 5_000
-
-  # Internal inference pipeline events
-  @inference_events [
-    [:giulia, :inference, :start],
-    [:giulia, :inference, :step],
-    [:giulia, :inference, :done],
-    [:giulia, :llm, :call],
-    [:giulia, :llm, :parsed],
-    [:giulia, :tool, :start],
-    [:giulia, :tool, :stop]
-  ]
 
   # HTTP skin events (from Plug.Telemetry)
   @http_events [
@@ -33,49 +15,17 @@ defmodule Giulia.Monitor.Telemetry do
     [:giulia, :http, :stop]
   ]
 
-  @doc "Attach all telemetry handlers. Call once after supervisor starts."
+  @doc "Attach the HTTP telemetry handler. Call once after supervisor starts."
   @spec attach() :: :ok
   def attach do
-    # Remote captures (`&__MODULE__.fun/4`): telemetry warns that a local
+    # Remote capture (`&__MODULE__.fun/4`): telemetry warns that a local
     # capture costs a performance penalty on every event.
-    :telemetry.attach_many(
-      "giulia-monitor-inference",
-      @inference_events,
-      &__MODULE__.handle_inference_event/4,
-      nil
-    )
-
     :telemetry.attach_many(
       "giulia-monitor-http",
       @http_events,
       &__MODULE__.handle_http_event/4,
       nil
     )
-  end
-
-  # ============================================================================
-  # Inference Pipeline Handler (Build 95, renamed in Build 112)
-  # ============================================================================
-
-  @doc false
-  @spec handle_inference_event(list(), map() | nil, map() | nil, term()) :: :ok
-  def handle_inference_event(event_name, measurements, metadata, _config) do
-    # Telemetry handlers must not crash on malformed inputs — a handler
-    # that raises gets detached by :telemetry, which silently loses
-    # every future event of the same name until the process restarts.
-    # Normalize nils rather than pattern-matching on them.
-    metadata = metadata || %{}
-    measurements = measurements || %{}
-
-    # Promote project_path to top-level `project` for dashboard filtering
-    project = Map.get(metadata, :project_path) || Map.get(metadata, "project_path")
-
-    Giulia.Monitor.Store.push(%{
-      event: Enum.join(event_name, "."),
-      measurements: measurements,
-      metadata: Map.put(metadata, :project, project),
-      timestamp: DateTime.utc_now()
-    })
   end
 
   # ============================================================================

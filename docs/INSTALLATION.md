@@ -93,8 +93,6 @@ docker compose logs -f giulia-monitor
 | `MIX_BUILD_PATH`, `MIX_DEPS_PATH` | `/tmp/giulia_build`, `/tmp/giulia_deps` | The daemon's own build and deps folders (volumes `giulia_build`, `giulia_deps`). Analysed projects are compiled in separate per-project folders |
 | `XLA_TARGET` | `cpu` | EXLA compilation target |
 | `GIULIA_HOME` | `/data` | Set by the compose file; not read by the current code |
-| `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY` | (empty) | Deprecated local-chat subsystem only |
-| `LM_STUDIO_URL` | `http://host.docker.internal:1234/v1/chat/completions` | Deprecated local-chat subsystem only |
 
 ## Node Configuration (Distributed Erlang)
 
@@ -143,27 +141,6 @@ curl "http://localhost:4000/api/runtime/hot_spots?path=/projects/MyApp&node=myap
 
 The remote app must be reachable from inside the Docker container. For apps on the host machine, use `host.docker.internal` as the hostname.
 
-## Building the Thin Client
-
-The thin client is a standalone binary that sends HTTP requests to the daemon.
-
-### Development (requires Elixir runtime)
-
-```bash
-mix escript.build
-# Output: ./giulia
-```
-
-### Production (standalone via Burrito)
-
-```bash
-MIX_ENV=prod mix release giulia_client
-# Output: burrito_out/giulia_windows.exe
-#         burrito_out/giulia_linux
-#         burrito_out/giulia_macos
-#         burrito_out/giulia_macos_arm
-```
-
 ## MCP Setup (AI Assistants)
 
 Giulia exposes a native MCP (Model Context Protocol) server that allows AI assistants to call analysis tools directly.
@@ -198,11 +175,11 @@ Create `.mcp.json` in your project root (or in the Giulia project root for self-
 
 ### 3. Connect
 
-Connect from the MCP client (most clients connect on start or through an MCP command). Once connected, 80 analysis tools and 5 resource templates are available as native tool calls.
+Connect from the MCP client (most clients connect on start or through an MCP command). Once connected, 75 analysis tools and 5 resource templates are available as native tool calls.
 
 ### 4. Verify
 
-After connecting, the AI assistant can call `discovery_categories` (no parameters) to verify the connection is working. It should return 9 categories with tool counts.
+After connecting, the AI assistant can call `discovery_categories` (no parameters) to verify the connection is working. It should return 7 categories with tool counts.
 
 See [API.md](API.md#mcp) for the full MCP reference, including tool naming conventions and parameter mapping.
 
@@ -216,11 +193,7 @@ If you have Elixir installed locally (note: EXLA will not compile on Windows):
 iex -S mix
 ```
 
-In another terminal:
-
-```bash
-mix escript.build && ./giulia "hello"
-```
+This starts a standalone daemon (`GIULIA_ROLE` unset) on port 4000.
 
 ## Full Rebuild
 
@@ -250,7 +223,7 @@ Tests run inside Docker using a dedicated compose file with its own ArcadeDB ins
 docker compose -f docker-compose.test.yml run --rm giulia-test
 
 # Run a single test file
-docker compose -f docker-compose.test.yml run --rm giulia-test test/giulia/inference/state_test.exs
+docker compose -f docker-compose.test.yml run --rm giulia-test test/giulia/context/scan_log_test.exs
 
 # Clean up test containers and volumes
 docker compose -f docker-compose.test.yml down -v
@@ -291,14 +264,6 @@ docker compose restart giulia-worker
 ```
 
 ArcadeDB (L3) keeps build history independently of CubDB, so that history survives a cleared cache.
-
-### LM Studio not responding
-
-Applies only to the deprecated local-chat subsystem. If local LLM calls fail:
-
-1. Verify LM Studio is running and a model is loaded.
-2. Check the configured URL: `curl http://localhost:1234/v1/models`
-3. Ensure the `LM_STUDIO_URL` env var in docker-compose.yml points to your host IP (not `localhost`, which resolves to the container itself). Use `host.docker.internal` or your LAN IP.
 
 ### Monitor cannot connect to worker
 

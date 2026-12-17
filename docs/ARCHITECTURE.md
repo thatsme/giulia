@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 243 · v0.3.17 · 2026-12-17
+> **Document version**: Build 248 · v0.3.17 and later unreleased builds · 2026-12-17
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -10,15 +10,15 @@
 
 Giulia is a persistent, local-first code intelligence daemon built in Elixir/OTP.
 It runs as a persistent background daemon inside Docker, exposing an HTTP REST API
-on port 4000. Any client -- Claude Code, a CLI escript, an editor plugin -- talks
-to the daemon over plain HTTP/JSON. The daemon never restarts between terminal
+on port 4000. Any client -- an MCP client, an editor plugin, a script with
+`curl` -- talks to the daemon over plain HTTP/JSON or MCP. The daemon never restarts between terminal
 sessions; it keeps AST caches, property graphs, and embedding vectors warm in
 memory across invocations.
 
 ```
  +-----------+   +-----------+   +----------------+
- | Claude    |   | CLI       |   | Editor Plugin  |
- | Code      |   | (escript) |   | (future)       |
+ | MCP       |   | Scripts   |   | Editor Plugin  |
+ | client    |   | (curl)    |   | (future)       |
  +-----+-----+   +-----+-----+   +-------+--------+
        |               |                 |
        +-------+-------+-----------------+
@@ -29,7 +29,7 @@ memory across invocations.
  +-----------------------------+
  |   giulia-worker  :4000      |
  |   (Bandit + Plug.Router)    |
- |   91 API endpoints          |
+ |   82 API endpoints          |
  |   MCP server (/mcp)         |
  +-----------------------------+
 ```
@@ -59,13 +59,13 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 |  | - Property Graph           |    |   connection to worker    | |
 |  | - Semantic search           |    | - Burst detection         | |
 |  | - EmbeddingServing          |    | - High-frequency runtime  | |
-|  | - Inference engine          |    |   snapshots               | |
-|  | - 91 API endpoints          |    | - Performance profiling   | |
-|  | - MCP server (80 tools)     |    |                           | |
-|  | - CubDB persistence         |    | Skips:                    | |
-|  | - ArcadeDB L3 snapshots     |    |  EmbeddingServing (~90MB) | |
-|  |                             |    |  Inference pools           | |
-|  |                             |    |  SemanticIndex             | |
+|  | - 82 API endpoints          |    |   snapshots               | |
+|  | - MCP server (75 tools)     |    | - Performance profiling   | |
+|  | - CubDB persistence         |    |                           | |
+|  | - ArcadeDB L3 snapshots     |    | Skips:                    | |
+|  |                             |    |  EmbeddingServing (~90MB) | |
+|  |                             |    |  SemanticIndex            | |
+|  |                             |    |  ArcadeDB L3              | |
 |  +-------------+---------------+    +-------------+-------------+ |
 |                |                                  |               |
 |                +---- Erlang Distribution ----------+               |
@@ -82,9 +82,8 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 ```
 
 **Worker** (`giulia-worker`): The primary daemon. Runs all static analysis (AST
-scanning, property graph construction, semantic embeddings) and serves all 92
-API endpoints. Memory limit: 4GB. (A legacy local-chat inference subsystem also
-loads under TIER 3 — deprecated as of v0.3.8, see Section 18 / Document History.)
+scanning, property graph construction, semantic embeddings) and serves all 82
+API endpoints. Memory limit: 4GB.
 
 **Monitor** (`giulia-monitor`): A lightweight observer node. Connects to the worker
 via distributed Erlang on startup (AutoConnect GenServer). Its job is runtime
@@ -92,7 +91,7 @@ introspection: periodic BEAM health snapshots, burst detection (spikes in
 reductions/memory), and performance profiling triggered by bursts. It also
 serves the monitor interface (`/ui`, Phoenix LiveView; Section 16), which reads
 the worker's index over the same connection. It skips
-EmbeddingServing, SemanticIndex, and all Inference children to save approximately
+EmbeddingServing, SemanticIndex and the ArcadeDB L3 children to save approximately
 200MB of RAM. Memory limit: 2GB.
 
 The monitor `depends_on` the worker being healthy (curl health check on :4000 with
@@ -102,10 +101,8 @@ default `giulia_dev`) for authenticated distribution.
 
 ## 3. OTP Supervision Tree
 
-`Giulia.Application.start/2` detects whether it is running in client mode (thin
-HTTP client, empty supervision tree) or daemon mode. In daemon mode, it starts
-children under a single `:one_for_one` supervisor (`Giulia.Supervisor`) in five
-tiers:
+`Giulia.Application.start/2` starts the daemon's children under a single
+`:one_for_one` supervisor (`Giulia.Supervisor`) in four tiers:
 
 ```
 Giulia.Supervisor (:one_for_one)
@@ -118,7 +115,6 @@ Giulia.Supervisor (:one_for_one)
 |   |-- Context.Store (ETS tables for AST data)
 |   |-- Persistence.Store (CubDB lifecycle, one instance per project)
 |   |-- Persistence.Writer (async write-behind, 100ms debounce)
-|   |-- Tools.Registry (auto-discovers tool modules on boot)
 |   |-- Context.Freshness (cached index-vs-disk comparison, owns its ETS table)
 |   |-- Context.Indexer (background AST scanner, Task.async_stream)
 |   |-- Knowledge.Store (libgraph in-memory directed graph)
@@ -131,14 +127,7 @@ Giulia.Supervisor (:one_for_one)
 |   |-- Intelligence.EmbeddingServing (Bumblebee + all-MiniLM-L6-v2)
 |   +-- Intelligence.SemanticIndex (cosine similarity search)
 |
-|-- TIER 3: Inference (DEPRECATED as of v0.3.8; skipped when GIULIA_ROLE=monitor)
-|   |-- Provider.Supervisor (DynamicSupervisor for LLM connections)
-|   |-- Inference.Trace (debug storage for inference runs)
-|   |-- Inference.Events (SSE event broadcaster)
-|   |-- Inference.Approval (interactive consent gate)
-|   +-- Inference.Supervisor (pools with back-pressure)
-|
-|-- TIER 4: Tail (always started)
+|-- TIER 3: Tail (always started)
 |   |-- Monitor.Store (rolling event buffer + SSE pub/sub)
 |   |-- Core.ProjectSupervisor (DynamicSupervisor for per-project contexts)
 |   |-- Core.ContextManager (routes requests to correct ProjectContext)
@@ -148,7 +137,7 @@ Giulia.Supervisor (:one_for_one)
 |   |-- Runtime.AutoConnect (returns :ignore if GIULIA_CONNECT_NODE unset)
 |   +-- Runtime.Monitor (returns :ignore unless GIULIA_ROLE=monitor)
 |
-|-- TIER 5: MCP (only started if GIULIA_MCP_KEY is set and not empty)
+|-- TIER 4: MCP (only started if GIULIA_MCP_KEY is set and not empty)
 |   +-- Giulia.MCP.Server (Anubis StreamableHTTP transport)
 |
 +-- HTTP endpoint (skipped in MIX_ENV=test), port GIULIA_PORT (default 4000)
@@ -158,8 +147,8 @@ Giulia.Supervisor (:one_for_one)
 ```
 
 After the supervisor starts successfully, `Giulia.Monitor.Telemetry.attach/0` hooks
-`:telemetry` handlers for the cognitive flight recording system (7 events across
-the inference pipeline — deprecated subsystem, see Section 18).
+the `:telemetry` handler that records every HTTP request in `Monitor.Store`
+(Section 16).
 
 ### Restart strategy
 
@@ -848,7 +837,7 @@ validation modules used by the API:
 **Canonical LLM integration path.** Giulia is the eyes; the LLM lives in the
 client. External clients (Claude Code, Claude Desktop, or anything speaking
 MCP / REST) call Giulia for read-only data; reasoning happens client-side.
-This supersedes the legacy local-chat inference subsystem (Section 18 / TIER 3).
+Giulia itself calls no language model.
 
 Giulia exposes a native Model Context Protocol (MCP) server alongside the REST API.
 MCP enables AI assistants like Claude Code to discover and call Giulia's tools
@@ -857,7 +846,7 @@ directly as structured tool calls, without constructing HTTP requests.
 | Module | Responsibility |
 |--------|---------------|
 | `MCP.Server` | Anubis MCP server — handles `tools/call`, `tools/list`, `resources/read` |
-| `MCP.ToolSchema` | Auto-generates 80 MCP tool definitions from `@skill` annotations on sub-routers (81 skills minus `GET /api/monitor/stream`, an SSE event stream and so not MCP-compatible) |
+| `MCP.ToolSchema` | Auto-generates 75 MCP tool definitions from `@skill` annotations on sub-routers (76 skills minus `GET /api/monitor/stream`, an SSE event stream and so not MCP-compatible) |
 | `MCP.ResourceProvider` | 5 resource templates (`giulia://projects/`, `giulia://modules/`, `giulia://graph/`, `giulia://skills/`, `giulia://status`) |
 | `Daemon.Plugs.McpAuth` | Bearer token authentication via `GIULIA_MCP_KEY` env var (constant-time comparison) |
 | `Daemon.Plugs.McpForward` | Runtime forwarder to Anubis StreamableHTTP transport (defers init to avoid persistent_term race) |
@@ -935,8 +924,6 @@ Endpoint.ex                     core routes + forward declarations
     +-- forward "/api/plan"         --> Routers.Intelligence  (alias)
     +-- forward "/api/runtime"      --> Routers.Runtime
     +-- forward "/api/search"       --> Routers.Search
-    +-- forward "/api/transaction"  --> Routers.Transaction
-    +-- forward "/api/approval"     --> Routers.Approval
     +-- forward "/api/monitor"      --> Routers.Monitor
     +-- forward "/api/discovery"    --> Routers.Discovery
     +-- forward "/mcp"             --> Plugs.McpForward (MCP protocol)
@@ -968,22 +955,18 @@ Helpers.send_json/3   (REST renders the facade result as JSON / 4xx / 409;
 
 Core routes that remain in Endpoint.ex (not forwarded):
 - `GET /health` -- health check (node name, version)
-- `POST /api/command` -- main chat/command entry point
-- `POST /api/command/stream` -- SSE streaming inference
 - `POST /api/ping` -- lightweight path validation
 - `GET /api/status` -- uptime, active project count
 - `GET /api/projects` -- list active projects
 - `POST /api/init` -- initialize a project context
 - `GET /api/debug/paths` -- path mapping diagnostics
-- `GET /api/agent/last_trace` -- last inference trace
-- `GET /api/approvals` -- pending approval requests
 - `GET /favicon.ico` -- static favicon
 
 
 ## 13. Sub-Router Architecture (Build 94)
 
 Before Build 94, Endpoint.ex was 1,331 lines containing all route handlers. The
-refactoring split it into 9 domain-specific sub-routers, reducing Endpoint
+refactoring split it into domain-specific sub-routers (seven today), reducing Endpoint
 to forwarding declarations plus core route handlers.
 
 Each sub-router uses the `Giulia.Daemon.SkillRouter` macro:
@@ -1024,11 +1007,9 @@ Sub-routers and their domains:
 | /api/intelligence   | Routers.Intelligence   | 6      | Briefing, preflight, architect, validate, report_rules |
 | /api/runtime        | Routers.Runtime        | 16     | BEAM introspection, trace, connect, profiles, ingest, observations |
 | /api/search         | Routers.Search         | 3      | Text search, semantic search, semantic status |
-| /api/transaction    | Routers.Transaction    | 3      | Transactional file operations       |
-| /api/approval       | Routers.Approval       | 2      | Interactive consent gate            |
 | /api/monitor        | Routers.Monitor        | 5      | SSE stream, history, observe start/stop/status |
 | /api/discovery      | Routers.Discovery      | 5      | Skill introspection, search, report rules, client documentation |
-| *(core endpoint)*   | Endpoint               | 11     | health, command, ping, status, projects, init, debug, trace, approvals, favicon |
+| *(core endpoint)*   | Endpoint               | 7      | health, ping, status, projects, init, debug, favicon |
 
 Note: `/api/briefing`, `/api/brief`, and `/api/plan` all forward to
 `Routers.Intelligence` as aliases.
@@ -1407,44 +1388,6 @@ slice-skeptical sanity check (per the empirical-refactor loop in
   by the indexer for project-root detection and as a free-form notes
   surface for human/agent context that doesn't fit any of the above.
 
-### Deprecated subsystem: legacy local-chat inference (v0.3.8+)
-
-Early Giulia (v0.x) shipped a self-hosted inference subsystem — Giulia
-itself ran an internal Observe-Orient-Decide-Act loop, calling out to
-LLM providers (LM Studio, Anthropic, Gemini, Groq, Ollama) and
-dispatching write-tools (`patch_function`, `bulk_replace`,
-`rename_mfa`) behind interactive approval gates. Entry point:
-`POST /api/command` and `POST /api/command/stream`.
-
-That model is **deprecated as of v0.3.8.** Giulia's canonical role is
-the read-only data surface (REST + MCP); the LLM is somebody else's
-problem (Claude Code, Claude Desktop, any MCP/REST client). The
-subsystem still loads and the endpoints still respond — for backwards
-compatibility — but no new work goes there.
-
-**Modules in the deprecation set** (will be removed in v0.4.0):
-
-- `lib/giulia/inference/` — 32 modules (`Inference.Pool`, `Inference.Approval`,
-  `Inference.Events`, `Inference.Trace`, `Inference.Supervisor`,
-  `Inference.ContextBuilder`, `Inference.ToolDispatch`,
-  `Inference.Transaction`, `Inference.Escalation`,
-  `Inference.RenameMFA`, `Inference.BulkReplace`,
-  `Inference.Verification`, …)
-- `lib/giulia/provider/` — 6 LLM provider modules (Anthropic, Gemini,
-  Groq, LM Studio, Ollama, Router)
-- `lib/giulia/tools/{patch_function, bulk_replace, rename_mfa}.ex` —
-  write-tools only ever invoked through the inference dispatcher
-- HTTP endpoints `POST /api/command`, `POST /api/command/stream`,
-  `/api/approval/*`, `/api/transaction/*`
-- MCP tools under `approval_*` and `transaction_*` prefixes
-- Compose env vars `LM_STUDIO_URL`, `ANTHROPIC_API_KEY`,
-  `GROQ_API_KEY`, `GEMINI_API_KEY`
-
-Why deprecated rather than removed today: the cleanup is a half-day
-of cross-cutting work (24 test files, supervision-tree changes,
-endpoint removals, env-var cleanup, CHANGELOG breaking-change entry).
-v0.4.0 cuts it.
-
 
 ## Document History
 
@@ -1454,6 +1397,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Builds 244–248 (unreleased after v0.3.17) | 2026-12-17 | Local-chat subsystem removed: `inference/`, `provider/`, `tools/`, `prompt/`, `structured_output`, the CLI client, their boot children (Tier 3 gone; four tiers), the command, approval and transaction endpoints and the deprecation section of Section 18. Code search, template and test references moved to `Context.SearchCode` and `Knowledge.*`. `Monitor.Telemetry` records HTTP events only (248). Counts: 82 REST endpoints, 76 skills, 75 MCP tools, 7 sub-routers (Sections 1, 2, 3, 10, 12, 13, 18). |
 | Build 243 / v0.3.17 | 2026-12-17 | A burst needs two capture samples above the baseline to produce a profile; the monitor's `profiles_count` counts the saved profiles (Section 6). |
 | Build 242 (unreleased after v0.3.16) | 2026-12-17 | The runtime page shows the running observation's samples and the finished observations; observation samples report reductions per second (Section 16). |
 | Build 240 (unreleased after v0.3.16) | 2026-12-17 | Burst detection waits for six idle samples before it can detect a burst, and a capture ends after 240 samples, then learns its baseline again (Section 6). |
