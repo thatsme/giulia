@@ -139,7 +139,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     html = render_async(view)
 
     assert html =~ ~r/Not indexed|Scan in progress/
-    assert html =~ "class=\"warn\""
+    assert html =~ "class=\"canvas-message warn\""
   end
 
   test "depth 0 shows the focus alone; an out-of-range depth is ignored", ctx do
@@ -242,7 +242,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
 
     {:ok, view, _html} = live(conn, ui(project, nil))
     html = render_async(view)
-    assert html =~ "class=\"warn\""
+    assert html =~ "class=\"canvas-message warn\""
     refute html =~ "Scan completed"
 
     :ok = Indexer.scan(project)

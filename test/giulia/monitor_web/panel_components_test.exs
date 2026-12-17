@@ -27,7 +27,7 @@ defmodule Giulia.MonitorWeb.PanelComponentsTest do
   test "a scan in progress is a passing state" do
     html = graph_panel(%{error: {:not_ready, %{state: :scan_in_progress, reason: "scanning"}}})
 
-    assert html =~ ~r/class="warn">\s*Scan in progress/
+    assert html =~ ~r/class="canvas-message warn">\s*Scan in progress/
   end
 
   test "ready but preparing metrics says the scan completed" do
@@ -43,7 +43,7 @@ defmodule Giulia.MonitorWeb.PanelComponentsTest do
 
   test "a failure is an error; no message without one" do
     assert graph_panel(%{error: {:error, {:not_found, "X"}}}) =~
-             ~r/class="error">\s*X is not in the graph/
+             ~r/class="canvas-message error">\s*X is not in the graph/
 
     refute graph_panel(%{error: nil}) =~ ~r/class="(warn|error)"/
   end

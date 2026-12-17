@@ -79,7 +79,9 @@ a { color: #8ab4f8; }
 
 .canvas { height: 640px; background: #101215; border-radius: 4px; }
 .canvas-wrap { position: relative; }
-.canvas-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #e4e4e7; font-size: 15px; pointer-events: none; }
+.canvas-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 0 24px; text-align: center; color: #e4e4e7; font-size: 15px; pointer-events: none; }
+.canvas-message.warn { color: #f5a623; }
+.canvas-message.error { color: #ff6b6b; }
 
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
 .row input[type=number] { width: 5em; }

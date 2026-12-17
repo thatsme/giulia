@@ -208,10 +208,6 @@ defmodule Giulia.MonitorWeb.PanelComponents do
       <p :if={@left_out > 0} class="warn">
         {@left_out} loaded modules not shown (filters or node cap).
       </p>
-      <p :if={@error && @preparing} class="warn">
-        Scan completed — preparing the graph metrics…
-      </p>
-      <p :if={@error && !@preparing} class={message_class(@error)}>{format_error(@error)}</p>
       <p :if={!@error and @ready_at} class="ok">
         Scan completed at {time(@ready_at)}, graph updated.
       </p>
@@ -219,6 +215,12 @@ defmodule Giulia.MonitorWeb.PanelComponents do
       <div class="canvas-wrap">
         <div id="graph" class="canvas" phx-hook="Graph" phx-update="ignore"></div>
         <div :if={@loading} class="canvas-message">Loading the graph of {@loading}…</div>
+        <div :if={!@loading && @error && @preparing} class="canvas-message warn">
+          Scan completed — preparing the graph metrics…
+        </div>
+        <div :if={!@loading && @error && !@preparing} class={["canvas-message", message_class(@error)]}>
+          {format_error(@error)}
+        </div>
       </div>
     </section>
     """

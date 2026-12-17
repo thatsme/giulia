@@ -16,7 +16,9 @@ showed nothing for tens of seconds, and a second choice made meanwhile
 was redrawn back to the old project, so it had to be made two or three
 times. The project is now shown at once, the previous graph cleared,
 "Loading the graph of …" and "Reading…" shown, and the reads run in the
-background; a result that arrives after another project or a focus was
+background. What leaves the canvas empty (loading, a scan in progress,
+metrics being prepared, an error) is written in the middle of the
+canvas, not as a line above it; a result that arrives after another project or a focus was
 chosen is dropped. The project list is read again on every graph-ready
 notice, so a project scanned while the page is open appears without a
 reload.
