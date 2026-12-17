@@ -181,6 +181,8 @@ Every panel folds to its title on a click of the title.
 
 ![Runtime page observing another BEAM node: its latest sample, trend and hottest processes, with a growing message queue](docs/screenshot/observation_monitor_01.png)
 
+![A finished observation opened on its profile: peak usage, notes and hottest modules of the observed node](docs/screenshot/observation_details_monitor_01.png)
+
 **Storage page** (`/ui/storage`): for the selected project, on demand, the L2 cache check (Merkle tree), L1 against L2, L1 against L3 (ArcadeDB), and the compaction of the L2 cache (confirmed first, optionally pruning old ArcadeDB builds), each with its verdict and full report.
 
 ![Storage page: L2 cache check, L1 against L2 and L3, and L2 compaction](docs/screenshot/storage_monitor_01.png)
