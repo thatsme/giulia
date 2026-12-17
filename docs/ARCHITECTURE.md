@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 248 · v0.3.17 and later unreleased builds · 2026-12-17
+> **Document version**: Build 248 · v0.4.0 · 2026-12-17
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1397,7 +1397,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
-| Builds 244–248 (unreleased after v0.3.17) | 2026-12-17 | Local-chat subsystem removed: `inference/`, `provider/`, `tools/`, `prompt/`, `structured_output`, the CLI client, their boot children (Tier 3 gone; four tiers), the command, approval and transaction endpoints and the deprecation section of Section 18. Code search, template and test references moved to `Context.SearchCode` and `Knowledge.*`. `Monitor.Telemetry` records HTTP events only (248). Counts: 82 REST endpoints, 76 skills, 75 MCP tools, 7 sub-routers (Sections 1, 2, 3, 10, 12, 13, 18). |
+| Builds 244–248 / v0.4.0 | 2026-12-17 | Local-chat subsystem removed: `inference/`, `provider/`, `tools/`, `prompt/`, `structured_output`, the CLI client, their boot children (Tier 3 gone; four tiers), the command, approval and transaction endpoints and the deprecation section of Section 18. Code search, template and test references moved to `Context.SearchCode` and `Knowledge.*`. `Monitor.Telemetry` records HTTP events only (248). Counts: 82 REST endpoints, 76 skills, 75 MCP tools, 7 sub-routers (Sections 1, 2, 3, 10, 12, 13, 18). |
 | Build 243 / v0.3.17 | 2026-12-17 | A burst needs two capture samples above the baseline to produce a profile; the monitor's `profiles_count` counts the saved profiles (Section 6). |
 | Build 242 (unreleased after v0.3.16) | 2026-12-17 | The runtime page shows the running observation's samples and the finished observations; observation samples report reductions per second (Section 16). |
 | Build 240 (unreleased after v0.3.16) | 2026-12-17 | Burst detection waits for six idle samples before it can detect a burst, and a capture ends after 240 samples, then learns its baseline again (Section 6). |

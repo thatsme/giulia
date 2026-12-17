@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 248 · v0.3.17 and later unreleased builds · 2026-12-17
+> **Document version**: Build 248 · v0.4.0 · 2026-12-17
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -53,7 +53,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker.local",
-  "version": "v0.3.17.243",
+  "version": "v0.4.0.248",
   "paths": {
     "in_container": true,
     "mappings": [

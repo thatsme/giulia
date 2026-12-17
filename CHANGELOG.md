@@ -6,6 +6,8 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+## [0.4.0 – Build 248] — 2026-12-17 — Local-chat subsystem removed: command, approval and transaction endpoints, LLM providers and the CLI client; no chat history written into analysed projects
+
 ### Removed — the local-chat subsystem (breaking)
 
 The self-hosted assistant deprecated since v0.3.8 is gone: Giulia's own
