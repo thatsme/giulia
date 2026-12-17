@@ -175,9 +175,15 @@ Every panel folds to its title on a click of the title.
 
 **Runtime page** (`/ui/runtime`): the worker's pulse, alerts, a trend of memory, processes and run queue, and its top processes by reductions, memory or message queue; the burst profiles the monitor records when the worker's activity spikes (peak usage, hot modules); the monitor's connection phase, and an observation of another BEAM node started and stopped from the page. Refreshed every 5 seconds.
 
+![Runtime page: worker pulse, alerts, trends and top processes, burst profiles, connection and observation](docs/screenshot/runtime_monitor_01.png)
+
 **Storage page** (`/ui/storage`): for the selected project, on demand, the L2 cache check (Merkle tree), L1 against L2, L1 against L3 (ArcadeDB), and the compaction of the L2 cache (confirmed first, optionally pruning old ArcadeDB builds), each with its verdict and full report.
 
+![Storage page: L2 cache check, L1 against L2 and L3, and L2 compaction](docs/screenshot/storage_monitor_01.png)
+
 **Config page** (`/ui/config`): the `priv/config/*.json` files, each marked as the shipped default or a local version, with what a change affects. A file is edited as a form built from it (groups with their descriptions, one field per value, lists one item per line) or as JSON text. *Validate* checks the edit against the shape of the shipped default and the file's own loader; *Save locally* writes it to the override folder (`config.local/` by default) and applies it on both containers without a restart: metrics are recomputed in the background where they depend on the file, and for the files that shape the index the page offers to rescan projects. A form save changes only the text of the edited values, so the local file differs from the default by those values alone. *Back to default* removes the local version.
+
+![Config page: the configuration files with what a change affects, and scoring.json edited as a form](docs/screenshot/config_scoring_monitor_01.png)
 
 ## Self-Analysis Demo
 
@@ -220,14 +226,14 @@ Highlights from the Build 146 snapshot:
 
 Tunable behaviour lives in JSON (no recompile). The files in `priv/config/` are the shipped defaults; a file of the same name in the override folder (`GIULIA_CONFIG_DIR`, mounted from `config.local/` by `docker-compose.yml`, ignored by git) takes the default's place. Overrides are edited and applied live from the monitor's Config page, or by hand followed by a daemon restart. Edits to every file except `relevance.json` and `live_reindex.json` invalidate the cached graph and metrics through the CodeDigest envelope, which covers the file in use; `relevance.json` applies at read time and `live_reindex.json` only times refreshes (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 
-- [`priv/config/scoring.json`](priv/config/scoring.json) — heatmap and change_risk scoring constants
-- [`priv/config/dispatch_patterns.json`](priv/config/dispatch_patterns.json) — runtime-dispatch patterns the AST walker can't see
-- [`priv/config/scan_defaults.json`](priv/config/scan_defaults.json) — source roots, enrichment payload roots, ArcadeDB history retention
-- [`priv/config/enrichment_sources.json`](priv/config/enrichment_sources.json) — enrichment source registry + per-tool severity maps
-- [`priv/config/dispatch_invariants.json`](priv/config/dispatch_invariants.json) — project-root markers, OTP/framework implicit functions, known-behaviour callback signatures, Phoenix HTTP verbs *(v0.3.8+)*
-- [`priv/config/relevance.json`](priv/config/relevance.json) — bucket boundaries for `?relevance=high|medium|all` on `dead_code` / `conventions` / `duplicates` *(v0.3.8+)*
-- [`priv/config/otp_checks.json`](priv/config/otp_checks.json) — patterns and thresholds of the OTP process-architecture checks (`otp_risks`)
-- [`priv/config/live_reindex.json`](priv/config/live_reindex.json) — when projects in use are refreshed after their files change
+- [`priv/config/scoring.json`](priv/config/scoring.json) — heatmap and change_risk scoring constants ([form view](docs/screenshot/config_scoring_monitor_01.png))
+- [`priv/config/dispatch_patterns.json`](priv/config/dispatch_patterns.json) — runtime-dispatch patterns the AST walker can't see ([form view](docs/screenshot/config_dispatch_patterns_monitor_01.png))
+- [`priv/config/scan_defaults.json`](priv/config/scan_defaults.json) — source roots, enrichment payload roots, ArcadeDB history retention ([form view](docs/screenshot/config_scan_defaults_monitor_01.png))
+- [`priv/config/enrichment_sources.json`](priv/config/enrichment_sources.json) — enrichment source registry + per-tool severity maps ([form view](docs/screenshot/config_enrichment_sources_monitor_01.png))
+- [`priv/config/dispatch_invariants.json`](priv/config/dispatch_invariants.json) — project-root markers, OTP/framework implicit functions, known-behaviour callback signatures, Phoenix HTTP verbs *(v0.3.8+)* ([form view](docs/screenshot/config_dispatch_invariants_monitor_01.png))
+- [`priv/config/relevance.json`](priv/config/relevance.json) — bucket boundaries for `?relevance=high|medium|all` on `dead_code` / `conventions` / `duplicates` *(v0.3.8+)* ([form view](docs/screenshot/config_relevance_monitor_01.png))
+- [`priv/config/otp_checks.json`](priv/config/otp_checks.json) — patterns and thresholds of the OTP process-architecture checks (`otp_risks`) ([form view](docs/screenshot/config_otp_checks_monitor_01.png))
+- [`priv/config/live_reindex.json`](priv/config/live_reindex.json) — when projects in use are refreshed after their files change ([form view](docs/screenshot/config_live_reindex_monitor_01.png))
 
 ### Deprecated — will be removed in v0.4.0
 
