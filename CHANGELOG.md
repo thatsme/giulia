@@ -42,6 +42,14 @@ opened a capture that never fell back under it. A capture also ends after
 240 samples (2 minutes) whatever the activity, saves its profile and
 learns the baseline again.
 
+A spike that falls back to the baseline with fewer than two capture
+samples above it no longer produces a profile (build 243): a short
+periodic job on the worker, seen in one idle sample, was saved as a
+4-sample profile every few minutes. The monitor's status
+(`profiles_count`, shown on the runtime page) now counts the saved
+profiles; it counted those recorded since the monitor started, so it read
+0 after a restart while the saved profiles were listed.
+
 ## [0.3.16 – Build 238] — 2026-12-16 — Monitor interface at /ui with configuration editing; static monitor pages removed; live re-indexing; facade detection and unused arity variants; scan and compile fixes
 
 ### Removed — the static Logic Monitor and Graph Explorer pages

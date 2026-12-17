@@ -40,13 +40,36 @@ defmodule Giulia.Runtime.CollectorTest do
     state = feed(state, @idle ++ [@spike])
     assert state.mode == :capturing
 
-    {last_ts, last_total} = List.last(capture(1, 1, 6_000_000))
+    {last_ts, last_total} = List.last(capture(1, 2, 6_000_000))
     quiet = for i <- 1..3, do: {last_ts + i * 500, last_total + i * 500_000}
-    state = feed(state, capture(1, 1, 6_000_000) ++ quiet)
+    state = feed(state, capture(1, 2, 6_000_000) ++ quiet)
 
     assert state.mode == :idle
     assert_received {:profile_ready, @node, snapshots}
-    assert Enum.map(snapshots, & &1.ts) == [40_000, 40_500, 41_000, 41_500, 42_000]
+    assert Enum.map(snapshots, & &1.ts) == [40_000, 40_500, 41_000, 41_500, 42_000, 42_500]
+  end
+
+  # Protects the minimum burst: one high idle sample from a short periodic
+  # job, followed by quiet capture samples, used to be saved as a 4-sample
+  # profile every few minutes.
+  test "a spike with fewer than two high capture samples produces no profile",
+       %{state: state} do
+    {last_ts, last_total} = List.last(capture(1, 1, 6_000_000))
+    quiet = for i <- 1..3, do: {last_ts + i * 500, last_total + i * 500_000}
+    state = feed(state, @idle ++ [@spike] ++ capture(1, 1, 6_000_000) ++ quiet)
+
+    assert state.mode == :idle
+    assert state.burst_snapshots == []
+    refute_received {:profile_ready, _, _}
+    assert state.high_samples == 0
+  end
+
+  test "a spike straight back to baseline produces no profile", %{state: state} do
+    quiet = for i <- 1..3, do: {40_000 + i * 500, 65_000_000 + i * 500_000}
+    state = feed(state, @idle ++ [@spike] ++ quiet)
+
+    assert state.mode == :idle
+    refute_received {:profile_ready, _, _}
   end
 
   # Protects the per-second comparison: per sample, a 500 ms capture sample

@@ -109,8 +109,7 @@ defmodule Giulia.Runtime.Monitor do
       state = %{
         phase: :boot,
         source_path: source_path,
-        burst_start: nil,
-        profiles_count: 0
+        burst_start: nil
       }
 
       Logger.info("Monitor: starting boot sequence — scanning #{source_path}")
@@ -135,7 +134,7 @@ defmodule Giulia.Runtime.Monitor do
     reply = %{
       phase: state.phase,
       source_path: state.source_path,
-      profiles_count: state.profiles_count,
+      profiles_count: saved_profiles_count(state.source_path),
       burst_active: state.burst_start != nil
     }
 
@@ -213,11 +212,7 @@ defmodule Giulia.Runtime.Monitor do
 
     Logger.info("Monitor: profile saved. Returning to WATCH phase.")
 
-    {:noreply, %{state |
-      phase: :watch,
-      burst_start: nil,
-      profiles_count: state.profiles_count + 1
-    }}
+    {:noreply, %{state | phase: :watch, burst_start: nil}}
   end
 
   # Catch-all for unexpected messages
@@ -236,6 +231,23 @@ defmodule Giulia.Runtime.Monitor do
 
       {:error, reason} ->
         Logger.error("Monitor: failed to save profile — #{inspect(reason)}")
+    end
+  end
+
+  # The profiles kept in CubDB, which outlive a restart: a count kept in
+  # the state started from 0 at each boot while the saved ones were listed.
+  defp saved_profiles_count(source_path) do
+    case PersistenceStore.get_db(source_path) do
+      {:ok, db} ->
+        db
+        |> CubDB.select(
+          min_key: {:profile, source_path, ""},
+          max_key: {:profile, source_path, "\xFF"}
+        )
+        |> Enum.count()
+
+      {:error, _} ->
+        0
     end
   end
 

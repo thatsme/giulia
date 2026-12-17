@@ -56,6 +56,10 @@ defmodule Giulia.Runtime.Collector do
   # even if activity stays high; the baseline is then learnt again, so a
   # lasting change in the idle level cannot keep a capture open.
   @burst_max_samples 240
+  # A capture that falls back to baseline with fewer capture samples above
+  # it than this is dropped without a profile: the spike was one idle
+  # sample of a short periodic job, not a burst.
+  @burst_min_high_samples 2
 
   # Alert thresholds
   @high_memory_mb 512
@@ -190,6 +194,7 @@ defmodule Giulia.Runtime.Collector do
       mode: :idle,
       baseline_reductions: nil,
       idle_samples: 0,
+      high_samples: 0,
       last_reductions: %{},
       drop_count: 0,
       burst_snapshots: [],
@@ -339,7 +344,7 @@ defmodule Giulia.Runtime.Collector do
         "Collector: burst detected on #{node_ref} — reductions/s #{rate} vs baseline #{baseline}. Switching to capture mode."
       )
 
-      %{state | mode: :capturing, drop_count: 0, burst_snapshots: [snapshot]}
+      %{state | mode: :capturing, drop_count: 0, high_samples: 0, burst_snapshots: [snapshot]}
     else
       state
     end
@@ -348,12 +353,21 @@ defmodule Giulia.Runtime.Collector do
   defp step_burst(%{mode: :capturing} = state, node_ref, snapshot, rate) do
     state = %{state | burst_snapshots: state.burst_snapshots ++ [snapshot]}
 
-    drop_count =
+    {drop_count, high_samples} =
       if rate < state.baseline_reductions * @burst_drop_multiplier,
-        do: state.drop_count + 1,
-        else: 0
+        do: {state.drop_count + 1, state.high_samples},
+        else: {0, state.high_samples + 1}
+
+    state = %{state | drop_count: drop_count, high_samples: high_samples}
 
     cond do
+      drop_count >= @burst_drop_consecutive and high_samples < @burst_min_high_samples ->
+        Logger.info(
+          "Collector: spike on #{node_ref} too short for a burst (#{high_samples} high samples) — no profile."
+        )
+
+        back_to_idle(state)
+
       drop_count >= @burst_drop_consecutive ->
         end_burst(state, node_ref, "activity back to baseline")
 
@@ -361,7 +375,7 @@ defmodule Giulia.Runtime.Collector do
         end_burst(state, node_ref, "capture limit reached")
 
       true ->
-        %{state | drop_count: drop_count}
+        state
     end
   end
 
@@ -374,13 +388,18 @@ defmodule Giulia.Runtime.Collector do
       send(state.profile_callback, {:profile_ready, node_ref, state.burst_snapshots})
     end
 
+    back_to_idle(state)
+  end
+
+  defp back_to_idle(state) do
     %{
       state
       | mode: :idle,
         drop_count: 0,
         burst_snapshots: [],
         baseline_reductions: nil,
-        idle_samples: 0
+        idle_samples: 0,
+        high_samples: 0
     }
   end
 

@@ -88,6 +88,23 @@ defmodule Giulia.Runtime.MonitorTest do
     assert log =~ "ended empty"
   end
 
+  # Protects the count shown beside the listed profiles: it used to be the
+  # profiles recorded since this boot, 0 after a restart while the saved
+  # ones were still listed.
+  test "the status counts the profiles saved for its project", %{project: project, other: other} do
+    {:ok, db} = Giulia.Persistence.Store.get_db(project)
+    state = %{phase: :watch, source_path: project, burst_start: nil}
+
+    assert {:reply, %{profiles_count: 0}, ^state} = Monitor.handle_call(:status, self(), state)
+
+    CubDB.put(db, {:profile, project, "2026-12-17T08:00:00Z"}, %{})
+    CubDB.put(db, {:profile, project, "2026-12-17T08:05:00Z"}, %{})
+    CubDB.put(db, {:profile, other, "2026-12-17T08:10:00Z"}, %{})
+
+    assert {:reply, %{profiles_count: 2, burst_active: false}, _} =
+             Monitor.handle_call(:status, self(), state)
+  end
+
   defp restore_role(nil), do: System.delete_env("GIULIA_ROLE")
   defp restore_role(role), do: System.put_env("GIULIA_ROLE", role)
 
