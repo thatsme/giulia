@@ -41,6 +41,11 @@ codebase. An answer is worth acting on only if it has four properties:
 | Toolchain alignment | 221 | The project's declared Elixir/OTP versions (`mix.exs`, `.tool-versions`, `mise.toml`) compared with the daemon's: `toolchain` in the index status, a note in `undefined_calls` on mismatch |
 | Live re-indexing | 210–214 | Race-free change detection (210); answers from one consistent index (212); background refresh of an indexed project, no 409 (213); projects in use refreshed once their files stop changing (214) |
 | Monitor interface | 222–243 | Phoenix LiveView at `/ui` on the monitor node: graph page (status with scan history, graph around a focus module with filters, module details, analyses, supervision tree), requests, runtime (worker health, burst profiles, observation of another node), storage checks and compaction, configuration edited as local overrides. Replaced the static pages `/api/monitor` and `/api/monitor/graph` (removed in 238) |
+| Non-blocking index freshness | 251 | An expired freshness report is answered while a new check runs in the background; requests without a report share one check; the live re-index poller's walk updates the report |
+| Embeddings restored at startup | 252 | Warm restore loads the cached embedding vectors, so semantic search, `duplicates` and `style_oracle` answer after a restart without a scan |
+| Dead-code accuracy for Phoenix code | 253 | Calls in inline `~H` templates, `as:` aliases, calls through imports (explicit and injected by `use`), `embed_templates` folders, function plugs, `__using__` and `__before_compile__`. On Giulia 125 → 54 reported functions, on a Phoenix application 47 → 43, none added |
+| Sobelow enrichment | 254 | `mix sobelow --format json` findings attached to functions (severity from confidence) |
+| Coverage enrichment | 255 | ExCoveralls JSON: `uncovered` and `partially_covered` findings per function, with line counts |
 
 ---
 
