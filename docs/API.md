@@ -615,13 +615,13 @@ When fewer builds exist than the retention window, `pruned.pruned` is `0` and th
 
 ### POST /api/index/enrichment
 
-Ingest output from external Elixir tools (Credo, Dialyzer, …) and attach findings to graph vertices. Replaces all prior findings for the `(tool, project)` pair atomically — re-running an ingest is idempotent. Findings persist across source rescans (decoupled lifecycle: tool ingest cadence is typically per-PR, source scan cadence is per-edit).
+Ingest output from external Elixir tools (Credo, Dialyzer, Sobelow, …) and attach findings to graph vertices. Replaces all prior findings for the `(tool, project)` pair atomically — re-running an ingest is idempotent. Findings persist across source rescans (decoupled lifecycle: tool ingest cadence is typically per-PR, source scan cadence is per-edit).
 
 **Parameters (JSON body):**
 
 | Field          | Required | Description                                                                                              |
 |----------------|----------|----------------------------------------------------------------------------------------------------------|
-| `tool`         | Yes      | Tool name as registered in `priv/config/enrichment_sources.json` (e.g., `"credo"`, `"dialyzer"`)         |
+| `tool`         | Yes      | Tool name as registered in `priv/config/enrichment_sources.json` (`"credo"`, `"dialyzer"`, `"sobelow"`)  |
 | `project`      | Yes      | Host-side project path                                                                                   |
 | `payload_path` | Yes      | Absolute or project-relative path to the tool's JSON output. Must fall under one of `enrichment_payload_roots` from `scan_defaults.json` (rejects with HTTP 422 otherwise — prevents arbitrary file read) |
 
@@ -633,6 +633,14 @@ curl -X POST http://localhost:4000/api/index/enrichment \
   -H "Content-Type: application/json" \
   -d '{"tool": "credo", "project": "/projects/Giulia", "payload_path": "/tmp/credo.json"}'
 ```
+
+Payload formats per tool:
+
+| Tool | Command | Severity |
+|---|---|---|
+| `credo` | `mix credo --format json` | Credo category, mapped in `enrichment_sources.json` |
+| `dialyzer` | `mix dialyzer --format short` | Warning name (47 dialyxir names) |
+| `sobelow` | `mix sobelow --format json` | Confidence group: high → error, medium → warning, low → info. The check is the finding type's prefix (`Misc.BinToTerm`, `SQL.Query`); a finding in a configuration file or without a line attaches to a module |
 
 **Response:**
 
@@ -3047,7 +3055,7 @@ curl -X POST http://localhost:4000/api/plan/validate \
 
 ### GET /api/intelligence/enrichments
 
-Drill-down query for external-tool enrichment findings (Credo, Dialyzer, …) attached to a specific function MFA or module. Uncapped — returns the full set of findings for the requested target. Used by agents that need full context for a specific decision; the consumer surfaces (`/api/knowledge/dead_code`, `POST /api/knowledge/pre_impact_check`) inline a capped subset.
+Drill-down query for external-tool enrichment findings (Credo, Dialyzer, Sobelow, …) attached to a specific function MFA or module. Uncapped — returns the full set of findings for the requested target. Used by agents that need full context for a specific decision; the consumer surfaces (`/api/knowledge/dead_code`, `POST /api/knowledge/pre_impact_check`) inline a capped subset.
 
 **Parameters (query string):**
 

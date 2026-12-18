@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 253 · v0.4.0 · 2026-12-18
+> **Document version**: Build 254 · v0.4.0 · 2026-12-18
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -259,7 +259,7 @@ On-disk key-value store for surviving restarts without re-scanning.
 
 - **Code-digest envelope**: graph and metrics are persisted wrapped in a
   `%{digest: <12-char hex>, payload: <data>}` envelope. The digest is
-  computed by `Knowledge.CodeDigest` from the BEAM md5 of twelve code-tier
+  computed by `Knowledge.CodeDigest` from the BEAM md5 of fourteen code-tier
   modules (the graph/metric tier — `Builder`, `Metrics`, `Behaviours`,
   `DispatchPatterns`, `DeadCodeClassifier`, `TemplateReferences`,
   `ModuleImports` — plus the enrichment tier) and the content md5 of six config files (`scoring.json`,
@@ -377,7 +377,7 @@ without recompilation:
 | `scoring.json` | `Knowledge.ScoringConfig` | Heatmap weights/normalization/zones, change_risk weights, god_modules weights, unprotected_hubs thresholds |
 | `dispatch_patterns.json` | `Knowledge.DispatchPatterns` | Runtime-dispatch patterns the AST walker can't see (Mix Release shell overlays, ExMachina factories, the Phoenix-style `__using__/apply` idiom) |
 | `scan_defaults.json` | `Context.ScanConfig` | Universal source-root list for Mix projects (`lib`, `test`, `test/support`, `test/test_helper.exs`), unioned with the project's own `elixirc_paths`; allowed roots for enrichment payloads; ArcadeDB history retention |
-| `enrichment_sources.json` | `Enrichment.Registry` | Registered enrichment sources: parser module and per-source severity map (Credo categories, the 47 Dialyzer warning names) |
+| `enrichment_sources.json` | `Enrichment.Registry` | Registered enrichment sources: parser module and per-source severity map (Credo categories, the 47 Dialyzer warning names, Sobelow confidence groups) |
 | `otp_checks.json` | `Config.OtpChecks` | MFA patterns and thresholds of the OTP process-architecture checks (`GET /api/knowledge/otp_risks`): blocking calls in `init/1`, missing catch-all `handle_info/2`, synchronous call chains, singleton bottlenecks, `:one_for_all` use |
 | `dispatch_invariants.json` | `Config.DispatchInvariants` | Project-root markers, OTP/framework implicit functions, known external behaviour callback signatures, Phoenix HTTP verbs (v0.3.8+) |
 | `relevance.json` | `Config.Relevance` | Bucket boundaries for `?relevance=high\|medium\|all` on `dead_code` / `conventions` / `duplicates` (v0.3.8+) |
@@ -624,9 +624,10 @@ Performance profiling           function-level trace during burst window
 
 ## 7. External Tool Enrichment
 
-Two sources ship today: **Credo** (JSON, 5-entry severity map) and
+Three sources ship today: **Credo** (JSON, 5-entry severity map),
 **Dialyzer** (text, 47-entry severity map covering dialyxir's full warning
-catalogue). Adding a new source = parser module + JSON entry; no core
+catalogue) and **Sobelow** (JSON, security findings; severity from the
+confidence group). Adding a new source = parser module + JSON entry; no core
 changes.
 
 ```
@@ -635,6 +636,7 @@ External tool (Credo, Dialyzer, ...)
     | mix credo --format json > /tmp/credo.json
     | ~/.mix/escripts/credo --format json --working-dir . > ...    (escript form)
     | mix dialyzer --format short > /tmp/dialyzer.out
+    | mix sobelow --format json > tmp/sobelow.json
     v
 POST /api/index/enrichment        validates payload_path against allowlist
     |                              (priv/config/scan_defaults.json
@@ -643,7 +645,7 @@ POST /api/index/enrichment        validates payload_path against allowlist
 Giulia.Enrichment.Ingest          dispatches to source module via Registry
     |
     v
-Giulia.Enrichment.Sources.{Credo,Dialyzer,...}
+Giulia.Enrichment.Sources.{Credo,Dialyzer,Sobelow,...}
     |                              parse tool output into normalized
     |                              finding/0 records. Three-path arity-
     |                              resolution waterfall (same shape across
@@ -712,6 +714,8 @@ Knowledge.Metrics.dead_code       attaches :enrichments per dead entry via
 | `Enrichment.Registry` | Loads `priv/config/enrichment_sources.json`, caches in `:persistent_term`. Exposes `sources/0`, `fetch_source/1`, `config_for/1`, `severity_for/2` (translates tool-emitted category/check string into canonical severity using per-source `severity_map`) |
 | `Enrichment.Sources.Credo` | JSON parser; 5-entry severity map; three-path arity resolution |
 | `Enrichment.Sources.Dialyzer` | Text parser for `--format short`; 47-entry severity map covering dialyxir's full catalogue; same three-path resolution |
+| `Enrichment.Sources.Sobelow` | JSON parser for `mix sobelow --format json`; check from the finding type, severity from the confidence group (`high_confidence` error, `medium_confidence` warning, `low_confidence` info); location through `Enrichment.FunctionIndex` |
+| `Enrichment.FunctionIndex` | `file:line` to function for sources that report locations: a function's range runs from its first line to the line before the next function of the file (the index has no end lines); otherwise the file's module, flagged ambiguous when functions of different names cover the line |
 | `Enrichment.Writer` | Replace-on-ingest CubDB writes, provenance stamping, sentinel marker |
 | `Enrichment.Reader` | Per-MFA / per-module lookups with never-ingested vs no-findings distinction |
 | `Enrichment.Ingest` | Orchestrator; emits `[:giulia, :enrichment, :ingest \| :parse_error \| :read]` telemetry |
@@ -1432,6 +1436,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 254 (unreleased after v0.4.0) | 2026-12-18 | Sobelow enrichment source and `Enrichment.FunctionIndex`; fourteen code-tier modules in the digest (Sections 4, 7). |
 | Build 253 (unreleased after v0.4.0) | 2026-12-18 | Dead-code detection counts calls in inline `~H` templates, `as:` aliases, calls through imports (`Knowledge.ModuleImports`, explicit and `use`-injected), function plugs, `__using__` and `__before_compile__`; `.heex` templates bound by the `embed_templates` folder convention; twelve code-tier modules in the digest (Sections 4, 8, 18). |
 | Build 252 (unreleased after v0.4.0) | 2026-12-18 | Warm restore also restores the cached embedding vectors (Section 4, WarmRestore). |
 | Build 251 (unreleased after v0.4.0) | 2026-12-18 | Index freshness: an expired report is answered while a new check runs in the background, requests without a report share one check, and the live re-index poller's check updates the report (Section 6, Index Freshness). |

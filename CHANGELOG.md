@@ -6,6 +6,20 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — Sobelow security findings as an enrichment source (build 254)
+
+`POST /api/index/enrichment` (and the MCP `index_enrichment` tool) accepts
+`"tool": "sobelow"` with the output of `mix sobelow --format json`. Each
+finding keeps its check (`Misc.BinToTerm`, `SQL.Query`, `XSS.Raw`, ...)
+and its variable or pipeline in the message; the confidence group sets the
+severity (high → error, medium → warning, low → info, in
+`priv/config/enrichment_sources.json`). A finding is attached to the
+function whose lines contain it, otherwise to the file's module (a
+configuration file, a finding without a line). The findings appear with
+the Credo and Dialyzer ones in `pre_impact_check`, `dead_code` and
+`GET /api/intelligence/enrichments`. The code digest changes, so cached
+metrics are recomputed once.
+
 ### Fixed — dead code reported functions that are used (build 253)
 
 `GET /api/knowledge/dead_code` (and the MCP tool) reported as dead

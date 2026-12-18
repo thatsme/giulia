@@ -50,7 +50,7 @@ The files in `priv/config/` are the shipped defaults; in the containers they are
 
 ### Cache invalidation contract
 
-`Knowledge.CodeDigest` hashes the **content** of every config file in the table above **except `relevance.json` and `live_reindex.json`** — six files: the three documented here plus `enrichment_sources.json`, `dispatch_invariants.json` and `otp_checks.json` — alongside the BEAM md5s of twelve code-tier modules. The persisted L2 caches (graph + metrics) are tagged with the digest at write time. On daemon startup, warm-restore compares stored vs current digest:
+`Knowledge.CodeDigest` hashes the **content** of every config file in the table above **except `relevance.json` and `live_reindex.json`** — six files: the three documented here plus `enrichment_sources.json`, `dispatch_invariants.json` and `otp_checks.json` — alongside the BEAM md5s of fourteen code-tier modules. The persisted L2 caches (graph + metrics) are tagged with the digest at write time. On daemon startup, warm-restore compares stored vs current digest:
 
 - Match → load cache as-is
 - Mismatch → log `"Code digest changed (X -> Y) — invalidating … cache"` and drop the cached graph and metrics. The project stays out of memory until a request needs it; that request starts a non-forced scan, which restores the cached ASTs and rebuilds the graph and metrics
@@ -372,7 +372,7 @@ Allowlist of directories from which `POST /api/index/enrichment` will accept a `
 |---|---|---|
 | `/tmp` | Absolute | Universal scratch dir for CI artifacts |
 | `/var/tmp` | Absolute | Persistent scratch on Linux |
-| `tmp` | Project-relative | Phoenix / Mix convention; Credo + Dialyzer often write here |
+| `tmp` | Project-relative | Phoenix / Mix convention; Credo, Dialyzer and Sobelow reports are often written here |
 | `_build` | Project-relative | Compile output; PLT files for Dialyzer live here |
 
 Project-relative entries are resolved against the caller's `project` value before the validation runs. Symlink resolution is intentionally NOT performed — the allowlist applies to the raw caller-supplied path, so a malicious symlink in `/tmp` cannot smuggle in `/etc/passwd`.

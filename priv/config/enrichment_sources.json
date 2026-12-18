@@ -68,6 +68,17 @@
         "unknown_type": "info"
       },
       "default_severity": "warning"
+    },
+    {
+      "tool": "sobelow",
+      "module": "Giulia.Enrichment.Sources.Sobelow",
+      "$severity_note": "Keys are Sobelow's confidence groups in `mix sobelow --format json`. Confidence is how sure Sobelow is that the pattern is exploitable, so it sets the severity; the check name (SQL.Query, XSS.Raw, Misc.BinToTerm, ...) stays in the finding.",
+      "severity_map": {
+        "high_confidence": "error",
+        "medium_confidence": "warning",
+        "low_confidence": "info"
+      },
+      "default_severity": "warning"
     }
   ]
 }

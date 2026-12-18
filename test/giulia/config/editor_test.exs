@@ -170,10 +170,14 @@ defmodule Giulia.Config.EditorTest do
     end
 
     test "an element of a list of objects must be an object" do
+      sources = "enrichment_sources.json" |> default_text() |> Jason.decode!() |> Map.get("sources")
+
       text =
         edit_json("enrichment_sources.json", &Map.update!(&1, "sources", fn s -> s ++ [7] end))
 
-      assert {:error, {:invalid, "/sources[2]: must be an object, got a number"}} =
+      message = "/sources[#{length(sources)}]: must be an object, got a number"
+
+      assert {:error, {:invalid, ^message}} =
                Editor.validate("enrichment_sources.json", text)
     end
 
