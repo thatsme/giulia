@@ -24,14 +24,22 @@ defmodule Giulia.Context.Freshness do
   `@racy_margin_s` seconds also covers a small clock difference between
   the host that writes the files and the container that reads them.
 
-  A check walks the source folders and stats every file (about a quarter
-  of a second for 400 files on a host-mounted folder), so its result is
-  cached per project for `@ttl_ms` and dropped when a scan of the project
-  completes (`invalidate/1`). A project that is not indexed, or is being
-  scanned, has no report.
+  A check walks the source folders and stats every file. On a folder
+  shared from the host into a container each stat can cost milliseconds
+  (5–13 s for about 330 files on a Windows host), so a request never waits
+  for a check it could avoid: the report is cached per project, and one
+  older than `@ttl_ms` is still answered while a new check runs in the
+  background. Only a project with no report for its current index (never
+  checked, or a scan of it completed: `invalidate/1`) waits, and requests
+  that arrive meanwhile wait for the same check. The live re-index poller
+  (`Giulia.Context.LiveReindex`) refreshes the cached report with each of
+  its own checks (`changes_with_report/1`). A project that is not
+  indexed, or is being scanned, has no report.
   """
 
   use GenServer
+
+  require Logger
 
   @table :giulia_index_freshness
   @ttl_ms 15_000
@@ -52,22 +60,41 @@ defmodule Giulia.Context.Freshness do
   def start_link(_opts), do: GenServer.start_link(__MODULE__, [], name: __MODULE__)
 
   @doc """
-  The freshness report of an indexed project, from the cache when it is
-  younger than #{div(@ttl_ms, 1000)} s; `nil` when the project is not
-  indexed or a scan of it is running.
+  The freshness report of an indexed project. The cached report of its
+  current index is answered at once; when it is older than
+  #{div(@ttl_ms, 1000)} s a new check starts in the background. Without
+  one the caller waits for a check. `nil` when the project is not indexed,
+  a scan of it is running, or the check failed.
   """
   @spec report(String.t() | nil) :: report() | nil
   def report(project_path) when is_binary(project_path) and project_path != "" do
-    case Giulia.Context.Indexer.status(project_path) do
-      %{status: :idle, file_count: n} = status when n > 0 ->
-        Map.put(cached_report(project_path), :refreshing, Map.get(status, :refreshing) != nil)
-
-      _ ->
-        nil
+    with %{status: :idle, file_count: n} = status when n > 0 <-
+           Giulia.Context.Indexer.status(project_path),
+         %{} = report <- current_report(project_path) do
+      Map.put(report, :refreshing, Map.get(status, :refreshing) != nil)
+    else
+      _ -> nil
     end
   end
 
   def report(_project_path), do: nil
+
+  @doc """
+  `changes/1`, uncached, also stored as the project's cached report (as
+  long as the index did not change during the check). For a caller that
+  walks the files anyway, so the next request is answered from its walk.
+  """
+  @spec changes_with_report(String.t()) :: %{
+          changed: [String.t()],
+          added: [String.t()],
+          deleted: [String.t()]
+        }
+  def changes_with_report(project_path) do
+    generation = Giulia.Context.Generation.current(project_path)
+    changes = changes(project_path)
+    store(project_path, generation, to_report(project_path, changes))
+    changes
+  end
 
   @doc "Drop the cached report of a project (a scan of it completed)."
   @spec invalidate(String.t()) :: :ok
@@ -87,10 +114,10 @@ defmodule Giulia.Context.Freshness do
           [String.t()],
           (String.t() -> {term(), binary() | nil, integer() | nil})
         ) :: report()
-  def check(project_path, indexed, stored) do
-    %{changed: changed, added: added, deleted: deleted} =
-      changes(project_path, indexed, stored)
+  def check(project_path, indexed, stored),
+    do: to_report(project_path, changes(project_path, indexed, stored))
 
+  defp to_report(project_path, %{changed: changed, added: added, deleted: deleted}) do
     stale = changed ++ added ++ deleted
 
     %{
@@ -143,28 +170,89 @@ defmodule Giulia.Context.Freshness do
   @impl true
   def init(_) do
     :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
-    {:ok, nil}
+    # project_path => %{ref: task ref, waiters: [GenServer.from()]}
+    {:ok, %{running: %{}}}
+  end
+
+  @impl true
+  def handle_call({:await, project_path}, from, state),
+    do: {:noreply, start_check(state, project_path, [from])}
+
+  @impl true
+  def handle_cast({:check, project_path}, state),
+    do: {:noreply, start_check(state, project_path, [])}
+
+  @impl true
+  def handle_info({ref, report}, state) when is_reference(ref) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, finish_check(state, ref, report)}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, reason}, state) do
+    Logger.warning("[Freshness] check failed: #{inspect(reason)}")
+    {:noreply, finish_check(state, ref, nil)}
+  end
+
+  # One check per project at a time: a request that needs a report while
+  # one runs waits for that check instead of walking the files again.
+  defp start_check(state, project_path, waiters) do
+    case state.running do
+      %{^project_path => running} ->
+        put_in(state.running[project_path], %{running | waiters: waiters ++ running.waiters})
+
+      _ ->
+        task =
+          Task.Supervisor.async_nolink(Giulia.TaskSupervisor, fn -> run_check(project_path) end)
+
+        put_in(state.running[project_path], %{ref: task.ref, waiters: waiters})
+    end
+  end
+
+  defp finish_check(state, ref, report) do
+    case Enum.find(state.running, fn {_project, running} -> running.ref == ref end) do
+      {project_path, %{waiters: waiters}} ->
+        Enum.each(waiters, &GenServer.reply(&1, report))
+        %{state | running: Map.delete(state.running, project_path)}
+
+      nil ->
+        state
+    end
+  end
+
+  defp run_check(project_path) do
+    generation = Giulia.Context.Generation.current(project_path)
+    report = check(project_path, indexed_paths(project_path), stored_lookup(project_path))
+    store(project_path, generation, report)
+    report
   end
 
   # A report describes one index generation (Giulia.Context.Generation):
   # it is served only while that generation is current, and a report whose
   # check overlapped a change of the index is returned but not cached.
-  defp cached_report(project_path) do
-    now = System.monotonic_time(:millisecond)
+  defp current_report(project_path) do
     generation = Giulia.Context.Generation.current(project_path)
 
     case :ets.lookup(@table, project_path) do
-      [{_, at, report, ^generation}] when now - at < @ttl_ms ->
+      [{_, at, report, ^generation}] ->
+        if System.monotonic_time(:millisecond) - at >= @ttl_ms,
+          do: GenServer.cast(__MODULE__, {:check, project_path})
+
         report
 
       _ ->
-        report = check(project_path, indexed_paths(project_path), stored_lookup(project_path))
-
-        if Giulia.Context.Generation.stable?(project_path, generation),
-          do: :ets.insert(@table, {project_path, now, report, generation})
-
-        report
+        GenServer.call(__MODULE__, {:await, project_path}, :infinity)
     end
+  end
+
+  defp store(project_path, generation, report) do
+    if Giulia.Context.Generation.stable?(project_path, generation) do
+      :ets.insert(
+        @table,
+        {project_path, System.monotonic_time(:millisecond), report, generation}
+      )
+    end
+
+    :ok
   end
 
   defp indexed_paths(project_path),

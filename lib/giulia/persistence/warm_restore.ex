@@ -74,6 +74,10 @@ defmodule Giulia.Persistence.WarmRestore do
           # Metrics are best-effort — a restore_graph success with
           # no metrics cache is a valid state (older snapshots).
           _ = Loader.restore_metrics(project)
+          # Embeddings too (semantic search, duplicates, style oracle): a
+          # project with no changed files gets no scan, so nothing would
+          # compute them again. A scan of changed files embeds the project.
+          _ = Loader.restore_embeddings(project)
           Logger.info("[WarmRestore] Restored graph for #{project}")
           # The ASTs are in L1 before the project is reported ready: an
           # AST-backed answer (or the freshness check) in between would

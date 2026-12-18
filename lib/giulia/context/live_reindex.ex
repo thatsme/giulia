@@ -9,8 +9,10 @@ defmodule Giulia.Context.LiveReindex do
   request or MCP tool call within `active_minutes` (`touch/1`). Every
   `poll_seconds`, for each active project that is indexed, idle and not
   being refreshed, it computes the files behind the index with the uncached
-  `Giulia.Context.Freshness.changes/1` and a signature of them (each path
-  with its modification time and size). A refresh is requested from the
+  `Giulia.Context.Freshness.changes_with_report/1` (which also stores the
+  result as the project's freshness report, so requests are answered from
+  this walk) and a signature of them (each path with its modification time
+  and size). A refresh is requested from the
   Indexer when the signature is non-empty and identical over `quiet_polls`
   consecutive polls: a save burst, a checkout or a formatter run is one
   refresh. The Indexer decides (one scan or refresh per project), so this
@@ -161,7 +163,7 @@ defmodule Giulia.Context.LiveReindex do
   end
 
   defp check(project_path, state) do
-    signature = signature(Freshness.changes(project_path))
+    signature = signature(Freshness.changes_with_report(project_path))
 
     case step(
            signature,

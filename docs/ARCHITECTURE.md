@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 249 · v0.4.0 · 2026-12-17
+> **Document version**: Build 252 · v0.4.0 · 2026-12-18
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -237,7 +237,8 @@ On-disk key-value store for surviving restarts without re-scanning.
 - **WarmRestore**: `Persistence.WarmRestore` is the startup driver. On boot it
   walks `/projects/*` (and `GIULIA_PROJECTS_PATH` if set) for directories
   containing the role-specific cache layout. For each project whose graph
-  restores, it restores the metric caches and loads the cached ASTs of unchanged
+  restores, it restores the metric caches and the embedding vectors and loads
+  the cached ASTs of unchanged
   files into L1, and only then reports the project ready to the Indexer, so no
   AST-backed answer reads an empty index. If files changed, it then requests a
   non-forced scan with the list of changed files (`Indexer.scan/2`,
@@ -519,9 +520,13 @@ it with the files on disk:
 - **added** — a file the scan would index that is not in the index;
 - **deleted** — an indexed file that no longer exists.
 
-A check walks the scan roots and stats every file (about 250 ms for 400 files
-on a host-mounted folder), so the result is cached per project for 15 seconds
-and dropped when a scan of the project completes. It is reported as
+A check walks the scan roots and stats every file. On a folder shared from
+the host into a container a stat can cost milliseconds (5–13 s for about 330
+files on a Windows host), so no request waits for a check it can avoid: the
+result is cached per project, a report older than 15 seconds is still
+answered while a new check runs in the background, and the requests that
+find no report for the current index (never checked, or dropped when a scan
+of the project completed) wait for one shared check. It is reported as
 `freshness` in `GET /api/index/status`, as the `x-giulia-index-stale` header on
 REST responses for the project, and in `_meta` on MCP tool results. The index
 is refreshed in the background (see Refresh above): on request
@@ -534,8 +539,10 @@ every platform, so `Context.LiveReindex` polls. A project is *active* while it
 has been named by a REST request or MCP tool call within `active_minutes`
 (recorded in an ETS table on every such request). Every `poll_seconds`, for
 each active project that is indexed, idle and not being refreshed, it computes
-the files behind the index with the uncached `Freshness.changes/1` (never the
-15-second report cache) and a signature of them (path, modification time,
+the files behind the index with an uncached check
+(`Freshness.changes_with_report/1`, which also stores the result as the
+project's report, so requests are answered from the poller's walk) and a
+signature of them (path, modification time,
 size). When the signature is non-empty and identical over `quiet_polls`
 consecutive polls, it asks the Indexer for a refresh, so a save burst, a
 checkout or a formatter run is one refresh. It never asks twice for the same
@@ -1404,6 +1411,8 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 252 (unreleased after v0.4.0) | 2026-12-18 | Warm restore also restores the cached embedding vectors (Section 4, WarmRestore). |
+| Build 251 (unreleased after v0.4.0) | 2026-12-18 | Index freshness: an expired report is answered while a new check runs in the background, requests without a report share one check, and the live re-index poller's check updates the report (Section 6, Index Freshness). |
 | Build 249 / v0.4.0 | 2026-12-17 | Monitor graph page: a chosen project is shown at once with a loading message and read in the background, a stale read is dropped, and graph-ready notices refresh the project list (Section 16). |
 | Builds 244–248 (v0.4.0) | 2026-12-17 | Local-chat subsystem removed: `inference/`, `provider/`, `tools/`, `prompt/`, `structured_output`, the CLI client, their boot children (Tier 3 gone; four tiers), the command, approval and transaction endpoints and the deprecation section of Section 18. Code search, template and test references moved to `Context.SearchCode` and `Knowledge.*`. `Monitor.Telemetry` records HTTP events only (248). Counts: 82 REST endpoints, 76 skills, 75 MCP tools, 7 sub-routers (Sections 1, 2, 3, 10, 12, 13, 18). |
 | Build 243 / v0.3.17 | 2026-12-17 | A burst needs two capture samples above the baseline to produce a profile; the monitor's `profiles_count` counts the saved profiles (Section 6). |

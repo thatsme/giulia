@@ -175,6 +175,53 @@ defmodule Giulia.Context.FreshnessTest do
       assert %{stale: 0} = Freshness.report(project)
     end
 
+    # Protects: requests that arrive while a project has no report wait for
+    # one check, not one walk of the files each.
+    test "concurrent requests without a report share one check", %{project: project} do
+      scan!(project)
+      Freshness.invalidate(project)
+
+      checked =
+        1..8
+        |> Enum.map(fn _ -> Task.async(fn -> Freshness.report(project).checked_at end) end)
+        |> Task.await_many(30_000)
+        |> Enum.uniq()
+
+      assert [%DateTime{}] = checked
+    end
+
+    # Protects: the poller's walk is stored as the report, so the next
+    # request is answered from it instead of walking the files again.
+    test "changes_with_report stores the report", %{project: project, a: a} do
+      scan!(project)
+      File.write!(a, "defmodule Fresh.A do\n  def w, do: 4\nend\n")
+      later_mtime(a)
+      Freshness.invalidate(project)
+
+      assert %{changed: [^a], added: [], deleted: []} = Freshness.changes_with_report(project)
+
+      File.write!(Path.join(project, "lib/c.ex"), "defmodule Fresh.C do\nend\n")
+      assert %{stale: 1, changed: 1, added: 0} = Freshness.report(project)
+    end
+
+    # Protects: a request never waits for a check its project's cached
+    # report can answer; an expired report is answered and replaced in the
+    # background. Waits out the 15 s cache lifetime.
+    @tag timeout: 60_000
+    test "an expired report is answered at once and renewed in the background",
+         %{project: project} do
+      scan!(project)
+      %{checked_at: first} = Freshness.report(project)
+
+      File.write!(Path.join(project, "lib/c.ex"), "defmodule Fresh.C do\nend\n")
+      Process.sleep(15_100)
+
+      assert %{stale: 0, checked_at: ^first} = Freshness.report(project)
+
+      assert :ok =
+               wait_until(fn -> match?(%{stale: 1, added: 1}, Freshness.report(project)) end)
+    end
+
     test "status_with_cache carries the report", %{project: project} do
       scan!(project)
       assert %{freshness: %{stale: 0}} = Indexer.status_with_cache(project)

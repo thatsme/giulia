@@ -103,6 +103,23 @@ defmodule Giulia.Persistence.WarmRestoreTest do
                "without this the 409 not_indexed gate from 075816a hides warm-restored projects"
     end
 
+    # Protects: semantic search, duplicates and style_oracle answered empty
+    # after a restart until a forced scan, because the restore left the
+    # cached embedding vectors in L2.
+    test "restores the cached embeddings", %{project: project} do
+      seed_l2!(project)
+      entry = %{id: "Alpha", vector: <<0.5::float-32-little>>, metadata: %{module: "Alpha"}}
+      {:ok, db} = Store.get_db(project)
+      CubDB.put(db, {:embedding, :module}, [entry])
+
+      on_exit(fn -> :ets.delete(ContextStore, {:embedding, :module, project}) end)
+
+      assert ContextStore.get_embeddings(project, :module) == :error
+      assert WarmRestore.run_for([project]) == [project]
+      assert ContextStore.get_embeddings(project, :module) == {:ok, [entry]}
+      assert ContextStore.get_embeddings(project, :function) == :error
+    end
+
     test "returns empty list for projects with no L2 state", %{project: project} do
       # No seed — L2 is empty for this project.
       assert WarmRestore.run_for([project]) == []

@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 249 · v0.4.0 · 2026-12-17
+> **Document version**: Build 251 · v0.4.0 · 2026-12-18
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -4413,7 +4413,10 @@ compares the index with the files on disk and reports the difference:
 | `refreshing` | `true` while a refresh of the project runs. |
 
 The comparison walks the project's scan roots, so it is cached per
-project for 15 seconds and dropped when a scan of the project completes.
+project and dropped when a scan of the project completes. A report older
+than 15 seconds is still returned while a new comparison runs in the
+background, so `checked_at` can be a few seconds behind the request; only
+a project with no report for its current index waits for one.
 
 - **REST:** a response for an indexed project (`path` in the query string
   or JSON body) carries the header `x-giulia-index-stale: <stale>` when

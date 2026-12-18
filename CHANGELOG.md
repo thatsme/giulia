@@ -6,7 +6,31 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
-### Fixed � a relative project path started a scan of the daemon's own folder (build 250)
+### Fixed — semantic search was empty after a restart (build 252)
+
+The embedding vectors are kept in each project's persistent cache, but the
+warm restore at startup brought back the graph, the metrics and the ASTs
+and not the vectors. A project with no changed files gets no scan after the
+restore, so nothing computed them again: `search/semantic`, `duplicates`
+and `style_oracle` answered empty until a forced scan. The restore now
+loads the cached vectors as well.
+
+### Fixed — requests waited for the index freshness check (build 251)
+
+Every answer about an indexed project carries its freshness report (the
+`x-giulia-index-stale` header, `freshness` in the index status, the MCP
+`_meta`), and the report was cached for 15 seconds: the first request
+after that walked the project's folders and stat'ed every file before
+answering. On a folder shared from a Windows host into the container this
+took 5–13 s for about 330 files (28 s under load), so reads such as
+`GET /api/index/modules` took that long every 15 seconds. An expired
+report is now answered at once while a new check runs in the background;
+requests for a project with no report for its current index wait for a
+single shared check; and the live re-index poller's own check, which
+walks the same files, updates the report. The report can lag the files by
+one check; `checked_at` says when it ran.
+
+### Fixed — a relative project path started a scan of the daemon's own folder (build 250)
 
 A request whose project path was relative, such as a Windows path
 (`D:/...`) reaching the Linux container untranslated, was looked up by

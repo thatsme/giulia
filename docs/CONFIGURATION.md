@@ -471,7 +471,7 @@ them drops no cache.
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Turns the poller on or off. Off, the index is brought up to date only by `POST /api/index/scan`. |
-| `poll_seconds` | `5` | Interval between checks of each active project. A check stats every source file of the project (about 250 ms for 400 files on a host-mounted folder). |
+| `poll_seconds` | `5` | Interval between checks of each active project. A check stats every source file of the project (5–13 s for about 330 files on a folder shared from a Windows host); its result is also the project's index freshness report. |
 | `quiet_polls` | `2` | Consecutive checks that must find the same changed files, with the same modification times and sizes, before a refresh starts. A save burst, a checkout or a formatter run is one refresh. |
 | `active_minutes` | `30` | A project is checked only while it has received a REST request or MCP tool call naming it within this many minutes. |
 
