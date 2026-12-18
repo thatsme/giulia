@@ -6,12 +6,16 @@ defmodule Giulia.Enrichment.Sources.Credo do
   Pre-flight against Plausible (466 files, 3867 functions): 98 issues
   in 39KB JSON, ~10% module-only scopes, 100% field coverage. Parser
   shape and severity mapping are validated against that data.
+
+  A finding's `filename` and `line_no` are resolved to the function that
+  covers the line with `Giulia.Enrichment.FunctionIndex`, the index the
+  location-based sources share; Credo's `scope` names the function when
+  no function covers the line.
   """
 
   @behaviour Giulia.Enrichment.Source
 
-  alias Giulia.Context.LineResolver
-  alias Giulia.Enrichment.Registry
+  alias Giulia.Enrichment.{FunctionIndex, Registry}
 
   # Severity mapping lives in `priv/config/enrichment_sources.json`
   # under `severity_map` for the `credo` source. The Credo "warning"
@@ -30,8 +34,8 @@ defmodule Giulia.Enrichment.Sources.Credo do
       when is_binary(payload_path) and is_binary(project_path) do
     with {:ok, content} <- File.read(payload_path),
          {:ok, %{"issues" => issues}} when is_list(issues) <- Jason.decode(content) do
-      function_index = LineResolver.build_function_index(project_path)
-      {:ok, Enum.map(issues, &issue_to_finding(&1, function_index))}
+      index = FunctionIndex.build(project_path)
+      {:ok, Enum.map(issues, &issue_to_finding(&1, index))}
     else
       {:error, reason} -> {:error, {:read_or_decode_failed, reason}}
       {:ok, other} -> {:error, {:unexpected_shape, other}}
@@ -42,22 +46,24 @@ defmodule Giulia.Enrichment.Sources.Credo do
   # Per-issue mapping
   # ============================================================================
 
-  defp issue_to_finding(issue, function_index) do
+  defp issue_to_finding(issue, index) do
     severity = Registry.severity_for(:credo, issue["category"])
     base = base_finding(issue, severity)
 
     case parse_scope(issue["scope"]) do
       {:function_scope, module, function} ->
-        resolve_function(base, module, function, issue, function_index)
+        resolve_function(base, module, function, issue, index)
 
       {:module_scope, module} ->
         Map.merge(base, %{scope: :module, module: module})
 
       :unparseable ->
-        # Fallback: at minimum keep the file/line; module derived from
-        # filename heuristic. Worst case we attach to an unknown module
-        # vertex and the consumer can still see the message.
-        Map.merge(base, %{scope: :module, module: module_from_filename(issue["filename"])})
+        # No scope: keep the file/line and attach to the file's module
+        # (a name derived from the file name when it is not indexed).
+        Map.merge(base, %{
+          scope: :module,
+          module: FunctionIndex.module_of(index, issue["filename"])
+        })
     end
   end
 
@@ -113,108 +119,56 @@ defmodule Giulia.Enrichment.Sources.Credo do
   # Three-path arity resolution
   # ============================================================================
   #
-  # 1. Line-range resolution against function_index.
-  #    - Exactly one match: attach to that {module, fn, arity}.
-  #    - Multiple matches, all same name: multi-arity attach (one
-  #      finding per arity; finding genuinely applies to all clauses).
-  #    - Multiple matches, different names: ambiguous; fall to
-  #      module-only with :resolution_ambiguous flag.
-  # 2. All-arities fallback: line resolution found nothing but scope
-  #    parses to Module.Function — attach to every arity of that name
-  #    in that module (or module-only if no such function exists).
-  # 3. Module-only: scope had no function segment OR fallback found no
-  #    matching function in any arity.
+  # Credo reports `filename` relative to the project; `FunctionIndex`
+  # matches it against the index's absolute paths.
+  #
+  # 1. Line-range resolution (`FunctionIndex.resolve/3`).
+  #    - One function name covers the line: attach to it (the first
+  #      arity when several clauses or arities of that name match).
+  #    - Different names cover the line: ambiguous; module-only attach
+  #      with :resolution_ambiguous flag.
+  # 2. All-arities fallback: no function covers the line but scope parses
+  #    to Module.function: attach to the first arity of that name in the
+  #    file.
+  # 3. Module-only: no function of that name in the file.
 
-  defp resolve_function(base, module, function, issue, function_index) do
+  defp resolve_function(base, module, function, issue, index) do
     file = issue["filename"]
-    line = issue["line_no"]
 
-    candidates = LineResolver.candidates_for_line(function_index, file, line)
+    case FunctionIndex.resolve(index, file, issue["line_no"]) do
+      {:function, entry} ->
+        attach(base, entry)
 
-    case candidates do
-      [single] ->
-        Map.merge(base, %{
-          scope: :function,
-          module: single.module,
-          function: single.function,
-          arity: single.arity
-        })
+      {:module_ambiguous, _file_module} ->
+        Map.merge(base, %{scope: :module, module: module, resolution_ambiguous: true})
 
-      [_ | _] = many ->
-        names = many |> Enum.map(& &1.function) |> Enum.uniq()
-
-        if length(names) == 1 do
-          # Multi-arity attach: emit finding for the first arity
-          # encountered. Writer.replace_for/3 treats one logical
-          # finding per (module, fn, arity), so we represent the
-          # multi-arity case by returning one finding for the first
-          # match. The remaining arities are reachable via
-          # Reader.fetch_for_module/2 since the module also receives
-          # the finding implicitly through downstream consumer queries
-          # if needed. For the v1 slice we keep a single attach point
-          # per finding to avoid duplicating the same message N times
-          # in pre_impact_check responses; multi-arity expansion is a
-          # follow-up if real usage shows we're losing signal.
-          first = hd(many)
-
-          Map.merge(base, %{
-            scope: :function,
-            module: first.module,
-            function: first.function,
-            arity: first.arity
-          })
-        else
-          # Ambiguous: different function names overlap this line
-          # (macro-generated or nested defmacro/defguard). Module
-          # attach + flag.
-          Map.merge(base, %{
-            scope: :module,
-            module: module,
-            resolution_ambiguous: true
-          })
-        end
-
-      [] ->
-        all_arities_or_module(base, module, function, function_index, file)
+      {:module, _file_module} ->
+        all_arities_or_module(base, module, function, index, file)
     end
   end
 
-  defp all_arities_or_module(base, module, function, function_index, file) do
-    fns_in_file = Map.get(function_index, file, [])
-
-    matching =
-      Enum.filter(fns_in_file, fn entry ->
-        entry.module == module and entry.function == function
-      end)
-
-    case matching do
-      [first | _] ->
-        # Take the first matching arity. Same v1-simplicity rationale
-        # as the multi-arity case above.
-        Map.merge(base, %{
-          scope: :function,
-          module: first.module,
-          function: first.function,
-          arity: first.arity
-        })
-
-      [] ->
-        Map.merge(base, %{scope: :module, module: module})
+  defp all_arities_or_module(base, module, function, index, file) do
+    index
+    |> FunctionIndex.functions_in(file)
+    |> Enum.find(&(&1.module == module and &1.function == function))
+    |> case do
+      nil -> Map.merge(base, %{scope: :module, module: module})
+      entry -> attach(base, entry)
     end
+  end
+
+  defp attach(base, entry) do
+    Map.merge(base, %{
+      scope: :function,
+      module: entry.module,
+      function: entry.function,
+      arity: entry.arity
+    })
   end
 
   # ============================================================================
   # Helpers
   # ============================================================================
-
-  defp module_from_filename(nil), do: "Unknown"
-
-  defp module_from_filename(path) do
-    path
-    |> Path.basename(".ex")
-    |> Path.basename(".exs")
-    |> Macro.camelize()
-  end
 
   defp drop_nil_keys(map, keys) do
     Enum.reduce(keys, map, fn key, acc ->

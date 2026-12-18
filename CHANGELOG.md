@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — Credo findings attached to their function (build 258)
+
+Credo findings were all stored at module scope: Credo reports file paths
+relative to the project, and the line index the Credo parser used only
+held absolute paths, so neither the line lookup nor the fallback by the
+function named in Credo's `scope` matched. The parser now resolves
+locations with the index Sobelow and coverage use, which matches relative
+paths. A finding outside every function still falls back to the function
+its `scope` names, then to the module. Credo output ingested before this
+build stays at module scope until it is ingested again.
+
 ### Added — version and build in the monitor header (build 257)
 
 Every monitor page shows the daemon's version and build at the right of

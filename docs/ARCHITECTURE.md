@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 257 · v0.4.0 · 2026-12-18
+> **Document version**: Build 258 · v0.4.0 · 2026-12-18
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -714,11 +714,11 @@ Knowledge.Metrics.dead_code       attaches :enrichments per dead entry via
 |--------|---------------|
 | `Enrichment.Source` | Behaviour contract — `tool_name/0`, `target_granularity/0`, `parse/2` |
 | `Enrichment.Registry` | Loads `priv/config/enrichment_sources.json`, caches in `:persistent_term`. Exposes `sources/0`, `fetch_source/1`, `config_for/1`, `severity_for/2` (translates tool-emitted category/check string into canonical severity using per-source `severity_map`) |
-| `Enrichment.Sources.Credo` | JSON parser; 5-entry severity map; three-path arity resolution |
-| `Enrichment.Sources.Dialyzer` | Text parser for `--format short`; 47-entry severity map covering dialyxir's full catalogue; same three-path resolution |
+| `Enrichment.Sources.Credo` | JSON parser; 5-entry severity map; three-path arity resolution: the function covering `filename:line_no` through `Enrichment.FunctionIndex`, else the function named by Credo's `scope` in that file, else the module |
+| `Enrichment.Sources.Dialyzer` | Text parser for `--format short`; 47-entry severity map covering dialyxir's full catalogue; same three-path resolution, with its own line index |
 | `Enrichment.Sources.Sobelow` | JSON parser for `mix sobelow --format json`; check from the finding type, severity from the confidence group (`high_confidence` error, `medium_confidence` warning, `low_confidence` info); location through `Enrichment.FunctionIndex` |
 | `Enrichment.Sources.Coverage` | ExCoveralls JSON parser (tool `coverage`): per indexed function, the executable lines of its range and how many a test ran; `uncovered` (none) and `partially_covered` findings carry `covered_lines` / `relevant_lines`; fully covered functions and files absent from the report give none |
-| `Enrichment.FunctionIndex` | `file:line` to function for sources that report locations: a function's range runs from its first line to the line before the next function of the file (the index has no end lines); otherwise the file's module, flagged ambiguous when functions of different names cover the line |
+| `Enrichment.FunctionIndex` | `file:line` to function for sources that report locations (Credo, Sobelow, coverage), with paths absolute or relative to the project: a function's range runs from its first line to the line before the next function of the file (the index has no end lines); otherwise the file's module, flagged ambiguous when functions of different names cover the line |
 | `Enrichment.Writer` | Replace-on-ingest CubDB writes, provenance stamping, sentinel marker |
 | `Enrichment.Reader` | Per-MFA / per-module lookups with never-ingested vs no-findings distinction; a module with its own functions (`fetch_for_module_and_functions/2`, `include_functions=true`); the ingests with time and counts per check (`ingests/1`, read from the per-tool sentinel the Writer stores) |
 | `Enrichment.Ingest` | Orchestrator; emits `[:giulia, :enrichment, :ingest \| :parse_error \| :read]` telemetry |
@@ -1444,6 +1444,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 258 (unreleased after v0.4.0) | 2026-12-18 | Credo findings resolve to functions through `Enrichment.FunctionIndex` (Section 7). |
 | Build 257 (unreleased after v0.4.0) | 2026-12-18 | Monitor interface: version and build in the page header (Section 16). |
 | Build 256 (unreleased after v0.4.0) | 2026-12-18 | External-tool findings in the monitor (module details, status panel); `Enrichment.Reader.ingests/1` and `fetch_for_module_and_functions/2`; ingest time and counts per check in the Writer's sentinel (Sections 7, 16). |
 | Build 255 (unreleased after v0.4.0) | 2026-12-18 | Coverage enrichment source (ExCoveralls JSON, per-function findings); fifteen code-tier modules in the digest (Sections 4, 7). |

@@ -247,29 +247,26 @@ defmodule Giulia.Context.Indexer do
           |> status()
       end
 
-    cache_payload =
-      case base_status.project_path do
-        nil ->
-          %{cache_status: "no_project"}
+    Map.merge(base_status, cache_payload(base_status.project_path))
+  end
 
-        project_path ->
-          merkle_root =
-            case Giulia.Persistence.Loader.cached_merkle_root(project_path) do
-              {:ok, hash} -> String.slice(Base.encode16(hash, case: :lower), 0, 12)
-              :not_cached -> nil
-            end
+  defp cache_payload(nil), do: %{cache_status: "no_project"}
 
-          %{
-            cache_status: if(merkle_root, do: "warm", else: "cold"),
-            merkle_root: merkle_root,
-            compile_coverage: Giulia.Context.ScanConfig.compile_coverage(project_path),
-            freshness: Giulia.Context.Freshness.report(project_path),
-            enrichments: Giulia.Enrichment.Reader.ingests(project_path),
-            toolchain: Giulia.Context.Toolchain.report(project_path)
-          }
+  defp cache_payload(project_path) do
+    merkle_root =
+      case Giulia.Persistence.Loader.cached_merkle_root(project_path) do
+        {:ok, hash} -> String.slice(Base.encode16(hash, case: :lower), 0, 12)
+        :not_cached -> nil
       end
 
-    Map.merge(base_status, cache_payload)
+    %{
+      cache_status: if(merkle_root, do: "warm", else: "cold"),
+      merkle_root: merkle_root,
+      compile_coverage: Giulia.Context.ScanConfig.compile_coverage(project_path),
+      freshness: Giulia.Context.Freshness.report(project_path),
+      enrichments: Giulia.Enrichment.Reader.ingests(project_path),
+      toolchain: Giulia.Context.Toolchain.report(project_path)
+    }
   end
 
   @doc """
@@ -1398,27 +1395,7 @@ defmodule Giulia.Context.Indexer do
         :locked
 
       {:error, :eexist} ->
-        cond do
-          held_by_earlier_boot?(dir) ->
-            Logger.warning(
-              "Taking over compile lock #{dir} for #{project_path}: " <>
-                "held by an earlier run of this node, which died holding it"
-            )
-
-            File.rm_rf(dir)
-
-          compile_lock_stale?(dir) ->
-            Logger.warning("Removing abandoned compile lock #{dir} for #{project_path}")
-            File.rm_rf(dir)
-
-          waiting? ->
-            Process.sleep(@compile_lock_poll_ms)
-
-          true ->
-            Logger.info("Waiting for another node's compile of #{project_path} (#{dir})")
-            Process.sleep(@compile_lock_poll_ms)
-        end
-
+        clear_or_wait_for_lock(dir, project_path, waiting?)
         acquire_compile_lock(dir, project_path, true)
 
       {:error, reason} ->
@@ -1427,6 +1404,31 @@ defmodule Giulia.Context.Indexer do
         )
 
         :unlocked
+    end
+  end
+
+  # The lock folder exists: take it over when its owner is gone (an earlier
+  # boot of this node, or a stale lock), otherwise wait one poll interval.
+  defp clear_or_wait_for_lock(dir, project_path, waiting?) do
+    cond do
+      held_by_earlier_boot?(dir) ->
+        Logger.warning(
+          "Taking over compile lock #{dir} for #{project_path}: " <>
+            "held by an earlier run of this node, which died holding it"
+        )
+
+        File.rm_rf(dir)
+
+      compile_lock_stale?(dir) ->
+        Logger.warning("Removing abandoned compile lock #{dir} for #{project_path}")
+        File.rm_rf(dir)
+
+      waiting? ->
+        Process.sleep(@compile_lock_poll_ms)
+
+      true ->
+        Logger.info("Waiting for another node's compile of #{project_path} (#{dir})")
+        Process.sleep(@compile_lock_poll_ms)
     end
   end
 

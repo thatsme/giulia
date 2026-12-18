@@ -3,16 +3,11 @@ defmodule Giulia.Context.LineResolver do
   Resolves a source position `{file, line}` to the indexed function — and thus
   the module — that contains it.
 
-  Two subsystems need to map a raw `{file, line}` back to the AST vertex that
-  owns that line:
-
-  - the enrichment correlator (`Giulia.Enrichment.Sources.Credo`) — to attach a
-    tool finding to the right function/arity, and
-  - the conventions analyzer (`Giulia.Knowledge.Conventions`) — to attribute an
-    AST-walk violation to the module that actually contains it.
-
-  This module is the single source of that logic so the two consumers cannot
-  drift apart.
+  The conventions analyzer (`Giulia.Knowledge.Conventions`) uses it to
+  attribute an AST-walk violation to the module that actually contains it.
+  Enrichment sources resolve tool locations with
+  `Giulia.Enrichment.FunctionIndex`, which also accepts the project-relative
+  paths tools report.
 
   The index is built from `Giulia.Context.Store.Query.list_functions/2`, which
   gives each function's start `:line` but no end line. End lines are

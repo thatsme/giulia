@@ -1,8 +1,8 @@
 defmodule Giulia.Enrichment.FunctionIndex do
   @moduledoc """
   Where a tool's `file:line` falls in a project's indexed functions, for
-  enrichment sources that report locations rather than function names
-  (Sobelow, coverage reports).
+  enrichment sources that report locations (Credo, Sobelow, coverage
+  reports).
 
   A function's range runs from its first line (its first clause) to the
   line before the next function of the same file starts; the last function

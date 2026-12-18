@@ -188,6 +188,73 @@ defmodule Giulia.Enrichment.Sources.CredoTest do
       refute Map.get(finding, :resolution_ambiguous, false)
     end
 
+    # Credo writes `filename` relative to the project; an index keyed by
+    # absolute paths must still find the function (it once fell back to
+    # module scope for every real Credo report).
+    test "a project-relative filename resolves to the function" do
+      put_fake_functions("lib/foo.ex", [{"Foo", [{"bar", 2, 10}, {"baz", 1, 30}]}])
+
+      payload_path =
+        write_payload([
+          %{
+            "category" => "refactor",
+            "check" => "Credo.Check.Refactor.X",
+            "filename" => "lib/foo.ex",
+            "line_no" => 31,
+            "message" => "x",
+            "priority" => 5,
+            "scope" => "Foo.baz"
+          }
+        ])
+
+      {:ok, [finding]} = Credo.parse(payload_path, @project)
+      assert finding.scope == :function
+      assert {finding.module, finding.function, finding.arity} == {"Foo", "baz", 1}
+    end
+
+    # A line outside every function (a module attribute) with a function
+    # scope: the scope's name, looked up in the relative file, decides.
+    test "all-arities fallback finds the function in a project-relative file" do
+      put_fake_functions("lib/foo.ex", [{"Foo", [{"bar", 2, 10}, {"baz", 1, 30}]}])
+
+      payload_path =
+        write_payload([
+          %{
+            "category" => "refactor",
+            "check" => "X",
+            "filename" => "lib/foo.ex",
+            "line_no" => 3,
+            "message" => "x",
+            "priority" => 5,
+            "scope" => "Foo.baz"
+          }
+        ])
+
+      {:ok, [finding]} = Credo.parse(payload_path, @project)
+      assert finding.scope == :function
+      assert {finding.function, finding.arity} == {"baz", 1}
+    end
+
+    test "an issue without scope attaches to the indexed file's module" do
+      put_fake_functions("lib/foo.ex", [{"Foo.Inner", [{"bar", 2, 10}]}])
+
+      payload_path =
+        write_payload([
+          %{
+            "category" => "readability",
+            "check" => "X",
+            "filename" => "lib/foo.ex",
+            "line_no" => 1,
+            "message" => "x",
+            "priority" => 1
+          }
+        ])
+
+      {:ok, [finding]} = Credo.parse(payload_path, @project)
+      assert finding.scope == :module
+      assert finding.module == "Foo.Inner"
+    end
+
     test "multi-arity (same name): attaches to first matching arity" do
       # bar/2 (line 10..19) and bar/3 (line 20..29). A line at 25
       # falls inside bar/3 only — but if scope is "Foo.bar" with line
