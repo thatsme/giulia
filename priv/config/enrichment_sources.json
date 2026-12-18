@@ -79,6 +79,16 @@
         "low_confidence": "info"
       },
       "default_severity": "warning"
+    },
+    {
+      "tool": "coverage",
+      "module": "Giulia.Enrichment.Sources.Coverage",
+      "$severity_note": "Test coverage per function from an ExCoveralls JSON report (mix coveralls.json). uncovered: no executable line of the function was run by a test. partially_covered: some were. Fully covered functions give no finding.",
+      "severity_map": {
+        "uncovered": "warning",
+        "partially_covered": "info"
+      },
+      "default_severity": "info"
     }
   ]
 }

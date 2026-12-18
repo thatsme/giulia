@@ -6,6 +6,20 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — test coverage per function as an enrichment source (build 255)
+
+`POST /api/index/enrichment` accepts `"tool": "coverage"` with an
+ExCoveralls JSON report (`mix coveralls.json`, `cover/excoveralls.json`).
+For each indexed function of a reported file, the executable lines of the
+function are counted, and a finding is attached when not all of them ran
+in the tests: `uncovered` (warning) when none did, `partially_covered`
+(info) otherwise, with `covered_lines` and `relevant_lines`. A function's
+lines run from its first line to the line before the next function (the
+index records no end lines). Fully covered functions and files absent
+from the report give no finding. In `pre_impact_check` the callers that no
+test runs are flagged; in `dead_code` a function never run by the tests
+carries the finding.
+
 ### Added — Sobelow security findings as an enrichment source (build 254)
 
 `POST /api/index/enrichment` (and the MCP `index_enrichment` tool) accepts

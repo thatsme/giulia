@@ -49,6 +49,7 @@ defmodule Giulia.Knowledge.CodeDigest do
     Giulia.Enrichment.Sources.Credo,
     Giulia.Enrichment.Sources.Dialyzer,
     Giulia.Enrichment.Sources.Sobelow,
+    Giulia.Enrichment.Sources.Coverage,
     Giulia.Enrichment.FunctionIndex,
     Giulia.Enrichment.Ingest,
     Giulia.Enrichment.Consumer

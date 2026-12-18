@@ -38,7 +38,7 @@ Connect to any running BEAM node via distributed Erlang. Inspect memory, top pro
 
 ### External Tool Enrichment
 
-Giulia ingests output from existing Elixir tools — **Credo, Dialyzer and Sobelow ship today**; ExUnit coverage and ExDoc share the same scaffolding — and attaches each finding to the corresponding function or module vertex in the knowledge graph. `pre_impact_check` and `dead_code` then surface "47 callers, blast radius wide, AND this function has 2 outstanding type warnings" instead of either signal in isolation. Pluggable behaviour (`Giulia.Enrichment.Source`) + JSON registry (`priv/config/enrichment_sources.json`) with per-tool severity maps — adding a new tool is one parser module + one JSON entry. Tool findings live in their own CubDB keyspace and are preserved across source rescans (CI cadence is decoupled from extractor cadence).
+Giulia ingests output from existing Elixir tools — **Credo, Dialyzer, Sobelow and test coverage (ExCoveralls) ship today**; ExDoc shares the same scaffolding — and attaches each finding to the corresponding function or module vertex in the knowledge graph. `pre_impact_check` and `dead_code` then surface "47 callers, blast radius wide, AND this function has 2 outstanding type warnings" instead of either signal in isolation. Pluggable behaviour (`Giulia.Enrichment.Source`) + JSON registry (`priv/config/enrichment_sources.json`) with per-tool severity maps — adding a new tool is one parser module + one JSON entry. Tool findings live in their own CubDB keyspace and are preserved across source rescans (CI cadence is decoupled from extractor cadence).
 
 ## Quick Start
 
@@ -224,7 +224,7 @@ Highlights from the Build 146 snapshot:
 - **Graph synthesis**: 12 builder passes from AST to graph. Passes 7-11 synthesize edges for runtime-dispatched call sites the static walker can't resolve directly (defprotocol/defimpl, behaviour callbacks, Phoenix router actions, MFA tuples, `&` captures, `apply/3`, `Task.start_link(M, F, A)` form, and unqualified calls resolved through `use M`-injected imports); pass 12 adds the supervision topology. Universal mechanisms — no project-specific allowlists.
 - **Cross-store invariants**: the L1↔L2 and L1↔L3 verifiers behind `GET /api/knowledge/verify_l2` and `verify_l3` run in the test suite, with drift-detection tests that tamper L2/L3 state and assert the verifier catches the mismatch.
 - **Dead-code categorization**: every `dead_code` entry classified (`genuine | test_only | library_public_api | uncategorized`) so consumers see actionable vs irreducible residuals at a glance.
-- **External tool enrichment**: pluggable ingestion of Credo, Dialyzer (47-warning catalogue covered) and Sobelow output attached to graph vertices and surfaced inline in `pre_impact_check` and `dead_code`. Decoupled from source-extraction lifecycle.
+- **External tool enrichment**: pluggable ingestion of Credo, Dialyzer (47-warning catalogue covered), Sobelow and ExCoveralls output attached to graph vertices and surfaced inline in `pre_impact_check` and `dead_code`. Decoupled from source-extraction lifecycle.
 
 ### Configuration surface
 

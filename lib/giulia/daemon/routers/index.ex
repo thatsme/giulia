@@ -223,7 +223,7 @@ defmodule Giulia.Daemon.Routers.Index do
         "endpoints",
     endpoint: "POST /api/index/enrichment",
     params: %{
-      tool: %{required: true, in: "body", doc: "Tool name (credo, dialyzer, ...)"},
+      tool: %{required: true, in: "body", doc: "Tool name: credo, dialyzer, sobelow or coverage"},
       project: %{required: true, in: "body", doc: "Project path (must resolve to a directory)"},
       payload_path: %{required: true, in: "body", doc: "Path to the tool's output file"}
     },
