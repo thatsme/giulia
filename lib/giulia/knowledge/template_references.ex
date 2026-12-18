@@ -33,6 +33,8 @@ defmodule Giulia.Knowledge.TemplateReferences do
       - `<dir>/<basename>.html.heex` colocated with `<dir>/<basename>.ex`
         → the module declared in that .ex file
         (LiveView / Components / colocated templates)
+      - `<dir>/<file>.html.heex` with a `<dir>.ex` next to the folder
+        → the module declared there (`embed_templates "<dir>/*"`)
 
       Files whose path matches neither convention contribute their
       local refs to no module — those refs are simply dropped, an
@@ -132,7 +134,31 @@ defmodule Giulia.Knowledge.TemplateReferences do
   # could cause spillover; for the dead-code use case that's fine
   # (over-counting refs only over-exempts, never wrongly flags).
 
-  defp extract_refs(source) do
+  @doc """
+  The parts of a template that name functions, unresolved: the Elixir
+  expressions (`<%= expr %>`, `{expr}`) as source text, and the components
+  invoked (`<.name>` as `{nil, "name"}`, `<Mod.Sub.name>` as
+  `{"Mod.Sub", "name"}`, the module as written). For a caller that resolves
+  them in the template's own lexical scope (an inline `~H` template).
+  """
+  @spec template_parts(String.t()) :: %{
+          expressions: [String.t()],
+          components: [{String.t() | nil, String.t()}]
+        }
+  def template_parts(source) when is_binary(source) do
+    qualified =
+      for [mod, fn_name] <-
+            Regex.scan(~r/<([A-Z][\w.]*)\.([\w_!?]+)[\s\/>]/, source, capture: :all_but_first),
+          do: {mod, fn_name}
+
+    locals =
+      for [fn_name] <- Regex.scan(~r/<\.([\w_]+)[\s\/>]/, source, capture: :all_but_first),
+          do: {nil, fn_name}
+
+    %{expressions: expression_chunks(source), components: qualified ++ locals}
+  end
+
+  defp expression_chunks(source) do
     expr_chunks =
       Regex.scan(~r/<%=?\s*(.*?)\s*%>/s, source, capture: :all_but_first)
       |> List.flatten()
@@ -141,7 +167,42 @@ defmodule Giulia.Knowledge.TemplateReferences do
       Regex.scan(~r/\{([^{}]+)\}/, source, capture: :all_but_first)
       |> List.flatten()
 
-    expr_text = Enum.join(expr_chunks ++ brace_chunks, "\n")
+    expr_chunks ++ brace_chunks ++ outer_brace_chunks(source)
+  end
+
+  # The innermost `{...}` above misses an expression that contains braces
+  # itself (`:for={{key, title} <- items()}`): also take each outermost
+  # balanced `{...}`.
+  defp outer_brace_chunks(source), do: outer_brace_chunks(source, 0, [], [])
+
+  defp outer_brace_chunks(<<>>, _depth, _current, chunks), do: Enum.reverse(chunks)
+
+  defp outer_brace_chunks(<<"{", rest::binary>>, 0, _current, chunks),
+    do: outer_brace_chunks(rest, 1, [], chunks)
+
+  defp outer_brace_chunks(<<"{", rest::binary>>, depth, current, chunks),
+    do: outer_brace_chunks(rest, depth + 1, ["{" | current], chunks)
+
+  defp outer_brace_chunks(<<"}", rest::binary>>, 1, current, chunks),
+    do: outer_brace_chunks(rest, 0, [], [current |> Enum.reverse() |> IO.iodata_to_binary() | chunks])
+
+  defp outer_brace_chunks(<<"}", rest::binary>>, depth, current, chunks) when depth > 1,
+    do: outer_brace_chunks(rest, depth - 1, ["}" | current], chunks)
+
+  defp outer_brace_chunks(<<"}", rest::binary>>, 0, _current, chunks),
+    do: outer_brace_chunks(rest, 0, [], chunks)
+
+  defp outer_brace_chunks(<<char::utf8, rest::binary>>, depth, current, chunks) when depth > 0,
+    do: outer_brace_chunks(rest, depth, [<<char::utf8>> | current], chunks)
+
+  defp outer_brace_chunks(<<_char::utf8, rest::binary>>, 0, current, chunks),
+    do: outer_brace_chunks(rest, 0, current, chunks)
+
+  defp outer_brace_chunks(<<_byte, rest::binary>>, depth, current, chunks),
+    do: outer_brace_chunks(rest, depth, current, chunks)
+
+  defp extract_refs(source) do
+    expr_text = source |> expression_chunks() |> Enum.join("\n")
 
     {expr_qualified, expr_locals} = extract_refs_from_text(expr_text)
 
@@ -209,12 +270,18 @@ defmodule Giulia.Knowledge.TemplateReferences do
   #      module declared there. Catches LiveView / Component / colocated
   #      templates.
   #
-  #   2. Match `lib/<app>_web/templates/<view>/<basename>.html.heex` →
+  #   2. The template's folder named like a module file: `<dir>.ex` next
+  #      to `<dir>/` — Phoenix 1.7+ `embed_templates "<dir>/*"`
+  #      (`components/layouts.ex` and `components/layouts/app.html.heex`,
+  #      `controllers/page_html.ex` and `controllers/page_html/home.html.heex`).
+  #
+  #   3. Match `lib/<app>_web/templates/<view>/<basename>.html.heex` →
   #      `<App>Web.<View>View`. Older Phoenix template layout.
 
   @spec conventional_view_module(String.t(), %{String.t() => String.t()}) :: String.t() | nil
   def conventional_view_module(template_path, module_index) do
     sibling_match(template_path, module_index) ||
+      Map.get(module_index, Path.dirname(template_path) <> ".ex") ||
       legacy_template_match(template_path)
   end
 

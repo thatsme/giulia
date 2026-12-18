@@ -6,6 +6,31 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — dead code reported functions that are used (build 253)
+
+`GET /api/knowledge/dead_code` (and the MCP tool) reported as dead
+functions reached in ways its call collector did not read:
+
+- calls inside inline HEEx templates (`~H`): the components (`<.name>`,
+  `<Alias.name>`) and the helpers called in expressions, including
+  expressions with nested braces (`:for={{k, v} <- items()}`);
+- calls through an alias with `as:` (`alias A.Store, as: KStore`);
+- calls to an imported function, from code or from a `.heex` template:
+  explicit `import` lines, and the imports a project module injects with
+  `use` (`use MyAppWeb, :html` importing `CoreComponents`, a test case
+  template importing its helpers);
+- `.heex` templates loaded with `embed_templates "<dir>/*"`, bound to the
+  module in `<dir>.ex`;
+- function plugs (`plug :name`), `__using__/1` of a `use`d module and
+  `__before_compile__/1` of an `@before_compile` module.
+
+On this repository the report went from 125 to 54 functions (mostly
+LiveView components and template helpers); on a Phoenix application from
+47 to 43. No function was added to either report. Imports injected by
+`use` are taken from every `quote` of the used module, whatever the `use`
+option: a function can be missed from the report, not wrongly added. The
+code digest changes, so cached metrics are recomputed once.
+
 ### Fixed — semantic search was empty after a restart (build 252)
 
 The embedding vectors are kept in each project's persistent cache, but the

@@ -615,8 +615,15 @@ defmodule Giulia.Knowledge.Metrics do
     # Step 2: Build set of behaviour callback signatures per implementer module
     impl_callbacks = Giulia.Knowledge.Behaviours.collect_behaviour_callbacks(graph, project_path)
 
-    # Step 3: Walk all ASTs to find every function call
-    called_functions = collect_all_calls(all_asts)
+    # Step 3: Walk all ASTs to find every function call. A local call may
+    # reach a function of a module the caller imports, explicitly or
+    # through a `use` (`Giulia.Knowledge.ModuleImports`).
+    imports_by_module = Giulia.Knowledge.ModuleImports.by_module(all_asts)
+
+    called_functions =
+      all_asts
+      |> collect_all_calls()
+      |> Giulia.Knowledge.ModuleImports.expand_local_calls(imports_by_module)
 
     # Step 4: Build set of modules that have @dead_code_ignore true
     ignored_modules =
@@ -725,6 +732,7 @@ defmodule Giulia.Knowledge.Metrics do
           mod -> Map.update(acc, mod, fns, &MapSet.union(&1, fns))
         end
       end)
+      |> with_imported_template_locals(imports_by_module)
 
     # Reached without a direct call: generated, ignored, protocol
     # implementation, router action, dispatch pattern, implicit function,
@@ -1203,14 +1211,12 @@ defmodule Giulia.Knowledge.Metrics do
   @doc false
   def collect_all_calls(all_asts) do
     Enum.reduce(all_asts, MapSet.new(), fn {path, data}, acc ->
-      # Build alias map: "Schema" → "Realm.Compute.Schema"
+      # Build alias map: "Schema" → "Realm.Compute.Schema". `as:` names
+      # the short form (`alias A.Store, as: KStore`, `require A.B, as: C`).
       alias_map =
         (data[:imports] || [])
-        |> Enum.filter(fn imp -> imp.type == :alias end)
-        |> Map.new(fn imp ->
-          short = imp.module |> String.split(".") |> List.last()
-          {short, imp.module}
-        end)
+        |> Enum.flat_map(&alias_entry/1)
+        |> Map.new()
 
       # Read source from disk — ETS stores metadata, not raw source.
       source =
@@ -1243,7 +1249,17 @@ defmodule Giulia.Knowledge.Metrics do
     end)
   end
 
-  defp call_traverse_pre(node, {set, stack} = state, alias_map, fallback_module) do
+  defp alias_entry(%{type: type, as: "unresolved"}) when type in [:alias, :require], do: []
+
+  defp alias_entry(%{type: type, module: module, as: short}) when type in [:alias, :require],
+    do: [{short, module}]
+
+  defp alias_entry(%{type: :alias, module: module}),
+    do: [{module |> String.split(".") |> List.last(), module}]
+
+  defp alias_entry(_directive), do: []
+
+  defp call_traverse_pre(node, {set, stack}, alias_map, fallback_module) do
     case safe_module_local_name(node) do
       {:ok, local_name} ->
         full_name = join_name(stack, local_name)
@@ -1251,12 +1267,105 @@ defmodule Giulia.Knowledge.Metrics do
 
       :skip ->
         current_module = List.first(stack) || fallback_module
-        node = strip_non_calls(node)
 
-        case classify_call(node, alias_map, current_module) do
-          {:ok, entry} -> {node, {MapSet.put(set, entry), stack}}
-          :skip -> {node, state}
+        case inline_template(node) do
+          {:ok, source} ->
+            {node, {template_calls(set, source, alias_map, current_module), stack}}
+
+          :none ->
+            set = add_framework_reference(set, node, alias_map, current_module)
+            node = strip_non_calls(node)
+
+            case classify_call(node, alias_map, current_module) do
+              {:ok, entry} -> {node, {MapSet.put(set, entry), stack}}
+              :skip -> {node, {set, stack}}
+            end
         end
+    end
+  end
+
+  # Functions the compiler or a framework calls because the source names
+  # them, not because the source calls them: a function plug
+  # (`plug :name` calls name/2 with the conn and the options), the
+  # `__using__/1` of a `use`d module and the `__before_compile__/1` of an
+  # `@before_compile` module.
+  defp add_framework_reference(set, {:plug, _, [name | _]}, _alias_map, current_module) do
+    case literal(name) do
+      atom when is_atom(atom) and not is_nil(atom) and not is_boolean(atom) ->
+        MapSet.put(set, {current_module, :local, Atom.to_string(atom), 2})
+
+      _ ->
+        set
+    end
+  end
+
+  defp add_framework_reference(set, {:use, _, [target | _]}, alias_map, current_module),
+    do: put_callback(set, target, "__using__", alias_map, current_module)
+
+  defp add_framework_reference(
+         set,
+         {:@, _, [{:before_compile, _, [target]}]},
+         alias_map,
+         current_module
+       ),
+       do: put_callback(set, target, "__before_compile__", alias_map, current_module)
+
+  defp add_framework_reference(set, _node, _alias_map, _current_module), do: set
+
+  defp put_callback(set, {:__MODULE__, _, _}, name, _alias_map, current_module),
+    do: MapSet.put(set, {current_module, name, 1})
+
+  defp put_callback(set, {:__aliases__, _, parts}, name, alias_map, _current_module),
+    do: MapSet.put(set, {resolve_alias(parts, alias_map), name, 1})
+
+  defp put_callback(set, _target, _name, _alias_map, _current_module), do: set
+
+  # An inline HEEx template (`~H`): its content is a string to the parser,
+  # so the calls in it (`{helper(@x)}`, `<.component>`,
+  # `<Alias.component>`) were never seen.
+  defp inline_template({:sigil_H, _, [{:<<>>, _, parts}, _modifiers]}) when is_list(parts) do
+    {:ok, parts |> Enum.filter(&is_binary/1) |> Enum.join()}
+  end
+
+  defp inline_template(_node), do: :none
+
+  # The template's calls, resolved in the scope of the module that holds
+  # it. A component receives its assigns: `name/1`.
+  defp template_calls(set, source, alias_map, current_module) do
+    %{expressions: expressions, components: components} =
+      Giulia.Knowledge.TemplateReferences.template_parts(source)
+
+    set =
+      Enum.reduce(components, set, fn
+        {nil, name}, acc ->
+          MapSet.put(acc, {current_module, :local, name, 1})
+
+        {module, name}, acc ->
+          MapSet.put(acc, {resolve_alias(String.split(module, "."), alias_map), name, 1})
+      end)
+
+    Enum.reduce(expressions, set, &expression_calls(&2, &1, alias_map, current_module))
+  end
+
+  # An expression that does not parse on its own (a fragment the
+  # template scanner cut badly) names nothing.
+  defp expression_calls(set, expression, alias_map, current_module) do
+    case Code.string_to_quoted(expression) do
+      {:ok, ast} ->
+        {_ast, set} =
+          Macro.prewalk(ast, set, fn node, acc ->
+            node = strip_non_calls(node)
+
+            case classify_call(node, alias_map, current_module) do
+              {:ok, entry} -> {node, MapSet.put(acc, entry)}
+              :skip -> {node, acc}
+            end
+          end)
+
+        set
+
+      {:error, _} ->
+        set
     end
   end
 
@@ -1492,6 +1601,7 @@ defmodule Giulia.Knowledge.Metrics do
   end
 
   defp safe_part_to_string(part) when is_atom(part), do: Atom.to_string(part)
+  defp safe_part_to_string(part) when is_binary(part), do: part
   defp safe_part_to_string({:__MODULE__, _, _}), do: "__MODULE__"
   defp safe_part_to_string({atom, _, _}) when is_atom(atom), do: Atom.to_string(atom)
   defp safe_part_to_string(other), do: inspect(other)
@@ -1705,6 +1815,21 @@ defmodule Giulia.Knowledge.Metrics do
   # called locally in any template bound to that module via path
   # convention. A dead-code candidate matches when its module appears
   # as a key AND its name is in the module's local-fn set.
+  # A local name in a template bound to `module` may be a function of a
+  # module it imports (`<.flash_group>` in a layout importing
+  # CoreComponents): the name counts there too.
+  defp with_imported_template_locals(locals_per_module, imports_by_module) do
+    Enum.reduce(locals_per_module, locals_per_module, fn {module, names}, acc ->
+      imports = Map.get(imports_by_module, module, [])
+
+      for name <- names,
+          provider <- Giulia.Knowledge.ModuleImports.providers(imports, name),
+          reduce: acc do
+        acc -> Map.update(acc, provider, MapSet.new([name]), &MapSet.put(&1, name))
+      end
+    end)
+  end
+
   defp template_local_match?(template_locals_per_module, func) do
     case Map.fetch(template_locals_per_module, func.module) do
       {:ok, fns} -> MapSet.member?(fns, to_string(func.name))

@@ -152,6 +152,34 @@ defmodule Giulia.Knowledge.TemplateReferencesTest do
     end
   end
 
+  describe "template_parts/1" do
+    # Protects: an inline `~H` template is resolved by its caller in the
+    # module's own scope, so the parts come back unresolved.
+    test "expressions and components, modules as written" do
+      parts =
+        TemplateReferences.template_parts("""
+        <Panels.card title={label(@x)} />
+        <.badge kind={:ok} />
+        <li :for={{key, title} <- actions()}>{key}</li>
+        """)
+
+      assert {"Panels", "card"} in parts.components
+      assert {nil, "badge"} in parts.components
+      assert "label(@x)" in parts.expressions
+      assert "{key, title} <- actions()" in parts.expressions
+    end
+
+    test "a template with no expressions or components" do
+      assert TemplateReferences.template_parts("<p>plain</p>") == %{expressions: [], components: []}
+      assert TemplateReferences.template_parts("") == %{expressions: [], components: []}
+    end
+
+    test "an unbalanced brace does not lose the balanced expressions" do
+      parts = TemplateReferences.template_parts("{ok(@a)} <style>p { color: red</style>")
+      assert "ok(@a)" in parts.expressions
+    end
+  end
+
   describe "conventional_view_module/2" do
     test "older Phoenix templates/<view>/<file>.html.heex → <App>Web.<View>View" do
       assert TemplateReferences.conventional_view_module(
@@ -176,6 +204,17 @@ defmodule Giulia.Knowledge.TemplateReferencesTest do
                "/proj/lib/foo_web/live/admin_live/cluster.html.heex",
                module_index
              ) == "FooWeb.AdminLive.Cluster"
+    end
+
+    # Protects: Phoenix 1.7+ `embed_templates "layouts/*"` in layouts.ex;
+    # local calls in those templates were bound to no module.
+    test "template in a folder named like a module file → that module" do
+      module_index = %{"/proj/lib/app_web/components/layouts.ex" => "AppWeb.Layouts"}
+
+      assert TemplateReferences.conventional_view_module(
+               "/proj/lib/app_web/components/layouts/app.html.heex",
+               module_index
+             ) == "AppWeb.Layouts"
     end
 
     test "returns nil when neither convention matches" do

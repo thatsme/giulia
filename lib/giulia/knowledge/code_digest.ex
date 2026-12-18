@@ -44,6 +44,7 @@ defmodule Giulia.Knowledge.CodeDigest do
     Giulia.Knowledge.DispatchPatterns,
     Giulia.Knowledge.DeadCodeClassifier,
     Giulia.Knowledge.TemplateReferences,
+    Giulia.Knowledge.ModuleImports,
     Giulia.Enrichment.Registry,
     Giulia.Enrichment.Sources.Credo,
     Giulia.Enrichment.Sources.Dialyzer,

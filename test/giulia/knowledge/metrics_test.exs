@@ -513,4 +513,108 @@ defmodule Giulia.Knowledge.MetricsTest do
       refute Enum.any?(calls, &match?({"Heads", :local, "entry", _}, &1))
     end
   end
+
+  describe "collect_all_calls/1 — references that are not call-shaped" do
+    @refs_dir Path.join(System.tmp_dir!(), "giulia_metrics_refs_test")
+
+    setup do
+      File.mkdir_p!(@refs_dir)
+      on_exit(fn -> File.rm_rf!(@refs_dir) end)
+      :ok
+    end
+
+    defp refs_in(source, imports \\ []) do
+      path = Path.join(@refs_dir, "refs_#{System.unique_integer([:positive])}.ex")
+      File.write!(path, source)
+      ast_data = %{modules: [%{name: "Page", line: 1, moduledoc: nil, impl_for: nil}], imports: imports}
+      Metrics.collect_all_calls(%{path => ast_data})
+    end
+
+    # Protects: calls inside an inline HEEx template were invisible, so
+    # every component and template helper of a LiveView looked dead.
+    test "~H templates: components and expressions, resolved in the module's scope" do
+      calls =
+        refs_in(
+          ~S"""
+          defmodule Page do
+            def render(assigns) do
+              ~H|
+              <Panels.card title={label(@x)} />
+              <.badge kind={:ok} />
+              <li :for={{key, _t} <- actions()}>{Fmt.short(key, 2)}</li>
+              |
+            end
+          end
+          """,
+          [%{type: :alias, module: "App.Web.Panels", line: 2}]
+        )
+
+      assert {"App.Web.Panels", "card", 1} in calls
+      assert {"Page", :local, "badge", 1} in calls
+      assert {"Page", :local, "label", 1} in calls
+      assert {"Page", :local, "actions", 0} in calls
+      assert {"Fmt", "short", 2} in calls
+    end
+
+    test "an empty ~H template and an unparseable expression record nothing" do
+      calls =
+        refs_in(~S"""
+        defmodule Page do
+          def a(assigns), do: ~H""
+          def b(assigns), do: ~H"<p>{ not elixir ) }</p>"
+        end
+        """)
+
+      refute Enum.any?(calls, &match?({"Page", :local, name, _} when name not in ["sigil_H"], &1))
+    end
+
+    # Protects: `alias A.Store, as: KStore` made `KStore.f()` a call to a
+    # module named "KStore", so A.Store.f looked dead.
+    test "alias and require with as: resolve the short name" do
+      calls =
+        refs_in(
+          """
+          defmodule Page do
+            def run, do: {KStore.find(1), Q.where(2)}
+          end
+          """,
+          [
+            %{type: :alias, module: "App.Knowledge.Store", as: "KStore", line: 2},
+            %{type: :require, module: "Ecto.Query", as: "Q", line: 3},
+            %{type: :alias, module: "App.Broken", as: "unresolved", line: 4}
+          ]
+        )
+
+      assert {"App.Knowledge.Store", "find", 1} in calls
+      assert {"Ecto.Query", "where", 1} in calls
+      refute {"KStore", "find", 1} in calls
+    end
+
+    # Protects: functions the framework or compiler calls because the
+    # source names them: function plugs, __using__, __before_compile__.
+    test "plug :name, use and @before_compile record the functions they reach" do
+      calls =
+        refs_in(
+          """
+          defmodule Page do
+            use Router.Base, opts: true
+            @before_compile Hooks
+            @before_compile __MODULE__
+            plug(:fetch_session)
+            plug :check_auth, role: :admin
+            plug Plug.Logger
+            plug nil
+          end
+          """,
+          [%{type: :alias, module: "App.Hooks", line: 2}]
+        )
+
+      assert {"Page", :local, "fetch_session", 2} in calls
+      assert {"Page", :local, "check_auth", 2} in calls
+      assert {"Router.Base", "__using__", 1} in calls
+      assert {"App.Hooks", "__before_compile__", 1} in calls
+      assert {"Page", "__before_compile__", 1} in calls
+      refute Enum.any?(calls, &match?({"Page", :local, "nil", 2}, &1))
+    end
+  end
 end

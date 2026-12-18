@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 252 · v0.4.0 · 2026-12-18
+> **Document version**: Build 253 · v0.4.0 · 2026-12-18
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -259,10 +259,10 @@ On-disk key-value store for surviving restarts without re-scanning.
 
 - **Code-digest envelope**: graph and metrics are persisted wrapped in a
   `%{digest: <12-char hex>, payload: <data>}` envelope. The digest is
-  computed by `Knowledge.CodeDigest` from the BEAM md5 of eleven code-tier
+  computed by `Knowledge.CodeDigest` from the BEAM md5 of twelve code-tier
   modules (the graph/metric tier — `Builder`, `Metrics`, `Behaviours`,
-  `DispatchPatterns`, `DeadCodeClassifier`, `TemplateReferences` — plus the
-  enrichment tier) and the content md5 of six config files (`scoring.json`,
+  `DispatchPatterns`, `DeadCodeClassifier`, `TemplateReferences`,
+  `ModuleImports` — plus the enrichment tier) and the content md5 of six config files (`scoring.json`,
   `dispatch_patterns.json`, `scan_defaults.json`, `enrichment_sources.json`,
   `dispatch_invariants.json`, `otp_checks.json`). On warm-restore, the loader
   compares the stored digest against the current digest:
@@ -748,6 +748,8 @@ coordinator, but the actual logic is split across purpose-built modules:
 | `Knowledge.UndefinedCalls` | Undefined-call detection: compiled route (`UndefinedCalls.Compiled`, `:xref` over the project's BEAMs; a module is fresh when its `.beam` is newer than its source, or when the source was last modified before the start of the project's last successful compile) and source route (`Walker` call collection with enclosing-call ids, `Scope` definition table, `Using`/`Expansions` for `use` and `@before_compile`, `Dependencies` for dependency modules read from the project's dependency source, never run; a call inside a dependency macro's arguments is unverified, never a finding) |
 | `Knowledge.Otp` | OTP process-architecture checks (`GET /api/knowledge/otp_risks`) |
 | `Knowledge.Supervision` | Supervision topology extraction from source (backs Builder Pass 12; `GET /api/knowledge/supervision` builds its tree from these declarations) |
+| `Knowledge.TemplateReferences` | Function references in `.heex`/`.eex` templates, bound to their module by path convention (colocated `<name>.ex`, a `<dir>.ex` next to the template's folder for `embed_templates`, legacy `templates/<view>/`); also the unresolved parts of an inline `~H` template |
+| `Knowledge.ModuleImports` | The modules each module imports (explicit `import`, and imports written in the `quote` of a used project module), for dead-code detection |
 | `Knowledge.DeadCodeClassifier` | Routes dead-code candidates into `:test_only`, `:library_public_api`, `:genuine`, `:uncategorized` (Section 18) |
 | `Knowledge.Facade` | Per-domain coercion, defaults and response shape shared by REST and MCP (Section 13) |
 | `Knowledge.Insights.Impact` | Pre-impact risk analysis for rename/remove/refactor operations |
@@ -820,6 +822,24 @@ single `reference_targets` set (functions referenced via any of the
 synthesized edge labels are exempted from the dead-code report). They
 are also visible in `verify_l3`'s stratified sample-identity check —
 the bucket names match the edge sub-labels.
+
+`dead_code` collects calls with its own walker (`Metrics.collect_all_calls/1`),
+which also counts what reaches a function without a call-shaped node:
+
+- **Inline `~H` templates.** Their content is a string to the parser. The
+  expressions in it (`{helper(@x)}`, `:for={... <- items()}`) are parsed as
+  Elixir and the components (`<.name>`, `<Alias.name>`, as calls to `name/1`)
+  read, all resolved in the scope of the module holding the template.
+- **Aliases with `as:`** (`alias A.Store, as: KStore`, `require A.B, as: C`).
+- **Imports.** A local call also counts as a call to the function of that name
+  in each module the caller imports (`Knowledge.ModuleImports`): the file's
+  `import` lines (honouring a literal `only:`) and the imports written in a
+  `quote` of each project module the file `use`s (`use MyAppWeb, :html`
+  importing `CoreComponents`). Local names in a `.heex` template count in the
+  imports of the module the template is bound to.
+- **Names given to the compiler or a framework:** `plug :name` (a function
+  plug, `name/2`), `use X` (`X.__using__/1`), `@before_compile X`
+  (`X.__before_compile__/1`).
 
 `Knowledge.Store` orchestrates: it owns the `Graph` struct in its state, delegates
 computation to the pure modules above, and caches results in its state map. The
@@ -1333,6 +1353,7 @@ this section names what remains, deliberately, so consumers know where
 | Mox / dynamic mocks | `Mox.defmock(MockedX, for: X); MockedX.fn()` | Mock modules are created at runtime by the test code, only exist in `:test` env, and are routed via Mox at runtime; there is no `defmodule` to resolve them to | The `:test_only` category surfaces residuals when a function is referenced from tests but called nowhere else |
 | `apply/2,3` with a computed atom argument | `apply(@modules, mod, args)` | Pass 10 handles literal `apply(M, :f, [_, _])` but not when `M` is a variable | Out of scope — covered by `library_public_api` / `genuine` classification when residuals surface |
 | Macro-injected calls outside known behaviours | A library's `__using__/1` injects `def x, do: ...` plus calls into another library not in `MacroMap` | The injected definition isn't in the source AST; the call site is also injected | `priv/config/dispatch_invariants.json` (`known_behaviour_callbacks`) covers ~24 stdlib/ecosystem behaviours; library-specific macros need a project-side `@dead_code_ignore` or a `dispatch_patterns.json` entry |
+| Imports that depend on the `use` option | `use MyAppWeb, :live_view` expands only the `live_view` quote, but every quote of `MyAppWeb` is read | Which quote a `use` expands is decided by the macro at compile time | All quoted imports of the used module count: a function can be counted as reached through an import its caller never gets (never reported dead wrongly, possibly missed) |
 | Runtime-registered routes | `Phoenix.Router` macros are AST-visible (Pass 9 covers them); custom routers building routes from a config map at boot time are not | The route table is data computed at runtime | Out of scope; manual `dispatch_patterns.json` entry if the project uses one |
 
 ### Supervision topology (Pass 12)
@@ -1411,6 +1432,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 253 (unreleased after v0.4.0) | 2026-12-18 | Dead-code detection counts calls in inline `~H` templates, `as:` aliases, calls through imports (`Knowledge.ModuleImports`, explicit and `use`-injected), function plugs, `__using__` and `__before_compile__`; `.heex` templates bound by the `embed_templates` folder convention; twelve code-tier modules in the digest (Sections 4, 8, 18). |
 | Build 252 (unreleased after v0.4.0) | 2026-12-18 | Warm restore also restores the cached embedding vectors (Section 4, WarmRestore). |
 | Build 251 (unreleased after v0.4.0) | 2026-12-18 | Index freshness: an expired report is answered while a new check runs in the background, requests without a report share one check, and the live re-index poller's check updates the report (Section 6, Index Freshness). |
 | Build 249 / v0.4.0 | 2026-12-17 | Monitor graph page: a chosen project is shown at once with a loading message and read in the background, a stale read is dropped, and graph-ready notices refresh the project list (Section 16). |
