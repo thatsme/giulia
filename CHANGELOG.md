@@ -6,6 +6,11 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — version and build in the monitor header (build 257)
+
+Every monitor page shows the daemon's version and build at the right of
+its header, e.g. `v0.4.0 (build 257)`.
+
 ### Added — external-tool findings in the monitor and the index status (build 256)
 
 - The module panel of the graph page (`/ui`) lists the findings of Credo,

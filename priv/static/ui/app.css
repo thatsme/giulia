@@ -76,6 +76,7 @@ a { color: #8ab4f8; }
 .single .feed { max-height: calc(100vh - 150px); }
 
 .menu { display: flex; gap: 12px; }
+.top .version { margin-left: auto; color: #8b8f98; font-size: 12px; white-space: nowrap; }
 .menu a { text-decoration: none; padding: 2px 6px; border-radius: 3px; }
 .menu a.current { background: #2a2d33; color: #fff; }
 

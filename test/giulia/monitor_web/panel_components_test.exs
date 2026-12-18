@@ -117,6 +117,21 @@ defmodule Giulia.MonitorWeb.PanelComponentsTest do
     end
   end
 
+  # The header names the running build, so a stale page or container shows it.
+  test "the header shows the version and the build" do
+    html =
+      render_component(&PanelComponents.header/1, %{
+        page: :graph,
+        projects: [],
+        project: nil,
+        worker: :"worker@host",
+        error: nil
+      })
+
+    assert html =~
+             ~s|<span class="version">v#{Giulia.Version.version()} (build #{Giulia.Version.build()})</span>|
+  end
+
   describe "status panel scans" do
     defp status_panel(scans) do
       status = %{status: %{status: :idle, file_count: 3}, stats: nil, scans: scans}

@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 256 · v0.4.0 · 2026-12-18
+> **Document version**: Build 257 · v0.4.0 · 2026-12-18
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1221,7 +1221,8 @@ Cytoscape.js is vendored under `priv/static/ui/vendor/`. Every asset
 address carries the build number (`?v=<build>`), so an upgraded monitor is
 not shown with a browser's cached copies of the previous build's files.
 
-Five pages share a header with a menu: `MonitorWeb.MonitorLive` (`/ui`,
+Five pages share a header with a menu, the project choice and, on the
+right, the daemon's version and build: `MonitorWeb.MonitorLive` (`/ui`,
 the graph page), `MonitorWeb.RequestsLive` (`/ui/requests`, the
 worker's request feed, filtered by project and path prefixes),
 `MonitorWeb.RuntimeLive` (`/ui/runtime`: the worker's pulse, alerts, a
@@ -1443,6 +1444,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 257 (unreleased after v0.4.0) | 2026-12-18 | Monitor interface: version and build in the page header (Section 16). |
 | Build 256 (unreleased after v0.4.0) | 2026-12-18 | External-tool findings in the monitor (module details, status panel); `Enrichment.Reader.ingests/1` and `fetch_for_module_and_functions/2`; ingest time and counts per check in the Writer's sentinel (Sections 7, 16). |
 | Build 255 (unreleased after v0.4.0) | 2026-12-18 | Coverage enrichment source (ExCoveralls JSON, per-function findings); fifteen code-tier modules in the digest (Sections 4, 7). |
 | Build 254 (unreleased after v0.4.0) | 2026-12-18 | Sobelow enrichment source and `Enrichment.FunctionIndex`; fourteen code-tier modules in the digest (Sections 4, 7). |

@@ -8,7 +8,10 @@ defmodule Giulia.MonitorWeb.PanelComponents do
 
   alias Phoenix.LiveView.JS
 
-  @doc "Page header: page menu, project choice and the node the data comes from."
+  @doc """
+  Page header: page menu, project choice, the node the data comes from and,
+  on the right, the monitor's version and build.
+  """
   attr(:page, :atom, required: true, values: [:graph, :requests, :runtime, :storage, :config])
   attr(:projects, :list, required: true)
   attr(:project, :string, default: nil)
@@ -54,6 +57,7 @@ defmodule Giulia.MonitorWeb.PanelComponents do
       </form>
       <span class="muted">data from {@worker}</span>
       <span :if={@error} class="error">{format_error(@error)}</span>
+      <span class="version">v{Giulia.Version.version()} (build {Giulia.Version.build()})</span>
     </header>
     """
   end
