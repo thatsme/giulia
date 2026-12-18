@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 258 · v0.4.0 · 2026-12-18
+> **Document version**: Build 259 · v0.4.0 · 2026-12-18
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -721,7 +721,7 @@ Knowledge.Metrics.dead_code       attaches :enrichments per dead entry via
 | `Enrichment.FunctionIndex` | `file:line` to function for sources that report locations (Credo, Sobelow, coverage), with paths absolute or relative to the project: a function's range runs from its first line to the line before the next function of the file (the index has no end lines); otherwise the file's module, flagged ambiguous when functions of different names cover the line |
 | `Enrichment.Writer` | Replace-on-ingest CubDB writes, provenance stamping, sentinel marker |
 | `Enrichment.Reader` | Per-MFA / per-module lookups with never-ingested vs no-findings distinction; a module with its own functions (`fetch_for_module_and_functions/2`, `include_functions=true`); the ingests with time and counts per check (`ingests/1`, read from the per-tool sentinel the Writer stores) |
-| `Enrichment.Ingest` | Orchestrator; emits `[:giulia, :enrichment, :ingest \| :parse_error \| :read]` telemetry |
+| `Enrichment.Ingest` | Orchestrator: `validate/3` (inputs), `run/3` (parse, write); emits `[:giulia, :enrichment, :ingest \| :parse_error \| :read]` telemetry. REST and MCP check the project's readiness between the two (`Daemon.Edge.resolve_ready/1`), so findings are never resolved against a project with no index in memory |
 | `Enrichment.Consumer` | Shared helper used by `pre_impact_check` and `dead_code` to attach `:enrichments` per entry and apply per-entry / per-response caps |
 
 Architectural commitment: tool ingest cadence is **decoupled** from source-extraction cadence. CI may push Credo findings on every PR; the daemon scans source on a different schedule. Findings persist independently — `Persistence.Writer.clear_project/1` filters out enrichment keys precisely so re-extraction doesn't force re-ingestion.
@@ -1444,6 +1444,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 259 (unreleased after v0.4.0) | 2026-12-18 | Enrichment ingest refused (409) until the project is indexed; `Enrichment.Ingest.validate/3` (Section 7). |
 | Build 258 (unreleased after v0.4.0) | 2026-12-18 | Credo findings resolve to functions through `Enrichment.FunctionIndex` (Section 7). |
 | Build 257 (unreleased after v0.4.0) | 2026-12-18 | Monitor interface: version and build in the page header (Section 16). |
 | Build 256 (unreleased after v0.4.0) | 2026-12-18 | External-tool findings in the monitor (module details, status panel); `Enrichment.Reader.ingests/1` and `fetch_for_module_and_functions/2`; ingest time and counts per check in the Writer's sentinel (Sections 7, 16). |

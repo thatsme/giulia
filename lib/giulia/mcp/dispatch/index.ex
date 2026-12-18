@@ -84,8 +84,12 @@ defmodule Giulia.MCP.Dispatch.Index do
     with {:ok, tool} <- require_param(args, "tool"),
          {:ok, project} <- require_param(args, "project"),
          {:ok, payload_path} <- require_param(args, "payload_path") do
-      case Ingest.run_with_validation(tool, project, payload_path) do
-        {:ok, summary} -> {:ok, summary}
+      with {:ok, project_path, payload} <- Ingest.validate(tool, project, payload_path),
+           {:ok, _} <- Giulia.Daemon.Edge.resolve_ready(%{"path" => project_path}),
+           {:ok, summary} <- Ingest.run(tool, project_path, payload) do
+        {:ok, summary}
+      else
+        {:not_ready, info} -> {:error, Giulia.Daemon.Edge.not_ready_message(info)}
         {:error, reason} -> {:error, format_enrichment_error(reason)}
       end
     end

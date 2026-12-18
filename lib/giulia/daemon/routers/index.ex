@@ -232,7 +232,9 @@ defmodule Giulia.Daemon.Routers.Index do
         "for this {tool, project}",
     notes:
       "payload_path must fall under the enrichment_payload_roots allowlist; 422 otherwise. " <>
-        "Replace-on-ingest: prior findings for {tool, project} are deleted before the new set is written.",
+        "Replace-on-ingest: prior findings for {tool, project} are deleted before the new set is written. " <>
+        "409 while the project is not indexed or still being scanned or rebuilt (findings resolve to " <>
+        "functions through the index): poll GET /api/index/status until idle, then ingest.",
     category: "index"
   }
   post "/enrichment" do
@@ -240,9 +242,14 @@ defmodule Giulia.Daemon.Routers.Index do
     project = conn.body_params["project"]
     payload_path = conn.body_params["payload_path"]
 
-    case Giulia.Enrichment.Ingest.run_with_validation(tool, project, payload_path) do
-      {:ok, summary} ->
-        send_json(conn, 200, summary)
+    with {:ok, project_path, payload} <-
+           Giulia.Enrichment.Ingest.validate(tool, project, payload_path),
+         {:ok, _} <- Giulia.Daemon.Edge.resolve_ready(%{"path" => project_path}),
+         {:ok, summary} <- Giulia.Enrichment.Ingest.run(tool, project_path, payload) do
+      send_json(conn, 200, summary)
+    else
+      {:not_ready, info} ->
+        send_not_ready(conn, info)
 
       {:error, {:invalid_tool, _}} ->
         send_json(conn, 422, %{error: "Missing or invalid :tool"})

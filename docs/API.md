@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 256 · v0.4.0 · 2026-12-18
+> **Document version**: Build 259 · v0.4.0 · 2026-12-18
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -624,6 +624,8 @@ When fewer builds exist than the retention window, `pruned.pruned` is `0` and th
 
 Ingest output from external Elixir tools (Credo, Dialyzer, Sobelow, test coverage) and attach findings to graph vertices. Replaces all prior findings for the `(tool, project)` pair atomically — re-running an ingest is idempotent. Findings persist across source rescans (decoupled lifecycle: tool ingest cadence is typically per-PR, source scan cadence is per-edit).
 
+The project must be indexed: findings are resolved to functions through the index. While the project is being scanned, or rebuilt from its cache after a daemon restart, the ingest is refused with 409; a project with a cache but no index in memory starts that rebuild. Poll `GET /api/index/status` until the project is ready, then ingest again. The same rule applies to the MCP `index_enrichment` tool, whose error message carries the hint.
+
 **Parameters (JSON body):**
 
 | Field          | Required | Description                                                                                              |
@@ -673,6 +675,7 @@ Payload formats per tool:
 | 422  | `payload_path` is not a regular file (directory, symlink to dir, missing)         |
 | 422  | Tool not registered in `enrichment_sources.json`                                  |
 | 422  | Tool's parser failed on the payload (malformed JSON, unexpected schema)           |
+| 409  | Project not ready: `state` `scan_in_progress` (scan or rebuild running; poll `GET /api/index/status`) or `not_indexed` (never scanned: `POST /api/index/scan` first), with `error`, `path` and `hint` |
 
 ---
 

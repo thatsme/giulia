@@ -96,7 +96,7 @@ defmodule Giulia.MCP.Dispatch.RequiredParamsTest do
     end
 
     test "enrichment validates non-existent project directory" do
-      # Delegates to `Enrichment.Ingest.run_with_validation/3` which returns
+      # Delegates to `Enrichment.Ingest.validate/3` which returns
       # `{:error, {:invalid_project, _}}` for any project string that doesn't
       # resolve to an existing directory; the dispatch shim formats that
       # tuple as a human-readable error string for MCP clients.

@@ -30,12 +30,13 @@ defmodule Giulia.Enrichment.Ingest do
           | {:error, term()}
 
   @doc """
-  Validate inputs and run an enrichment ingest. Single source of truth
+  Validate the inputs of an enrichment ingest. Single source of truth
   for the validation cascade shared between HTTP `POST /api/index/enrichment`
-  and the MCP `index_enrichment` tool.
+  and the MCP `index_enrichment` tool, which then check that the project is
+  indexed and call `run/3` with the resolved paths.
 
   Returns:
-    * `{:ok, summary}` — ingest succeeded
+    * `{:ok, project_path, payload_path}` — both resolved to absolute paths
     * `{:error, {:invalid_tool, _}}` — tool string empty or non-binary
     * `{:error, {:invalid_project, project}}` — project path missing or
       didn't resolve to a directory
@@ -44,22 +45,20 @@ defmodule Giulia.Enrichment.Ingest do
       not under any allowed root from `ScanConfig.enrichment_payload_roots/0`
     * `{:error, {:payload_not_regular_file, payload_path}}` — path is a
       directory or symlink to one
-    * `{:error, reason}` — underlying ingest/parse failure (passes through
-      from `run/3`)
   """
-  @spec run_with_validation(term(), term(), term()) ::
-          result()
+  @spec validate(term(), term(), term()) ::
+          {:ok, String.t(), String.t()}
           | {:error,
              {:invalid_tool, term()}
              | {:invalid_project, term()}
              | {:invalid_payload_path, term()}
              | {:payload_path_not_under_root, String.t()}
              | {:payload_not_regular_file, String.t()}}
-  def run_with_validation(tool, project, payload_path) do
+  def validate(tool, project, payload_path) do
     with :ok <- validate_tool(tool),
          {:ok, resolved_project} <- validate_project(project),
          {:ok, resolved_payload} <- validate_payload_path(payload_path, resolved_project) do
-      run(tool, resolved_project, resolved_payload)
+      {:ok, resolved_project, resolved_payload}
     end
   end
 
@@ -114,10 +113,11 @@ defmodule Giulia.Enrichment.Ingest do
 
   @doc """
   Run an enrichment ingest. Returns `{:ok, summary}` on success or
-  `{:error, reason}` on parse failure / unknown tool. **Use
-  `run_with_validation/3` from protocol layers** — it covers the full
-  input cascade. Direct callers (tests, in-process callers) may use
-  this when inputs are already trusted.
+  `{:error, reason}` on parse failure / unknown tool. Protocol layers
+  call `validate/3` first; direct callers (tests, in-process callers) may
+  use this when inputs are already trusted. Locations resolve to
+  functions only when the project is indexed: with no index every finding
+  attaches to a module.
   """
   @spec run(atom() | String.t(), String.t(), String.t()) :: result()
   def run(tool, project_path, payload_path)

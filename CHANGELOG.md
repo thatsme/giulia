@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — no enrichment ingest into a project that is not indexed (build 259)
+
+After a daemon restart a project is rebuilt from its cache on its first
+request. An ingest that arrived first was parsed against an empty index
+and attached every finding to a module. `POST /api/index/enrichment` and
+the MCP `index_enrichment` tool now answer like the read endpoints while
+the project is not ready: 409 with `state` `scan_in_progress` (a scan or
+rebuild is running, and a cached project not in memory starts its
+rebuild) or `not_indexed` (the project was never scanned), and a hint.
+Input errors are still reported as 422 first. A project that was never
+scanned can no longer receive findings before its first scan.
+
 ### Fixed — Credo findings attached to their function (build 258)
 
 Credo findings were all stored at module scope: Credo reports file paths
