@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed � a relative project path started a scan of the daemon's own folder (build 250)
+
+A request whose project path was relative, such as a Windows path
+(`D:/...`) reaching the Linux container untranslated, was looked up by
+walking up its folders for a `GIULIA.md`. The walk ended at `.`, the
+daemon's working directory, and started a project context, and a full
+scan, of that folder. The graph build of that scan then failed on file
+paths with no folder in common. A relative path is now answered as a
+folder without a project (`needs_init`), and a graph built from such
+file paths skips the compiled-code pass instead of failing.
+
 ## [0.4.0 – Build 249] — 2026-12-17 — Local-chat subsystem removed: command, approval and transaction endpoints, LLM providers and the CLI client; no chat history written into analysed projects; project switching in the monitor shows its progress
 
 ### Fixed — switching project in the monitor gave no feedback

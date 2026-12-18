@@ -49,6 +49,17 @@ defmodule Giulia.Core.ContextManagerTest do
       result = ContextManager.get_context("/tmp/no_project_here_#{System.unique_integer()}")
       assert {:needs_init, _} = result
     end
+
+    # Protects: a relative path (a host path such as `D:/x` inside the Linux
+    # container) walked up to `.` and started a context, and a full scan, of
+    # the daemon's working directory, which has a GIULIA.md.
+    test "a relative path is never resolved to the working directory" do
+      for path <- ["D:/Not/A/Project", "lib/giulia", ".", ""] do
+        assert {:needs_init, ^path} = ContextManager.get_context(path)
+      end
+
+      refute Enum.any?(ContextManager.list_projects(), &(&1.path in [".", ""]))
+    end
   end
 
   describe "shutdown_project/1" do

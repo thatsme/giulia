@@ -375,7 +375,9 @@ defmodule Giulia.Knowledge.Builder do
     Enum.find(candidates, &File.dir?/1)
   end
 
-  # Infer the project root from AST file paths (common prefix of all source files)
+  # Infer the project root from AST file paths (common prefix of all source
+  # files). Relative paths with no folder in common (`lib/a.ex`, `test/b.exs`)
+  # have no root: nil, and the xref pass is skipped.
   defp infer_project_root(ast_data) do
     paths = Map.keys(ast_data)
 
@@ -394,10 +396,12 @@ defmodule Giulia.Knowledge.Builder do
           |> Enum.take_while(fn {a, b} -> a == b end)
           |> Enum.map(&elem(&1, 0))
         end)
-        |> Path.join()
-        |> strip_lib_suffix()
+        |> join_common_prefix()
     end
   end
+
+  defp join_common_prefix([]), do: nil
+  defp join_common_prefix(parts), do: parts |> Path.join() |> strip_lib_suffix()
 
   defp strip_lib_suffix(path) do
     if String.ends_with?(path, "/lib") or String.ends_with?(path, "\\lib") do

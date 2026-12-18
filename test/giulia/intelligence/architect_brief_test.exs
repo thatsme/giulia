@@ -9,16 +9,47 @@ defmodule Giulia.Intelligence.ArchitectBriefTest do
 
   alias Giulia.Intelligence.ArchitectBrief
 
-  @test_path "D:/Development/GitHub/Giulia"
+  alias Giulia.Context.Indexer
+  alias Giulia.Core.ContextManager
+
+  # A small project of its own: the brief starts a project context for it
+  # (the constitution section), and that context scans the project.
+  setup do
+    project =
+      Path.join(System.tmp_dir!(), "giulia_brief_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(Path.join(project, "lib"))
+    File.write!(Path.join(project, "GIULIA.md"), "# Brief fixture\n")
+    File.write!(Path.join(project, "lib/a.ex"), "defmodule BriefFixture.A do\nend\n")
+
+    on_exit(fn ->
+      ContextManager.shutdown_project(project)
+      wait_until_idle(project, 100)
+      File.rm_rf!(project)
+    end)
+
+    %{test_path: project}
+  end
+
+  defp wait_until_idle(_project, 0), do: :ok
+
+  defp wait_until_idle(project, attempts) do
+    if Indexer.status(project).status in [:scanning, :building] do
+      Process.sleep(100)
+      wait_until_idle(project, attempts - 1)
+    else
+      :ok
+    end
+  end
 
   describe "build/1 basic contract" do
-    test "returns {:ok, map()} for a valid project path" do
-      assert {:ok, brief} = ArchitectBrief.build(@test_path)
+    test "returns {:ok, map()} for a valid project path", %{test_path: test_path} do
+      assert {:ok, brief} = ArchitectBrief.build(test_path)
       assert is_map(brief)
     end
 
-    test "includes all required sections" do
-      {:ok, brief} = ArchitectBrief.build(@test_path)
+    test "includes all required sections", %{test_path: test_path} do
+      {:ok, brief} = ArchitectBrief.build(test_path)
 
       assert Map.has_key?(brief, :brief_version)
       assert Map.has_key?(brief, :timestamp)
@@ -29,21 +60,21 @@ defmodule Giulia.Intelligence.ArchitectBriefTest do
       assert Map.has_key?(brief, :constitution)
     end
 
-    test "brief_version is a string" do
-      {:ok, brief} = ArchitectBrief.build(@test_path)
+    test "brief_version is a string", %{test_path: test_path} do
+      {:ok, brief} = ArchitectBrief.build(test_path)
       assert is_binary(brief.brief_version)
     end
 
-    test "timestamp is ISO 8601" do
-      {:ok, brief} = ArchitectBrief.build(@test_path)
+    test "timestamp is ISO 8601", %{test_path: test_path} do
+      {:ok, brief} = ArchitectBrief.build(test_path)
       assert is_binary(brief.timestamp)
       assert {:ok, _, _} = DateTime.from_iso8601(brief.timestamp)
     end
   end
 
   describe "build/1 project section" do
-    test "project section has expected shape" do
-      {:ok, brief} = ArchitectBrief.build(@test_path)
+    test "project section has expected shape", %{test_path: test_path} do
+      {:ok, brief} = ArchitectBrief.build(test_path)
       project = brief.project
 
       assert is_map(project)
@@ -67,15 +98,15 @@ defmodule Giulia.Intelligence.ArchitectBriefTest do
   end
 
   describe "build/1 topology section" do
-    test "topology section is a map" do
-      {:ok, brief} = ArchitectBrief.build(@test_path)
+    test "topology section is a map", %{test_path: test_path} do
+      {:ok, brief} = ArchitectBrief.build(test_path)
       assert is_map(brief.topology)
     end
   end
 
   describe "build/1 health section" do
-    test "health section is a map" do
-      {:ok, brief} = ArchitectBrief.build(@test_path)
+    test "health section is a map", %{test_path: test_path} do
+      {:ok, brief} = ArchitectBrief.build(test_path)
       assert is_map(brief.health)
     end
   end

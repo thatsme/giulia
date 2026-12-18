@@ -237,22 +237,28 @@ defmodule Giulia.Core.ContextManager do
     end
   end
 
+  # A relative path is resolved against the daemon's own working directory,
+  # not against any project: walking up from it ends at `.`, which would
+  # start a context (and a scan) of whatever folder the daemon runs in.
   defp maybe_start_context(path) do
-    if initialized?(path) do
-      start_context(path)
-    else
-      # Walk up to find nearest GIULIA.md
-      case find_project_root(path) do
-        {:ok, root} ->
-          # Found a parent project - use that context
-          case lookup_context(root) do
-            {:ok, pid} -> {:ok, pid}
-            :not_found -> start_context(root)
-          end
+    cond do
+      Path.type(path) != :absolute -> {:needs_init, path}
+      initialized?(path) -> start_context(path)
+      true -> start_context_from_parent(path)
+    end
+  end
 
-        :not_found ->
-          {:needs_init, path}
-      end
+  # Walk up to the nearest GIULIA.md and use that project's context.
+  defp start_context_from_parent(path) do
+    case find_project_root(path) do
+      {:ok, root} ->
+        case lookup_context(root) do
+          {:ok, pid} -> {:ok, pid}
+          :not_found -> start_context(root)
+        end
+
+      :not_found ->
+        {:needs_init, path}
     end
   end
 

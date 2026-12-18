@@ -495,6 +495,19 @@ defmodule Giulia.Knowledge.BuilderTest do
       # At least 50 module vertices + 50 function vertices
       assert Graph.num_vertices(graph) >= 100
     end
+
+    # Protects: relative file paths with no folder in common (a scan of `.`)
+    # crashed the graph build in its project-root inference (`Path.join([])`).
+    test "relative paths with no common folder build a graph" do
+      data = %{
+        "lib/a.ex" => %{modules: [%{name: "RelA", line: 1}]},
+        "test/b_test.exs" => %{modules: [%{name: "RelBTest", line: 1}]}
+      }
+
+      graph = Builder.build_graph(data)
+      assert Graph.has_vertex?(graph, "RelA")
+      assert Graph.has_vertex?(graph, "RelBTest")
+    end
   end
 
   # ============================================================================
