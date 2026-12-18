@@ -143,4 +143,69 @@ defmodule Giulia.Enrichment.WriterReaderTest do
       assert f.resolution_ambiguous == true
     end
   end
+
+  describe "ingests/1" do
+    # Protects: the monitor shows which tools were ingested, when, and how
+    # many findings each stored — an empty ingest included.
+    test "one entry per ingested tool, with its time and count", %{project: project} do
+      assert Reader.ingests(project) == []
+
+      {:ok, _} =
+        Writer.replace_for(:sobelow, project, [
+          finding([]),
+          finding(function: "baz"),
+          finding(function: "qux", check: "SQL.Query")
+        ])
+
+      {:ok, _} = Writer.replace_for(:credo, project, [])
+
+      assert [
+               %{tool: :credo, findings: 0, run_at: %DateTime{}, by_check: %{}},
+               %{
+                 tool: :sobelow,
+                 findings: 3,
+                 run_at: %DateTime{},
+                 by_check: %{"Credo.Check.X" => 2, "SQL.Query" => 1}
+               }
+             ] = Reader.ingests(project)
+    end
+
+    test "an ingest recorded before times were kept has no time or count", %{project: project} do
+      {:ok, db} = Store.get_db(project)
+      CubDB.put(db, {:enrichment, :dialyzer, project, :__ingested__}, true)
+
+      assert [%{tool: :dialyzer, run_at: nil, findings: nil, by_check: %{}}] =
+               Reader.ingests(project)
+    end
+
+    test "a path without a cache has no ingests" do
+      assert Reader.ingests("/nonexistent/project/#{System.unique_integer([:positive])}") == []
+    end
+  end
+
+  describe "fetch_for_module_and_functions/2" do
+    # Protects: a module's view gathers its own findings and those of its
+    # functions, not those of nested modules or modules sharing a prefix.
+    test "the module and its own functions only", %{project: project} do
+      {:ok, _} =
+        Writer.replace_for(:credo, project, [
+          finding(scope: :module, module: "Foo", function: nil, arity: nil, message: "own"),
+          finding(function: "bar", arity: 1, message: "bar/1"),
+          finding(function: "baz", arity: 0, message: "baz/0"),
+          finding(module: "Foo.Inner", function: "x", arity: 0, message: "nested"),
+          finding(module: "FooBar", function: "y", arity: 0, message: "prefix")
+        ])
+
+      assert %{credo: findings} = Reader.fetch_for_module_and_functions(project, "Foo")
+      assert findings |> Enum.map(& &1.message) |> Enum.sort() == ["bar/1", "baz/0", "own"]
+    end
+
+    test "never ingested, and ingested with nothing on the module", %{project: project} do
+      assert Reader.fetch_for_module_and_functions(project, "Foo") == %{}
+
+      {:ok, _} = Writer.replace_for(:coverage, project, [finding(module: "Other")])
+      assert Reader.fetch_for_module_and_functions(project, "Foo") == %{coverage: []}
+      assert Reader.fetch_for_module_and_functions(project, "") == %{coverage: []}
+    end
+  end
 end

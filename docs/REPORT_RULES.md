@@ -95,7 +95,7 @@ Call endpoints in this order. All require `?path=<project_path>` query param.
 | Endpoint | Key Fields | Report Section |
 |---|---|---|
 | `GET /api/index/summary` | modules, functions, types, specs, structs, callbacks | Executive Summary |
-| `GET /api/index/status` | files_scanned, state, cache_status | Executive Summary |
+| `GET /api/index/status` | files_scanned, state, cache_status, `enrichments` (external-tool ingests: tool, run_at, findings, by_check) | Executive Summary; gates Stage 7 and Sections 10, 10c |
 | `GET /api/index/complexity` | per-function cognitive complexity, sorted desc | God Modules drill-down |
 | `GET /api/knowledge/api_surface` | public/private function ratio per module | Executive Summary, API Surface |
 
@@ -167,23 +167,28 @@ the action is relevant (e.g., god module split recommendations).
 
 ### Stage 7: External Tool Findings (Build 156+, conditional)
 
-Run only when external-tool enrichments have been ingested for the project.
-**Use a positive "is the project enriched?" signal — the same one Section 10
-gates on (`tools_ingested(project) != []`), not a shape test.** The project is
-enriched if **any** `dead_code.dead[*].enrichments` map carries at least one
-tool key — *even when its list is empty* (`%{credo: []}`) — OR any entry carries
-an `:enrichments_summary` (the per-response cap fired). Only when **every**
-entry's `enrichments` is literally `%{}` with no tool key anywhere **and** no
-`:enrichments_summary` is present has the project never been enriched — skip
-Stage 7 entirely.
+Run only when external-tool output has been ingested for the project:
+**`enrichments` in `GET /api/index/status` (Stage 1) is a non-empty list.**
+Each entry names a `tool` (`credo`, `dialyzer`, `sobelow`, `coverage`), the
+time of its last ingest (`run_at`), how many findings it stored
+(`findings`) and how many per check (`by_check`). An empty list means the
+project was never enriched — skip Stage 7, Section 10 and Section 10c. An
+entry with `findings: 0` is enriched-but-clean: the tool ran and found
+nothing, which Section 10 reports as such. This is the one signal Stage 7,
+Section 10 and Section 10c share; do not infer it from the shape of the
+`enrichments` maps on `dead_code` entries (the per-response cap clears them).
 
-Do **not** skip on uniform `%{credo: []}`: that is enriched-but-clean (the
-integration ran and found nothing on these targets), which is exactly what
-Stage 7 / Section 10 should report. A bare-shape check (`uniformly %{}`) is
-fragile — it also misreads the cap-cleared case (`apply_response_cap` resets
-every entry to `%{}` when the per-response cap fires, leaving the signal only
-in `:enrichments_summary`). Key off "is enriched?", one signal, shared with
-Section 10.
+Two kinds of tools:
+
+- **Finding tools** — `credo`, `dialyzer`, `sobelow`: problems at a line of
+  a function or a module (Section 10). Sobelow findings are security
+  findings; their severity is Sobelow's confidence (high → error, medium →
+  warning, low → info).
+- **Coverage** — `coverage`: for each function not fully run by the tests,
+  `uncovered` (warning: no executable line ran) or `partially_covered`
+  (info), with `covered_lines` and `relevant_lines`. A function with no
+  coverage finding was fully covered or has no executable lines. Coverage
+  is reported in Section 10c, never as rows of Section 10.
 
 The findings are not fetched via a dedicated bulk endpoint. They flow
 through two paths Stage 4 / Stage 5 already collect:
@@ -208,6 +213,7 @@ The dedicated endpoint is `GET /api/intelligence/enrichments?path=P&mfa=...`
 |---|---|---|
 | `GET /api/intelligence/enrichments?path=P&mfa=Mod.fn/N` | `findings: %{tool => [%{severity, check, message, line, ...}]}` | External Tool Findings |
 | `GET /api/intelligence/enrichments?path=P&module=Mod` | same shape, module-scoped findings | External Tool Findings |
+| `GET /api/intelligence/enrichments?path=P&module=Mod&include_functions=true` | same shape, the module's findings and those of its own functions | Test Coverage (10c), Section 2 nominal coverage |
 
 **Distinguish the two empty shapes** in commentary:
 
@@ -282,7 +288,8 @@ Three sub-tables: Red (>= 60), Yellow (30-59), Green (< 30).
 - Yellow zone: list ALL modules individually (abbreviated — score and zone only is acceptable for large projects)
 - Green zone: count only, optionally list notable modules
 - `has_test` comes from real file cross-referencing (`suggest_test_file` maps `lib/foo.ex` to `test/foo_test.exs` and checks `File.exists?`). It is NOT inferred. If has_test is false, there is genuinely no matching `_test.exs` file by naming convention. Note: non-standard test locations (e.g., `test/livebook_teams/` for a `Livebook.Hubs` module) will show as false — the detection uses path convention only.
-- **Assertion floor (MANDATORY)**: `has_test = true` only means the file exists, not that it tests anything. For every module the heatmap marks as tested, open the mapped test file and count real assertion macros (`assert`, `refute`, `assert_raise`, `assert_receive`, `assert_received`, `catch_throw`, `catch_exit`). A file under the floor — fewer than 2 real assertions, or fewer than 10 lines of test body — is **nominal coverage**: treat the module as untested in the report (move it to the gap analysis below), and note that its heatmap score is 25 points lower than it should be because the file-existence check credited it. Do not silently trust the flag.
+- **Measured coverage first**: when `coverage` is among the ingested tools (Stage 1 `enrichments`), it replaces the assertion floor below for deciding nominal coverage. For each module the heatmap marks as tested, read `GET /api/intelligence/enrichments?path=P&module=M&include_functions=true`: if every function of the module that has executable lines carries an `uncovered` finding (compare with the module's functions from `GET /api/index/functions?module=M`; a `defdelegate` or a function without code carries no finding), the module is **nominal coverage** — its test file runs none of its code. Report the counts ("0 of N functions run by tests") instead of an assertion count. If the coverage ingest's `run_at` is older than the module's last change (findings with a stale `source_digest_at_run`), say the coverage may be out of date. Without a coverage ingest, apply the assertion floor.
+- **Assertion floor (MANDATORY without coverage data)**: `has_test = true` only means the file exists, not that it tests anything. For every module the heatmap marks as tested, open the mapped test file and count real assertion macros (`assert`, `refute`, `assert_raise`, `assert_receive`, `assert_received`, `catch_throw`, `catch_exit`). A file under the floor — fewer than 2 real assertions, or fewer than 10 lines of test body — is **nominal coverage**: treat the module as untested in the report (move it to the gap analysis below), and note that its heatmap score is 25 points lower than it should be because the file-existence check credited it. Do not silently trust the flag.
 - See "Key Scoring Formulas" above for the test weight interaction — verify `has_test` values are plausible before interpreting red-zone counts
 - **Test Coverage Gap Analysis (MANDATORY)**: After the heatmap tables, include a sub-section listing
   ALL modules that lack test files, grouped by reason. Every untested module must have an explanation:
@@ -432,19 +439,24 @@ Function-level edges: <count> MFA→MFA call edges
   have already been filtered against MFA-tuple, capture, apply, and
   Task.start_link forms). If a finding still lists, the absence is real
   within the static-analysis surface.
-- Per-codebase residuals to acknowledge in commentary (not as table rows):
-  - `__skills__/0` in SkillRouter — overridden by `@before_compile`. Should
-    be exempted via the `@dead_code_ignore` module attribute, not flagged.
 - **External-tool cross-reference**: when entries carry `:enrichments`, name
   the strongest signal in commentary. A function listed here AND with
   Dialyzer `:no_return` or `unused_fun` in its enrichments is the
-  highest-confidence "delete this" recommendation in the report.
+  highest-confidence "delete this" recommendation in the report. Equally
+  strong: a function listed here AND carrying a `coverage` `uncovered`
+  finding — nothing calls it and no test runs it. A function listed here
+  with **no** coverage finding while coverage is ingested is run by the
+  tests only: name it as such (it may be test scaffolding, or code whose
+  only caller was removed).
 
 ### Section 10: External Tool Findings (Build 156+)
 
-**Conditional section** — include only if `tools_ingested(project) != []`. If
-the project has never been enriched (no `POST /api/index/enrichment` calls
-landed for it), skip this section entirely.
+**Conditional section** — include only if a finding tool (`credo`,
+`dialyzer`, `sobelow`) is among the ingested tools (Stage 1 `enrichments`).
+If none is, skip this section entirely. Coverage findings never appear in
+this section's tables (Section 10c reports them). Group Sobelow rows under
+their own "Security" heading inside 10a/10b: a security finding is read
+differently from a style or type finding.
 
 **Two sub-tables.**
 
@@ -489,6 +501,40 @@ detail elsewhere. Useful sentence to land:
 
 > "X errors here that also appear in high-blast-radius callers (Section 6)
 > are top fix candidates."
+
+### Section 10c: Test Coverage (conditional)
+
+Include only if `coverage` is among the ingested tools (Stage 1
+`enrichments`).
+
+**Header line (always):**
+
+> "Coverage report ingested at `<run_at>`: `<uncovered>` functions not run
+> by any test, `<partially_covered>` partially run (from `by_check`)."
+
+**Table — coverage where it matters.** Columns: Module | Rank (hub #N /
+change risk #N) | Not run (`uncovered`) | Partly run (`partially_covered`) |
+Examples. Rows: the Top 5 Hubs (Section 3) and the Change Risk Top 10
+(Section 4), deduplicated. For each, read
+`GET /api/intelligence/enrichments?path=P&module=M&include_functions=true`
+and count its `coverage` findings by check; under Examples name up to three
+uncovered functions as `name/arity`, then partly run ones with their
+`covered_lines/relevant_lines`. A module with no coverage finding is fully
+covered: write "fully covered", it is a result, not a gap.
+
+**Rules:**
+
+- Do not list every uncovered function of the project: the counts in the
+  header carry the project-wide picture; the table is for the modules where
+  a missing test has the largest blast radius.
+- Coverage is a measurement of one test run. If the ingest is older than
+  recent changes (findings whose `provenance.source_digest_at_run` differs
+  from the current file digest), say so in one line and how many findings
+  are affected.
+- Cross-reference Section 2: a module the heatmap credits as tested
+  (`has_test = true`) that appears here with every function `uncovered` is
+  nominal coverage, already listed in Section 2's gap analysis — refer to
+  it, do not repeat it.
 
 ### Section 11: Struct Lifecycle
 
@@ -693,8 +739,8 @@ confidence, `cross_process_call_cycle` at `medium` confidence.
 Synthesize findings into concrete, prioritized recommendations.
 
 **Priority levels:**
-- **P0**: Blocking issues — cycles (cross-module dependency cycles, see Section 13, *and* `cross_process_call_cycle` at `high` confidence), behaviour fractures, crashes, L2/L3 edge-parity divergence, and error-tier convention violations that are correctness/security bugs (`runtime_atom_creation`, `silent_rescue`)
-- **P1**: High-risk gaps — unprotected hubs, god modules with high fan-in, `try_rescue_flow_control` violations, nominal-coverage modules masquerading as tested
+- **P0**: Blocking issues — cycles (cross-module dependency cycles, see Section 13, *and* `cross_process_call_cycle` at `high` confidence), behaviour fractures, crashes, L2/L3 edge-parity divergence, error-tier convention violations that are correctness/security bugs (`runtime_atom_creation`, `silent_rescue`), and Sobelow findings at severity `error` (high confidence: SQL injection, XSS, remote code execution, unsafe `binary_to_term` on input)
+- **P1**: High-risk gaps — unprotected hubs, god modules with high fan-in, `try_rescue_flow_control` violations, nominal-coverage modules masquerading as tested, Sobelow findings at severity `warning`, and functions of the Top 5 Hubs or Change Risk Top 10 that no test runs (Section 10c)
 - **P2**: Improvement opportunities — god module splits, coupling reduction, dead code, structural (co-located or behaviour-pair) dependency cycles
 - **P3**: Polish — spec coverage for non-hub modules, doc coverage, warning/info convention drift
 

@@ -89,6 +89,8 @@ defmodule Giulia.MonitorWeb.PanelComponents do
         </dd>
         <dt>Graph</dt>
         <dd>{graph_counts(@status.stats)}</dd>
+        <dt>Tool output</dt>
+        <dd>{ingests_line(Map.get(@status, :ingests, []))}</dd>
       </dl>
       <.scan_history :if={@status} scans={Map.get(@status, :scans, [])} />
     </section>
@@ -267,12 +269,45 @@ defmodule Giulia.MonitorWeb.PanelComponents do
               {s[:reductions_pct]}% reductions · {s[:memory_kb]} KB · queue {s[:message_queue]}
             </span>
           </dd>
+          <dt>Tool findings</dt>
+          <dd>{findings_summary(@d[:findings])}</dd>
         </dl>
+        <.tool_findings :if={findings_list(@d[:findings]) != []} list={findings_list(@d[:findings])} />
         <details>
           <summary>Index details</summary>
           <pre>{@d.details}</pre>
         </details>
     </div>
+    """
+  end
+
+  attr(:list, :list, required: true)
+
+  # The external-tool findings on the module and its functions, errors
+  # first: what Credo, Dialyzer, Sobelow and the coverage report said.
+  defp tool_findings(assigns) do
+    ~H"""
+    <details class="findings" open>
+      <summary>Findings</summary>
+      <table class="table">
+        <tr>
+          <th>Severity</th>
+          <th>Tool</th>
+          <th>Check</th>
+          <th>Function</th>
+          <th>Line</th>
+          <th>Message</th>
+        </tr>
+        <tr :for={f <- @list}>
+          <td class={severity_class(f[:severity])}>{f[:severity]}</td>
+          <td>{f.tool}</td>
+          <td>{f[:check]}</td>
+          <td>{finding_target(f)}</td>
+          <td>{f[:line]}</td>
+          <td>{f[:message]}</td>
+        </tr>
+      </table>
+    </details>
     """
   end
 
@@ -604,6 +639,37 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   end
 
   defp mismatches(status), do: get_in(status, [:toolchain, :mismatches]) || []
+
+  defp ingests_line([]), do: "none ingested"
+  defp ingests_line(ingests), do: Enum.map_join(ingests, " · ", &ingest_text/1)
+
+  defp ingest_text(%{tool: tool, findings: nil}), do: "#{tool}"
+
+  defp ingest_text(%{tool: tool, findings: count, run_at: at}),
+    do: "#{tool} #{count} (#{Calendar.strftime(at, "%d %b %H:%M")} UTC)"
+
+  defp findings_summary(nil), do: "–"
+  defp findings_summary(%{tools: []}), do: "no tool output ingested for this project"
+
+  defp findings_summary(%{tools: tools, list: []}),
+    do: "none from #{Enum.join(tools, ", ")}"
+
+  defp findings_summary(%{list: list}) do
+    list
+    |> Enum.frequencies_by(& &1[:severity])
+    |> then(fn counts -> for s <- [:error, :warning, :info], counts[s], do: "#{counts[s]} #{s}" end)
+    |> Enum.join(" · ")
+  end
+
+  defp findings_list(%{list: list}), do: list
+  defp findings_list(_findings), do: []
+
+  defp finding_target(%{function: function, arity: arity}), do: "#{function}/#{arity}"
+  defp finding_target(_module_scope), do: "module"
+
+  defp severity_class(:error), do: "error"
+  defp severity_class(:warning), do: "warn"
+  defp severity_class(_info), do: "muted"
 
   defp graph_counts(nil), do: "–"
 

@@ -224,7 +224,9 @@ defmodule Giulia.Context.Indexer do
   `GET /api/index/status` route and the MCP `index_status` tool.
   With a project, also carries `compile_coverage`
   (`Giulia.Context.ScanConfig.compile_coverage/1`), `compile`, the
-  outcome of the project's last xref compile (`t:compile_result/0`), and
+  outcome of the project's last xref compile (`t:compile_result/0`),
+  `enrichments`, the external-tool ingests of the project
+  (`Giulia.Enrichment.Reader.ingests/1`), and
   `freshness`, how far the index is behind the files on disk
   (`Giulia.Context.Freshness.report/1`; `nil` while the project is not
   indexed or is being scanned).
@@ -262,6 +264,7 @@ defmodule Giulia.Context.Indexer do
             merkle_root: merkle_root,
             compile_coverage: Giulia.Context.ScanConfig.compile_coverage(project_path),
             freshness: Giulia.Context.Freshness.report(project_path),
+            enrichments: Giulia.Enrichment.Reader.ingests(project_path),
             toolchain: Giulia.Context.Toolchain.report(project_path)
           }
       end

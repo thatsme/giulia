@@ -23,6 +23,7 @@ defmodule Giulia.Monitor.Panels do
   """
 
   alias Giulia.Daemon.{Consistency, Edge}
+  alias Giulia.Enrichment.Reader
   alias Giulia.Knowledge.{Facade, Store}
 
   @max_depth 3
@@ -86,15 +87,16 @@ defmodule Giulia.Monitor.Panels do
              status: map(),
              stats: map() | nil,
              metrics_ready: boolean(),
-             scans: [Giulia.Context.ScanLog.entry()]
+             scans: [Giulia.Context.ScanLog.entry()],
+             ingests: [map()]
            }}
   def status(raw_path) do
     status = Giulia.Context.Indexer.status_with_cache(raw_path)
 
-    scans =
+    {scans, ingests} =
       case status.project_path do
-        nil -> []
-        path -> Giulia.Context.Indexer.scan_history(path)
+        nil -> {[], []}
+        path -> {Giulia.Context.Indexer.scan_history(path), Reader.ingests(path)}
       end
 
     {stats, metrics_ready} =
@@ -103,7 +105,8 @@ defmodule Giulia.Monitor.Panels do
         _ -> {nil, false}
       end
 
-    {:ok, %{status: status, stats: stats, metrics_ready: metrics_ready, scans: scans}}
+    {:ok,
+     %{status: status, stats: stats, metrics_ready: metrics_ready, scans: scans, ingests: ingests}}
   end
 
   @doc """
@@ -248,7 +251,10 @@ defmodule Giulia.Monitor.Panels do
   Panel E: what the index holds on `module`: the module details text (as
   `GET /api/index/module_details`), its heatmap entry, its change-risk
   entry (`nil` when the module is not among the ranked ones), and the
-  runtime hot spots of this node attributed to it. Unresolved calls come
+  runtime hot spots of this node attributed to it, and the external-tool
+  findings (Credo, Dialyzer, Sobelow, coverage) on the module and its
+  functions: `tools` are the tools ingested for the project, `list` the
+  findings, errors first, each with its `tool`. Unresolved calls come
   from `analysis(path, :undefined_calls)`, which the client loads once per
   graph: computing them takes seconds.
   """
@@ -259,7 +265,8 @@ defmodule Giulia.Monitor.Panels do
              details: String.t(),
              heatmap: map(),
              change_risk: map() | nil,
-             hot_spots: [map()]
+             hot_spots: [map()],
+             findings: %{tools: [atom()], list: [map()]}
            }}
           | failure()
   def module_details(raw_path, module) do
@@ -286,10 +293,26 @@ defmodule Giulia.Monitor.Panels do
            details: Giulia.Context.Store.Formatter.module_details(path, module),
            heatmap: entry,
            change_risk: Enum.find(risk.modules, &(&1.module == module)),
-           hot_spots: hot_spots(path, module)
+           hot_spots: hot_spots(path, module),
+           findings: tool_findings(path, module)
          }}
     end
   end
+
+  defp tool_findings(path, module) do
+    by_tool = Reader.fetch_for_module_and_functions(path, module)
+
+    list =
+      by_tool
+      |> Enum.flat_map(fn {tool, findings} -> Enum.map(findings, &Map.put(&1, :tool, tool)) end)
+      |> Enum.sort_by(&{severity_rank(&1[:severity]), &1.tool, &1[:function] || "", &1[:line] || 0})
+
+    %{tools: by_tool |> Map.keys() |> Enum.sort(), list: list}
+  end
+
+  defp severity_rank(:error), do: 0
+  defp severity_rank(:warning), do: 1
+  defp severity_rank(_info), do: 2
 
   defp hot_spots(path, module) do
     case Giulia.Runtime.Inspector.hot_spots(:local, path) do

@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 251 · v0.4.0 · 2026-12-18
+> **Document version**: Build 256 · v0.4.0 · 2026-12-18
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -428,6 +428,13 @@ analysis since the daemon started:
 `freshness` reports how far the index is behind the files on disk (see
 [Index freshness](#index-freshness)); `null` while the project is not
 indexed or a scan of it is running.
+
+`enrichments` lists the external-tool output ingested for the project
+(`POST /api/index/enrichment`), one entry per tool: `tool`, `run_at` (the
+last ingest), `findings` (how many it stored) and `by_check` (findings per
+check, e.g. `{"uncovered": 831, "partially_covered": 77}` for coverage).
+`run_at` and `findings` are `null` and `by_check` empty for an ingest
+recorded by an earlier build. An empty list: nothing ingested.
 
 `toolchain` compares the Elixir and OTP versions the project declares with
 the daemon's own: `project` (`elixir_requirement` from `mix.exs`, pinned
@@ -3065,8 +3072,11 @@ Drill-down query for external-tool enrichment findings (Credo, Dialyzer, Sobelow
 | `path`   | Yes               | Host project path                                                                            |
 | `mfa`    | One of mfa/module | Function MFA in `Module.function/arity` form (e.g., `Giulia.Knowledge.Store.audit/1`)        |
 | `module` | One of mfa/module | Module-level findings (e.g., `Giulia.Knowledge.Store`)                                       |
+| `include_functions` | No     | With `module`: `true` adds the findings on the module's own functions (not those of modules nested in it). Default `false` |
 
 Exactly one of `mfa` or `module` must be provided. Providing neither returns HTTP 400.
+Which tools were ingested, when, and how many findings per check: `enrichments`
+in `GET /api/index/status`.
 
 **Example (MFA-level):**
 

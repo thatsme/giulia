@@ -6,6 +6,23 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — external-tool findings in the monitor and the index status (build 256)
+
+- The module panel of the graph page (`/ui`) lists the findings of Credo,
+  Dialyzer, Sobelow and the coverage report on the module and its
+  functions: severity, tool, check, function, line and message, errors
+  first, with a count per severity. It says when nothing was ingested for
+  the project, or when the ingested tools found nothing on the module.
+- The project status panel lists the tools ingested, with their findings
+  and the time of the last ingest.
+- `GET /api/index/status` (and MCP `index_status`) carries `enrichments`:
+  per ingested tool, `run_at`, `findings` and `by_check`. Ingests made by
+  an earlier build are listed without time and counts until the tool is
+  ingested again.
+- `GET /api/intelligence/enrichments` (and the MCP tool) takes
+  `include_functions=true` with `module`: the findings on the module and
+  on its own functions together.
+
 ### Added — test coverage per function as an enrichment source (build 255)
 
 `POST /api/index/enrichment` accepts `"tool": "coverage"` with an

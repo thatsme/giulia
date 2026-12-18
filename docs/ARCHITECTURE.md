@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 255 · v0.4.0 · 2026-12-18
+> **Document version**: Build 256 · v0.4.0 · 2026-12-18
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -720,7 +720,7 @@ Knowledge.Metrics.dead_code       attaches :enrichments per dead entry via
 | `Enrichment.Sources.Coverage` | ExCoveralls JSON parser (tool `coverage`): per indexed function, the executable lines of its range and how many a test ran; `uncovered` (none) and `partially_covered` findings carry `covered_lines` / `relevant_lines`; fully covered functions and files absent from the report give none |
 | `Enrichment.FunctionIndex` | `file:line` to function for sources that report locations: a function's range runs from its first line to the line before the next function of the file (the index has no end lines); otherwise the file's module, flagged ambiguous when functions of different names cover the line |
 | `Enrichment.Writer` | Replace-on-ingest CubDB writes, provenance stamping, sentinel marker |
-| `Enrichment.Reader` | Per-MFA / per-module lookups with never-ingested vs no-findings distinction |
+| `Enrichment.Reader` | Per-MFA / per-module lookups with never-ingested vs no-findings distinction; a module with its own functions (`fetch_for_module_and_functions/2`, `include_functions=true`); the ingests with time and counts per check (`ingests/1`, read from the per-tool sentinel the Writer stores) |
 | `Enrichment.Ingest` | Orchestrator; emits `[:giulia, :enrichment, :ingest \| :parse_error \| :read]` telemetry |
 | `Enrichment.Consumer` | Shared helper used by `pre_impact_check` and `dead_code` to attach `:enrichments` per entry and apply per-entry / per-response caps |
 
@@ -1262,7 +1262,11 @@ rebuild may find the worker still computing the metrics it reads.
 
 Phase 1 panels: project status, request feed, graph canvas, module details
 and analysis lists. The status panel also lists the project's recent scans
-(`Indexer.scan_history/1`), refreshed with the status. The supervision
+(`Indexer.scan_history/1`), refreshed with the status, and the external-tool
+output ingested for it (tool, findings, time; `Enrichment.Reader.ingests/1`).
+The module details panel lists the findings of Credo, Dialyzer, Sobelow and
+the coverage report on the module and its functions, errors first, with a
+count per severity. The supervision
 tree panel shows the project's static supervision tree as
 `GET /api/knowledge/supervision` serves it (strategy, restart type other than
 `permanent`, dynamic, conditional and unresolved children), read in the
@@ -1439,6 +1443,7 @@ returning after a few releases.
 
 | Doc version | Date | Highlights |
 |---|---|---|
+| Build 256 (unreleased after v0.4.0) | 2026-12-18 | External-tool findings in the monitor (module details, status panel); `Enrichment.Reader.ingests/1` and `fetch_for_module_and_functions/2`; ingest time and counts per check in the Writer's sentinel (Sections 7, 16). |
 | Build 255 (unreleased after v0.4.0) | 2026-12-18 | Coverage enrichment source (ExCoveralls JSON, per-function findings); fifteen code-tier modules in the digest (Sections 4, 7). |
 | Build 254 (unreleased after v0.4.0) | 2026-12-18 | Sobelow enrichment source and `Enrichment.FunctionIndex`; fourteen code-tier modules in the digest (Sections 4, 7). |
 | Build 253 (unreleased after v0.4.0) | 2026-12-18 | Dead-code detection counts calls in inline `~H` templates, `as:` aliases, calls through imports (`Knowledge.ModuleImports`, explicit and `use`-injected), function plugs, `__using__` and `__before_compile__`; `.heex` templates bound by the `embed_templates` folder convention; twelve code-tier modules in the digest (Sections 4, 8, 18). |

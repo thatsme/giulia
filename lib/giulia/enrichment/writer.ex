@@ -51,19 +51,26 @@ defmodule Giulia.Enrichment.Writer do
 
       sentinel_key = {:enrichment, tool, project_path, :__ingested__}
 
+      findings_count =
+        Enum.reduce(grouped, 0, fn {_k, vals}, acc -> acc + length(vals) end)
+
       :ok =
         CubDB.transaction(db, fn tx ->
           tx = Enum.reduce(old_keys, tx, &CubDB.Tx.delete(&2, &1))
           tx = Enum.reduce(grouped, tx, fn {key, vals}, acc -> CubDB.Tx.put(acc, key, vals) end)
           # Sentinel: "this {tool, project} has been ingested at least
           # once" — preserved across empty ingests so tools_ingested/1
-          # distinguishes "never ran" from "ran, no findings."
-          tx = CubDB.Tx.put(tx, sentinel_key, true)
+          # distinguishes "never ran" from "ran, no findings." It records
+          # when and how many (`Reader.ingests/1`).
+          sentinel = %{
+            run_at: DateTime.utc_now(),
+            findings: findings_count,
+            by_check: Enum.frequencies_by(findings, &to_string(&1[:check]))
+          }
+
+          tx = CubDB.Tx.put(tx, sentinel_key, sentinel)
           {:commit, tx, :ok}
         end)
-
-      findings_count =
-        Enum.reduce(grouped, 0, fn {_k, vals}, acc -> acc + length(vals) end)
 
       {:ok,
        %{

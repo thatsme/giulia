@@ -180,13 +180,23 @@ defmodule Giulia.Daemon.Routers.Intelligence do
         format: "Module.func/arity",
         doc: "Target MFA (provide mfa OR module)"
       },
-      module: %{required: false, in: "query", doc: "Target module (provide mfa OR module)"}
+      module: %{required: false, in: "query", doc: "Target module (provide mfa OR module)"},
+      include_functions: %{
+        required: false,
+        in: "query",
+        doc:
+          "With module: also the findings on the module's own functions " <>
+            "(not those of nested modules). Default false"
+      }
     },
     returns:
       "JSON %{findings: %{tool => [findings]}, target: \"Mod.fn/N\" | \"Mod\"} — " <>
         "empty map when no tool ingested for project; tool key with empty list " <>
         "when ingested but no findings on this target",
-    notes: "Provide exactly one of :mfa or :module — 400 otherwise.",
+    notes:
+      "Provide exactly one of :mfa or :module — 400 otherwise. Which tools were " <>
+        "ingested, when and with how many findings per check: `enrichments` in " <>
+        "GET /api/index/status.",
     category: "intelligence"
   }
   get "/enrichments" do
@@ -202,6 +212,12 @@ defmodule Giulia.Daemon.Routers.Intelligence do
           is_binary(mfa) and mfa != "" ->
             findings = Giulia.Enrichment.Reader.fetch_for_mfa(project_path, mfa)
             send_json(conn, 200, %{findings: findings, target: mfa})
+
+          is_binary(module) and module != "" and conn.query_params["include_functions"] == "true" ->
+            findings =
+              Giulia.Enrichment.Reader.fetch_for_module_and_functions(project_path, module)
+
+            send_json(conn, 200, %{findings: findings, target: module})
 
           is_binary(module) and module != "" ->
             findings = Giulia.Enrichment.Reader.fetch_for_module(project_path, module)

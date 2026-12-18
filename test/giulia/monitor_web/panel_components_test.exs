@@ -53,6 +53,70 @@ defmodule Giulia.MonitorWeb.PanelComponentsTest do
     assert html =~ "Scan completed at 10:11:12"
   end
 
+  describe "tool findings" do
+    @details %{
+      module: "M",
+      details: "",
+      heatmap: %{zone: "green", score: 1, breakdown: nil, file: "lib/m.ex"},
+      change_risk: nil,
+      hot_spots: []
+    }
+
+    defp details_panel(findings) do
+      render_component(&PanelComponents.details_panel/1, %{
+        details: {:ok, Map.put(@details, :findings, findings)},
+        unresolved: nil
+      })
+    end
+
+    test "findings are listed with their severity, tool and target" do
+      html =
+        details_panel(%{
+          tools: [:coverage, :sobelow],
+          list: [
+            %{tool: :sobelow, severity: :error, check: "SQL.Query", function: "run", arity: 1, line: 4, message: "SQL injection"},
+            %{tool: :coverage, severity: :warning, check: "uncovered", function: "go", arity: 0, line: 9, message: "not run by any test"},
+            %{tool: :sobelow, severity: :info, check: "Config.HTTPS", line: nil, message: "HTTPS not enabled"}
+          ]
+        })
+
+      assert html =~ "1 error · 1 warning · 1 info"
+      assert html =~ ~r/class="error">\s*error/
+      assert html =~ "run/1"
+      assert html =~ "SQL injection"
+      assert html =~ ~r/<td>\s*module\s*<\/td>/
+    end
+
+    test "no output ingested, nothing on the module, and an older details map" do
+      assert details_panel(%{tools: [], list: []}) =~ "no tool output ingested for this project"
+      assert details_panel(%{tools: [:credo], list: []}) =~ "none from credo"
+      refute details_panel(%{tools: [:credo], list: []}) =~ "<table"
+
+      html =
+        render_component(&PanelComponents.details_panel/1, %{details: {:ok, @details}, unresolved: nil})
+
+      assert html =~ "Tool findings"
+    end
+
+    test "the status panel lists the ingests" do
+      status = %{
+        status: %{status: :idle, file_count: 3},
+        stats: nil,
+        scans: [],
+        ingests: [
+          %{tool: :credo, findings: nil, run_at: nil},
+          %{tool: :sobelow, findings: 15, run_at: ~U[2026-12-18 07:30:00Z]}
+        ]
+      }
+
+      html = render_component(&PanelComponents.status_panel/1, %{status: status})
+      assert html =~ "credo · sobelow 15 (18 Dec 07:30 UTC)"
+
+      none = render_component(&PanelComponents.status_panel/1, %{status: Map.put(status, :ingests, [])})
+      assert none =~ "none ingested"
+    end
+  end
+
   describe "status panel scans" do
     defp status_panel(scans) do
       status = %{status: %{status: :idle, file_count: 3}, stats: nil, scans: scans}

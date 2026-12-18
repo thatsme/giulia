@@ -147,6 +147,45 @@ defmodule Giulia.Monitor.PanelsTest do
     test "no path is reported as such" do
       assert Panels.module_details(nil, "PanelsFx.A") == {:error, :missing_path}
     end
+
+    # Protects: the module panel shows the external-tool findings on the
+    # module and its functions, errors first, each with its tool; the
+    # status panel lists the ingests.
+    test "tool findings on the module and its functions", %{project: p} do
+      finding = fn severity, function, message ->
+        %{
+          scope: :function,
+          module: "PanelsFx.A",
+          function: function,
+          arity: 0,
+          severity: severity,
+          check: "Check",
+          message: message,
+          line: 2
+        }
+      end
+
+      {:ok, _} =
+        Giulia.Enrichment.Writer.replace_for(:sobelow, p, [
+          finding.(:info, "run", "low"),
+          finding.(:error, "run", "high")
+        ])
+
+      {:ok, _} = Giulia.Enrichment.Writer.replace_for(:coverage, p, [finding.(:warning, "run", "uncovered")])
+
+      {:ok, %{findings: findings}} = Panels.module_details(p, "PanelsFx.A")
+
+      assert findings.tools == [:coverage, :sobelow]
+      assert Enum.map(findings.list, &{&1.tool, &1.message}) == [
+               {:sobelow, "high"},
+               {:coverage, "uncovered"},
+               {:sobelow, "low"}
+             ]
+
+      {:ok, %{findings: %{list: []}}} = Panels.module_details(p, "PanelsFx.D")
+      {:ok, %{ingests: ingests}} = Panels.status(p)
+      assert Enum.map(ingests, & &1.tool) == [:coverage, :sobelow]
+    end
   end
 
   describe "analysis/2" do
@@ -194,7 +233,7 @@ defmodule Giulia.Monitor.PanelsTest do
     end
 
     test "a project never indexed has a status, no counts and no scans" do
-      assert {:ok, %{stats: nil, metrics_ready: false, scans: []}} =
+      assert {:ok, %{stats: nil, metrics_ready: false, scans: [], ingests: []}} =
                Panels.status(never_indexed())
     end
 

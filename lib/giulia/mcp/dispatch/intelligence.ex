@@ -81,6 +81,10 @@ defmodule Giulia.MCP.Dispatch.Intelligence do
         is_binary(mfa) and mfa != "" ->
           {:ok, %{findings: Reader.fetch_for_mfa(path, mfa), target: mfa}}
 
+        is_binary(module) and module != "" and args["include_functions"] in [true, "true"] ->
+          findings = Reader.fetch_for_module_and_functions(path, module)
+          {:ok, %{findings: findings, target: module}}
+
         is_binary(module) and module != "" ->
           {:ok, %{findings: Reader.fetch_for_module(path, module), target: module}}
 
