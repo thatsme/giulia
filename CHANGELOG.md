@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — unexpected messages crashed nine servers (build 265)
+
+A GenServer that defines any `handle_info/2` clause replaces the catch-all
+`use GenServer` injects. `Context.Freshness`, `Context.Indexer`,
+`Context.LiveReindex`, `Core.ContextManager`, `Core.ProjectContext`,
+`EtsKeeper`, `Persistence.WarmRestore`, `Persistence.Writer` and
+`Storage.Arcade.Consolidator` defined clauses only for the messages they
+expect, so a stray one (a task reply after its monitor was dropped, for
+example) crashed the server and lost its state. Each now logs an unexpected
+message as a warning and keeps running.
+
 ### Fixed — empty provenance on enrichment findings (build 264)
 
 `provenance.source_digest_at_run` was `null` on every finding: the writer

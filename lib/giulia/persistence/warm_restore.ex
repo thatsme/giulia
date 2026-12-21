@@ -179,6 +179,13 @@ defmodule Giulia.Persistence.WarmRestore do
     {:noreply, %{state | status: :done, restored: restored, attempted: length(projects)}}
   end
 
+  # Defining handle_info/2 replaces the default `use GenServer` injects:
+  # without this clause an unexpected message would crash the server.
+  def handle_info(message, state) do
+    Logger.warning("[WarmRestore] ignored unexpected message: #{inspect(message, limit: 10)}")
+    {:noreply, state}
+  end
+
   @impl true
   def handle_call(:status, _from, state) do
     {:reply, state, state}

@@ -107,6 +107,13 @@ defmodule Giulia.Core.ProjectContext do
     {:noreply, state}
   end
 
+  # Defining handle_info/2 replaces the default `use GenServer` injects:
+  # without this clause an unexpected message would crash the server.
+  def handle_info(message, state) do
+    Logger.warning("[ProjectContext] ignored unexpected message: #{inspect(message, limit: 10)}")
+    {:noreply, state}
+  end
+
   # ============================================================================
   # Private - Utilities
   # ============================================================================

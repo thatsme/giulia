@@ -141,6 +141,13 @@ defmodule Giulia.Context.LiveReindex do
     {:noreply, %{state | timer: schedule(state.config)}}
   end
 
+  # Defining handle_info/2 replaces the default `use GenServer` injects:
+  # without this clause an unexpected message would crash the server.
+  def handle_info(message, state) do
+    Logger.warning("[LiveReindex] ignored unexpected message: #{inspect(message, limit: 10)}")
+    {:noreply, state}
+  end
+
   defp start_polling(%{config: %{enabled: false}} = state), do: state
 
   defp start_polling(%{config: config} = state) do

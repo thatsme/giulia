@@ -193,6 +193,13 @@ defmodule Giulia.Context.Freshness do
     {:noreply, finish_check(state, ref, nil)}
   end
 
+  # Defining handle_info/2 replaces the default `use GenServer` injects:
+  # without this clause an unexpected message would crash the server.
+  def handle_info(message, state) do
+    Logger.warning("[Freshness] ignored unexpected message: #{inspect(message, limit: 10)}")
+    {:noreply, state}
+  end
+
   # One check per project at a time: a request that needs a report while
   # one runs waits for that check instead of walking the files again.
   defp start_check(state, project_path, waiters) do

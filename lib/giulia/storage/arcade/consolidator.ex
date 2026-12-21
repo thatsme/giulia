@@ -84,6 +84,16 @@ defmodule Giulia.Storage.Arcade.Consolidator do
     {:noreply, new_state}
   end
 
+  # Defining handle_info/2 replaces the default `use GenServer` injects:
+  # without this clause an unexpected message would crash the server.
+  def handle_info(message, state) do
+    Logger.warning(
+      "[Arcade.Consolidator] ignored unexpected message: #{inspect(message, limit: 10)}"
+    )
+
+    {:noreply, state}
+  end
+
   @impl true
   def handle_cast(:consolidate, state) do
     new_state = run_consolidation(state)

@@ -106,6 +106,13 @@ defmodule Giulia.EtsKeeper do
     {:noreply, %{state | tables: Map.put(state.tables, name, table)}}
   end
 
+  # Defining handle_info/2 replaces the default `use GenServer` injects:
+  # without this clause an unexpected message would crash the server.
+  def handle_info(message, state) do
+    Logger.warning("[EtsKeeper] ignored unexpected message: #{inspect(message, limit: 10)}")
+    {:noreply, state}
+  end
+
   @impl true
   def handle_call({:claim, name}, {pid, _ref}, state) do
     case Map.pop(state.tables, name) do
