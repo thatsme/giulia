@@ -6,6 +6,28 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — dead code reported framework and library callbacks (build 261)
+
+Three kinds of function reached without a call in the project's source
+were listed as dead:
+
+- **Callbacks of a behaviour Giulia does not know.** The extractor now
+  marks a definition that follows `@impl true` or `@impl Mod` with
+  `impl: true` (also in `GET /api/index/functions`), and `dead_code` skips
+  it. The compiler checks that such a function is a callback, so this
+  holds for behaviours of any dependency; on Giulia it removes the MCP
+  server's `init/2` and `handle_resource_read/2`.
+- **Phoenix error modules.** A new `phoenix_render_errors` pattern in
+  `dispatch_patterns.json` reads the modules an endpoint names in
+  `render_errors` in `config/*.exs` and exempts their `render/2`.
+- **Phoenix layouts named as tuples.** A new `phoenix_layout_tuples`
+  pattern exempts `name/1` of every `{Module, :name}` after
+  `put_root_layout`, `put_layout` or `layout:`. Module names are read as
+  written; an aliased name does not resolve.
+
+`text_match` patterns accept a fixed `function` name in place of a
+function capture group.
+
 ### Fixed — test credit by a file name other source files share (build 260)
 
 `has_test` falls back to test file names when no test file references a

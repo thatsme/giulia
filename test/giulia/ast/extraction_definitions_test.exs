@@ -140,6 +140,64 @@ defmodule Giulia.AST.ExtractionDefinitionsTest do
     end
   end
 
+  # Invariant: `impl: true` marks exactly the definitions an `@impl` (other
+  # than `@impl false`) precedes in the same module; dead code treats them
+  # as callbacks of a behaviour the project may not define.
+  describe "@impl" do
+    test "marks the definition it precedes, whatever the behaviour" do
+      {funcs, _} =
+        definitions("""
+        defmodule S do
+          use Some.Library.Server
+          @impl true
+          def init(a, b), do: {a, b}
+          def init(a), do: a
+          @impl Some.Library.Server
+          def handle_read(uri, frame), do: {uri, frame}
+          def helper, do: :ok
+        end
+        """)
+
+      impl = for f <- funcs, Map.get(f, :impl), do: {f.name, f.arity}
+      assert Enum.sort(impl) == [handle_read: 2, init: 2]
+    end
+
+    test "@impl false marks nothing" do
+      {funcs, _} = definitions("defmodule S do\n  @impl false\n  def run, do: :ok\nend\n")
+
+      assert [%{name: :run} = run] = funcs
+      refute Map.has_key?(run, :impl)
+    end
+
+    test "a pending @impl does not cross into another module" do
+      {funcs, _} =
+        definitions("""
+        defmodule A do
+          @impl true
+        end
+
+        defmodule B do
+          def run, do: :ok
+        end
+        """)
+
+      assert [%{module: "B", name: :run} = run] = funcs
+      refute Map.has_key?(run, :impl)
+    end
+
+    test "every sibling of a multi-type defimpl is marked" do
+      {funcs, _} =
+        definitions("""
+        defimpl P, for: [X, Y] do
+          @impl true
+          def go(v), do: v
+        end
+        """)
+
+      assert Enum.sort(for f <- funcs, f.impl, do: f.module) == ["P.X", "P.Y"]
+    end
+  end
+
   describe "directive options" do
     test "import keeps only:/except: as name/arity strings or a kind" do
       [only, kind, except] =

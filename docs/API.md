@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 259 · v0.4.0 · 2026-12-18
+> **Document version**: Build 261 · v0.4.0 · 2026-12-21
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -306,6 +306,8 @@ curl "http://localhost:4000/api/index/functions?path=/projects/Giulia&module=Giu
   "module": "Giulia.Context.ScanLog"
 }
 ```
+
+Two keys appear only on some entries: `generated` (`defrecord`, `defrecordp` or `defexception`) on functions a record or exception macro defines, and `impl: true` on a definition that follows `@impl true` or `@impl Mod` (a behaviour callback; `dead_code` does not report it).
 
 ---
 

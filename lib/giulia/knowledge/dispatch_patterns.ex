@@ -7,8 +7,10 @@ defmodule Giulia.Knowledge.DispatchPatterns do
   The config file declares a list of patterns, each with a `type`:
 
   - `text_match` — walk files matching `file_glob`, extract MFAs via
-    `call_regex` capture groups. Example: Mix Release overlay shell
-    scripts calling `<app> eval Module.function`.
+    `call_regex` capture groups (`capture.module`, and `capture.function`
+    or a fixed `function` name). Examples: Mix Release overlay shell
+    scripts calling `<app> eval Module.function`; the error modules a
+    Phoenix endpoint names in `render_errors`, whose `render/2` it calls.
 
   - `use_based_function_regex` — find modules that `use`/`@behaviour`
     one of the named `behaviours`, then exempt any function in those
@@ -95,9 +97,9 @@ defmodule Giulia.Knowledge.DispatchPatterns do
          {:ok, regex_src} <- Map.fetch(pattern, "call_regex"),
          {:ok, regex} <- Regex.compile(regex_src, "m"),
          {:ok, arity} <- Map.fetch(pattern, "arity"),
-         {:ok, capture} <- Map.fetch(pattern, "capture") do
+         {:ok, capture} <- Map.fetch(pattern, "capture"),
+         {:ok, function_of} <- function_source(capture, pattern) do
       mod_idx = capture["module"]
-      fn_idx = capture["function"]
 
       project_path
       |> Path.join(glob)
@@ -108,7 +110,7 @@ defmodule Giulia.Knowledge.DispatchPatterns do
             regex
             |> Regex.scan(body)
             |> Enum.map(fn captures ->
-              {Enum.at(captures, mod_idx), Enum.at(captures, fn_idx), arity}
+              {Enum.at(captures, mod_idx), function_of.(captures), arity}
             end)
 
           _ ->
@@ -120,6 +122,15 @@ defmodule Giulia.Knowledge.DispatchPatterns do
       {:error, _} -> []
     end
   end
+
+  # The function name: a capture group, or the pattern's fixed name.
+  defp function_source(%{"function" => idx}, _pattern) when is_integer(idx),
+    do: {:ok, &Enum.at(&1, idx)}
+
+  defp function_source(_capture, %{"function" => name}) when is_binary(name),
+    do: {:ok, fn _captures -> name end}
+
+  defp function_source(_capture, _pattern), do: :error
 
   # --- use_based_function_regex ---
   defp scan_use_based(all_asts, all_functions, pattern) do

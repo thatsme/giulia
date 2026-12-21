@@ -14,13 +14,15 @@ defmodule Giulia.Context.Store.Query do
   @type module_name :: String.t()
   @type module_entry :: %{name: String.t(), file: String.t(), line: non_neg_integer()}
   @type function_entry :: %{
-          module: String.t(),
-          name: atom(),
-          arity: non_neg_integer(),
-          type: atom(),
-          file: String.t(),
-          line: non_neg_integer(),
-          complexity: non_neg_integer()
+          required(:module) => String.t(),
+          required(:name) => atom(),
+          required(:arity) => non_neg_integer(),
+          required(:type) => atom(),
+          required(:file) => String.t(),
+          required(:line) => non_neg_integer(),
+          required(:complexity) => non_neg_integer(),
+          optional(:generated) => atom(),
+          optional(:impl) => true
         }
 
   # ETS table name — same as Store's @table
@@ -143,11 +145,15 @@ defmodule Giulia.Context.Store.Query do
           complexity: Map.get(func, :complexity, 0)
         }
 
-        # Present only for record/exception-generated entries.
-        case Map.get(func, :generated) do
-          nil -> entry
-          definer -> Map.put(entry, :generated, definer)
-        end
+        # Present only for record/exception-generated entries and for
+        # callbacks marked `@impl`.
+        entry =
+          case Map.get(func, :generated) do
+            nil -> entry
+            definer -> Map.put(entry, :generated, definer)
+          end
+
+        if Map.get(func, :impl), do: Map.put(entry, :impl, true), else: entry
       end)
       |> Enum.filter(fn entry ->
         module_filter == nil or entry.module == module_filter

@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 259 · v0.4.0 · 2026-12-18
+> **Document version**: Build 261 · v0.4.0 · 2026-12-21
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -848,6 +848,12 @@ which also counts what reaches a function without a call-shaped node:
   plug, `name/2`), `use X` (`X.__using__/1`), `@before_compile X`
   (`X.__before_compile__/1`).
 
+Besides calls, a function is not reported when the extractor marked it
+`impl: true` (it follows an `@impl true` or `@impl Mod`: a callback of a
+behaviour the compiler checks, defined in the project or in a dependency),
+or when a `dispatch_patterns.json` entry names it (`render/2` of the modules
+in a Phoenix endpoint's `render_errors`, `{Module, :name}` layout tuples).
+
 `Knowledge.Store` orchestrates: it owns the `Graph` struct in its state, delegates
 computation to the pure modules above, and caches results in its state map. The
 `Store.Reader` module provides a fast path for bulk extraction (all_modules,
@@ -1445,6 +1451,7 @@ returning after a few releases.
 | Doc version | Date | Highlights |
 |---|---|---|
 | Build 259 (unreleased after v0.4.0) | 2026-12-18 | Enrichment ingest refused (409) until the project is indexed; `Enrichment.Ingest.validate/3` (Section 7). |
+| Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 258 (unreleased after v0.4.0) | 2026-12-18 | Credo findings resolve to functions through `Enrichment.FunctionIndex` (Section 7). |
 | Build 257 (unreleased after v0.4.0) | 2026-12-18 | Monitor interface: version and build in the page header (Section 16). |
 | Build 256 (unreleased after v0.4.0) | 2026-12-18 | External-tool findings in the monitor (module details, status panel); `Enrichment.Reader.ingests/1` and `fetch_for_module_and_functions/2`; ingest time and counts per check in the Writer's sentinel (Sections 7, 16). |

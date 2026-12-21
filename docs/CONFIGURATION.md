@@ -235,7 +235,7 @@ Three types are currently supported.
 
 #### `text_match`
 
-File-content regex match. For dispatch patterns living outside the AST graph (e.g., shell scripts).
+File-content regex match. For dispatch patterns living outside the AST graph (shell scripts, `config/*.exs`) or written as data the call graph does not follow (layout tuples).
 
 | Field | Meaning |
 |---|---|
@@ -245,7 +245,8 @@ File-content regex match. For dispatch patterns living outside the AST graph (e.
 | `file_glob` | Glob pattern (relative to project root) of files to scan |
 | `call_regex` | Regex with capture groups; non-matching files are skipped |
 | `arity` | Arity to assume for the matched function (no AST to count from) |
-| `capture` | `{module: <group_index>, function: <group_index>}` mapping the regex captures |
+| `capture` | `{module: <group_index>, function: <group_index>}` mapping the regex captures; `function` may be left out when the pattern gives a fixed `function` |
+| `function` | Optional fixed function name, for a match that names only the module |
 
 Example: Mix Release shell overlays.
 
@@ -260,6 +261,8 @@ Example: Mix Release shell overlays.
   "capture": { "module": 1, "function": 2 }
 }
 ```
+
+The shipped config has two more: `phoenix_render_errors` (the modules a Phoenix endpoint names in `render_errors` in `config/*.exs`, whose `render/2` it calls; fixed `function`) and `phoenix_layout_tuples` (`{Module, :name}` layout tuples after `put_root_layout`, `put_layout` or `layout:`, arity 1). The layout pattern reads module names as written: an aliased name (`{Layouts, :root}` under `alias MyAppWeb.Layouts`) does not resolve.
 
 #### `use_based_function_regex`
 

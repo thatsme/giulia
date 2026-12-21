@@ -15,10 +15,37 @@
       }
     },
     {
+      "id": "phoenix_render_errors",
+      "type": "text_match",
+      "description": "Phoenix renders error pages through the modules an endpoint names in `render_errors: [formats: [html: MyAppWeb.ErrorHTML, json: MyAppWeb.ErrorJSON]]`, calling their `render/2`. The setting lives in config/*.exs, which the AST index does not read. Matches every `html:` or `json:` keyword whose value is a module name in config/*.exs.",
+      "file_glob": "config/*.exs",
+      "call_regex": "\\b(?:html|json):\\s*([A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)*)",
+      "function": "render",
+      "arity": 2,
+      "capture": {
+        "module": 1
+      }
+    },
+    {
+      "id": "phoenix_layout_tuples",
+      "type": "text_match",
+      "description": "Phoenix layouts named as `{Module, :name}` tuples (`put_root_layout html: {MyAppWeb.Layouts, :root}`, `put_layout`, `layout: {MyAppWeb.Layouts, :app}` on a LiveView or a live_session) are function components Phoenix calls with the assigns at render time. Matches a tuple after `layout` on the same line; an aliased module name is not resolved.",
+      "file_glob": "lib/**/*.ex",
+      "call_regex": "layout\\b[^{\\n]*\\{\\s*([A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)*)\\s*,\\s*:([a-z_][A-Za-z0-9_?!]*)\\s*\\}",
+      "arity": 1,
+      "capture": {
+        "module": 1,
+        "function": 2
+      }
+    },
+    {
       "id": "ex_machina_factories",
       "type": "use_based_function_regex",
       "description": "ExMachina testing factories — modules that `use ExMachina` or `use ExMachina.Ecto` expose `<name>_factory/0` functions invoked via runtime name-dispatch by `build(:<name>)` / `insert(:<name>)`. The dispatch is inside ExMachina's macro-injected code; static analysis can't see the call site without macro expansion.",
-      "behaviours": ["ExMachina", "ExMachina.Ecto"],
+      "behaviours": [
+        "ExMachina",
+        "ExMachina.Ecto"
+      ],
       "function_regex": "^[a-z_][A-Za-z0-9_]*_factory$",
       "arity": 0
     },

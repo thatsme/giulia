@@ -374,6 +374,7 @@ defmodule Giulia.AST.Extraction do
       {gaps, functions} =
         items
         |> Enum.reverse()
+        |> mark_impl()
         |> Enum.split_with(&match?({:gap, _}, &1))
 
       {authored, generated} = Enum.split_with(functions, &(not Map.has_key?(&1, :generated)))
@@ -426,11 +427,41 @@ defmodule Giulia.AST.Extraction do
               gap = fn module -> {:gap, %{module: module, kind: kind, line: line}} end
               {node, {emit_with_module(stack, funcs, gap), stack, quote_depth}}
 
+            {:impl, flag} ->
+              marker = fn module -> {:impl, module, flag} end
+              {node, {emit_with_module(stack, funcs, marker), stack, quote_depth}}
+
             :skip ->
               {node, acc}
           end
         end
     end
+  end
+
+  # `@impl true` / `@impl Mod` marks the next definition of the same module
+  # as a behaviour callback (`impl: true`); `@impl false` marks nothing.
+  # Pending marks are kept per module, for the siblings of a multi-type
+  # `defimpl`. The markers are dropped from the result.
+  defp mark_impl(items) do
+    {marked, _pending} =
+      Enum.flat_map_reduce(items, MapSet.new(), fn
+        {:impl, module, true}, pending ->
+          {[], MapSet.put(pending, module)}
+
+        {:impl, module, false}, pending ->
+          {[], MapSet.delete(pending, module)}
+
+        %{module: module} = info, pending ->
+          info =
+            if MapSet.member?(pending, module), do: Map.put(info, :impl, true), else: info
+
+          {[info], MapSet.delete(pending, module)}
+
+        other, pending ->
+          {[other], pending}
+      end)
+
+    marked
   end
 
   defp emit_definitions(infos, stack, funcs) do
@@ -517,6 +548,10 @@ defmodule Giulia.AST.Extraction do
       :computed ->
         {:gap, :computed_exception_fields, Keyword.get(meta, :line, 0)}
     end
+  end
+
+  defp extract_function_info({:@, _meta, [{:impl, _, [value]}]}) do
+    {:impl, unwrap_literal(value) != false}
   end
 
   # Not a function definition

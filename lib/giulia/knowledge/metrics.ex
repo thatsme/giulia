@@ -736,11 +736,12 @@ defmodule Giulia.Knowledge.Metrics do
 
     # Reached without a direct call: generated, ignored, protocol
     # implementation, router action, dispatch pattern, implicit function,
-    # behaviour callback, function reference, template reference.
+    # behaviour callback (declared, or marked `@impl` in source), function
+    # reference, template reference.
     reached_otherwise? = fn func ->
       name_arity = {to_string(func.name), func.arity}
 
-      Map.has_key?(func, :generated) or
+      Map.has_key?(func, :generated) or Map.has_key?(func, :impl) or
         MapSet.member?(ignored_modules, func.module) or
         MapSet.member?(protocol_impl_modules, func.module) or
         MapSet.member?(router_actions, {func.module, to_string(func.name), func.arity}) or
