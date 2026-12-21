@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — empty provenance on enrichment findings (build 264)
+
+`provenance.source_digest_at_run` was `null` on every finding: the writer
+hashes the finding's file, and no source put the file on its findings.
+Credo, Dialyzer, Sobelow and coverage findings now carry `file` (as the
+tool reported it), and the digest is the MD5 of that file at ingest.
+`provenance.tool_version` was read from the `mix.lock` in the daemon's
+working directory, and only for Credo; it is now the version of the tool's
+package (`credo`, `dialyxir`, `sobelow`, `excoveralls`) in the analysed
+project's `mix.lock`, and `"unknown"` when the lock does not list it.
+
 ### Fixed — dead code from before an ingest kept in the L2 cache (build 263)
 
 An enrichment ingest dropped the cached `dead_code` result (which embeds

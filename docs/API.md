@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 262 · v0.4.0 · 2026-12-21
+> **Document version**: Build 264 · v0.4.0 · 2026-12-21
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -3097,19 +3097,32 @@ curl "http://localhost:4000/api/intelligence/enrichments?path=/projects/Giulia&m
   "findings": {
     "credo": [
       {
+        "scope": "function",
+        "module": "Giulia.Knowledge.Store",
+        "function": "audit",
+        "arity": 1,
         "check": "Credo.Check.Refactor.CyclomaticComplexity",
         "severity": "warning",
         "message": "...",
+        "file": "lib/giulia/knowledge/store.ex",
         "line": 245,
-        "tool_version": "1.7.5",
-        "run_at": "2026-04-29T05:30:00Z",
-        "source_digest_at_run": "abc123…"
+        "column": 7,
+        "column_end": 12,
+        "resolution_ambiguous": false,
+        "provenance": {
+          "tool": "credo",
+          "tool_version": "1.7.19",
+          "run_at": "2026-12-21T05:30:00Z",
+          "source_digest_at_run": "9b2f0c…"
+        }
       }
     ],
     "dialyzer": []
   }
 }
 ```
+
+`file` is the source file as the tool reported it. `provenance.source_digest_at_run` is the lowercase hex MD5 of that file's content at ingest (`null` when the finding has no file or the file could not be read): a different digest of the current file means the finding may describe code that has since changed. `provenance.tool_version` is the version of the tool's package (`credo`, `dialyxir`, `sobelow`, `excoveralls`) in the project's `mix.lock`, or `"unknown"` when the lock does not list it (a tool installed as an archive or escript).
 
 `findings` is a map keyed by tool name. An empty list (`"credo": []`) means the tool was ingested for the project but has no findings on this target. An entirely missing tool key means that tool was never ingested for the project (different signal).
 

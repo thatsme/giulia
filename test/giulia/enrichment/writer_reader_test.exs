@@ -123,6 +123,56 @@ defmodule Giulia.Enrichment.WriterReaderTest do
       assert Map.has_key?(f.provenance, :source_digest_at_run)
     end
 
+    # Invariant: the digest is the MD5 of the finding's file (relative to the
+    # project) as it was at ingest, so a later edit of the file is detectable.
+    test "source_digest_at_run is the MD5 of the finding's project-relative file",
+         %{project: project} do
+      File.mkdir_p!(Path.join(project, "lib"))
+      File.write!(Path.join(project, "lib/foo.ex"), "defmodule Foo do\nend\n")
+
+      {:ok, _} = Writer.replace_for(:credo, project, [finding(file: "lib/foo.ex")])
+      [f] = Reader.fetch_for_mfa(project, "Foo.bar/1")[:credo]
+
+      expected = :erlang.md5("defmodule Foo do\nend\n") |> Base.encode16(case: :lower)
+      assert f.provenance.source_digest_at_run == expected
+    end
+
+    test "source_digest_at_run is nil when the finding's file does not exist",
+         %{project: project} do
+      {:ok, _} = Writer.replace_for(:credo, project, [finding(file: "lib/missing.ex")])
+      [f] = Reader.fetch_for_mfa(project, "Foo.bar/1")[:credo]
+
+      assert f.provenance.source_digest_at_run == nil
+    end
+
+    # Invariant: the version comes from the analysed project's mix.lock (the
+    # tool's own package), not from the daemon's working directory.
+    test "tool_version is the tool's package version in the project's mix.lock",
+         %{project: project} do
+      File.write!(Path.join(project, "mix.lock"), """
+      %{
+        "excoveralls": {:hex, :excoveralls, "0.18.5", "abc", [:mix], [], "hexpm", "def"},
+        "sobelow": {:hex, :sobelow, "0.14.1", "abc", [:mix], [], "hexpm", "def"},
+      }
+      """)
+
+      {:ok, _} = Writer.replace_for(:sobelow, project, [finding([])])
+      {:ok, _} = Writer.replace_for(:coverage, project, [finding([])])
+      {:ok, _} = Writer.replace_for(:credo, project, [finding([])])
+      found = Reader.fetch_for_mfa(project, "Foo.bar/1")
+
+      assert [%{provenance: %{tool_version: "0.14.1"}}] = found[:sobelow]
+      assert [%{provenance: %{tool_version: "0.18.5"}}] = found[:coverage]
+      assert [%{provenance: %{tool_version: "unknown"}}] = found[:credo]
+    end
+
+    test "tool_version is unknown for a project without mix.lock", %{project: project} do
+      {:ok, _} = Writer.replace_for(:credo, project, [finding([])])
+      [f] = Reader.fetch_for_mfa(project, "Foo.bar/1")[:credo]
+
+      assert f.provenance.tool_version == "unknown"
+    end
+
     test "resolution_ambiguous defaults to false when not set by parser",
          %{project: project} do
       {:ok, _} = Writer.replace_for(:credo, project, [finding([])])

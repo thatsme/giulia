@@ -72,11 +72,12 @@ defmodule Giulia.Enrichment.Sources.Credo do
       severity: severity,
       check: issue["check"] || "",
       message: issue["message"] || "",
+      file: issue["filename"],
       line: issue["line_no"],
       column: issue["column"],
       column_end: issue["column_end"]
     }
-    |> drop_nil_keys([:line, :column, :column_end])
+    |> drop_nil_keys([:file, :line, :column, :column_end])
   end
 
   # ============================================================================

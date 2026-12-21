@@ -86,6 +86,7 @@ defmodule Giulia.Enrichment.Sources.Sobelow do
         message: message(type, finding)
       }
       |> put_line(line)
+      |> put_file(finding["file"])
 
     case FunctionIndex.resolve(index, finding["file"], line) do
       {:function, entry} ->
@@ -117,4 +118,7 @@ defmodule Giulia.Enrichment.Sources.Sobelow do
 
   defp put_line(map, nil), do: map
   defp put_line(map, line), do: Map.put(map, :line, line)
+
+  defp put_file(map, file) when is_binary(file), do: Map.put(map, :file, file)
+  defp put_file(map, _file), do: map
 end

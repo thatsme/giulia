@@ -497,8 +497,9 @@ remaining as "+ N more" and reference the per-tool count in commentary.
 > "Credo run at `<run_at>` against `<tool_version>`."
 
 If any finding's `provenance.source_digest_at_run` differs from the current
-file digest, flag it: "M findings on stale source — re-run the tool and
-re-ingest."
+file digest (lowercase hex MD5 of the finding's `file`, e.g. `md5sum <file>`),
+flag it: "M findings on stale source — re-run the tool and re-ingest." A
+`null` digest means the file was unreadable at ingest: not stale, unknown.
 
 **Cross-references**: don't repeat anything from Section 6 (Blast Radius)
 or Section 9 (Dead Code) here — those sections already inline enrichments.

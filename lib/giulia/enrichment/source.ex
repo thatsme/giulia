@@ -25,6 +25,9 @@ defmodule Giulia.Enrichment.Source do
   function-level resolution surfaced multiple candidates with different
   names. Consumers can use this to weight the finding lower.
 
+  `:file` is the source file as the tool reported it (project-relative
+  or absolute); the writer hashes it into `provenance.source_digest_at_run`.
+
   `:column` and `:column_end` are persisted when the source provides
   them (currently Credo) but not consumed today. Free future-proofing
   for IDE-style integrations.
@@ -37,6 +40,7 @@ defmodule Giulia.Enrichment.Source do
           required(:severity) => severity(),
           required(:check) => String.t(),
           required(:message) => String.t(),
+          optional(:file) => String.t(),
           optional(:line) => non_neg_integer(),
           optional(:column) => non_neg_integer(),
           optional(:column_end) => non_neg_integer(),

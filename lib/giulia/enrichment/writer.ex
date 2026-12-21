@@ -13,7 +13,11 @@ defmodule Giulia.Enrichment.Writer do
 
   Provenance metadata (`tool_version`, `run_at`, per-file
   `source_digest_at_run`) is stamped on every finding before persist,
-  so consumers can flag stale findings on changed files.
+  so consumers can flag stale findings on changed files. The digest is
+  the MD5 of the finding's `:file` as it was at ingest (nil when the
+  finding has no file or it cannot be read); the version is the tool's
+  package in the project's `mix.lock` (`"unknown"` when it is not there,
+  for a tool installed as an archive or escript).
   """
 
   alias Giulia.Persistence.Store
@@ -38,7 +42,13 @@ defmodule Giulia.Enrichment.Writer do
   def replace_for(tool, project_path, findings)
       when is_atom(tool) and is_binary(project_path) and is_list(findings) do
     with {:ok, db} <- Store.get_db(project_path) do
-      stamped = Enum.map(findings, &stamp_provenance(&1, tool, project_path))
+      run = %{
+        tool: tool,
+        tool_version: tool_version(tool, project_path),
+        run_at: DateTime.utc_now()
+      }
+
+      stamped = Enum.map(findings, &stamp_provenance(&1, run, project_path))
       grouped = group_by_target(stamped, tool, project_path)
 
       old_keys =
@@ -85,21 +95,9 @@ defmodule Giulia.Enrichment.Writer do
   # Provenance stamping
   # ============================================================================
 
-  defp stamp_provenance(finding, tool, project_path) do
-    file =
-      case finding[:scope] do
-        :function -> nil_safe_file(finding)
-        :module -> nil_safe_file(finding)
-      end
-
-    digest = source_digest(project_path, file)
-
-    provenance = %{
-      tool: tool,
-      tool_version: tool_version(tool),
-      run_at: DateTime.utc_now(),
-      source_digest_at_run: digest
-    }
+  defp stamp_provenance(finding, run, project_path) do
+    provenance =
+      Map.put(run, :source_digest_at_run, source_digest(project_path, nil_safe_file(finding)))
 
     finding
     |> Map.put(:provenance, provenance)
@@ -120,24 +118,25 @@ defmodule Giulia.Enrichment.Writer do
     end
   end
 
-  # Resolved at parse time per source-module convention. For Credo we
-  # read the dep version from mix.lock; falls back to "unknown" when
-  # the lock is unreadable. Callers may inject an explicit version
-  # (tests do this) — kept simple for v1.
-  defp tool_version(:credo) do
-    case File.read("mix.lock") do
-      {:ok, content} ->
-        case Regex.run(~r/"credo":\s*\{:hex,\s*:credo,\s*"([^"]+)"/, content) do
-          [_, v] -> v
-          _ -> "unknown"
-        end
+  # The hex package that provides each tool's output.
+  @tool_packages %{
+    credo: "credo",
+    dialyzer: "dialyxir",
+    sobelow: "sobelow",
+    coverage: "excoveralls"
+  }
 
-      _ ->
-        "unknown"
+  # The version of the tool's package in the project's own mix.lock.
+  defp tool_version(tool, project_path) do
+    with {:ok, package} <- Map.fetch(@tool_packages, tool),
+         {:ok, content} <- File.read(Path.join(project_path, "mix.lock")),
+         [_, version] <-
+           Regex.run(~r/"#{package}":\s*\{:hex,\s*:#{package},\s*"([^"]+)"/, content) do
+      version
+    else
+      _ -> "unknown"
     end
   end
-
-  defp tool_version(_), do: "unknown"
 
   # ============================================================================
   # Grouping

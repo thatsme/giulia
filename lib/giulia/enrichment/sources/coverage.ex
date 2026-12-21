@@ -51,7 +51,7 @@ defmodule Giulia.Enrichment.Sources.Coverage do
               files,
             entry <- FunctionIndex.functions_in(index, name),
             finding <- List.wrap(function_finding(entry, lines)),
-            do: finding
+            do: Map.put(finding, :file, name)
 
       {:ok, findings}
     else

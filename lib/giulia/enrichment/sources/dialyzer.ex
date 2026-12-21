@@ -124,6 +124,7 @@ defmodule Giulia.Enrichment.Sources.Dialyzer do
       severity: severity,
       check: parsed.warning_name,
       message: parsed.message,
+      file: parsed.file,
       line: parsed.line
     }
     |> maybe_put(:column, parsed.column)
