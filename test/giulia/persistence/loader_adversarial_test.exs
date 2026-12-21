@@ -31,29 +31,6 @@ defmodule Giulia.Persistence.LoaderAdversarialTest do
     %{dir: dir}
   end
 
-  # Helper to populate CubDB with valid metadata + AST entries
-  defp seed_cache(db, dir, files \\ []) do
-    entries = [
-      {{:meta, :schema_version}, Store.schema_version()},
-      {{:meta, :build}, Store.current_build()}
-    ]
-
-    file_entries =
-      Enum.flat_map(files, fn {rel_path, ast_data} ->
-        full_path = Path.join(dir, rel_path)
-        File.mkdir_p!(Path.dirname(full_path))
-        File.write!(full_path, "defmodule X, do: nil")
-        content_hash = :crypto.hash(:sha256, File.read!(full_path))
-
-        [
-          {{:ast, full_path}, ast_data},
-          {{:content_hash, full_path}, content_hash}
-        ]
-      end)
-
-    CubDB.put_multi(db, entries ++ file_entries)
-  end
-
   # ============================================================================
   # Build downgrade detection
   # ============================================================================

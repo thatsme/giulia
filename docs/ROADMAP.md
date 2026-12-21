@@ -22,7 +22,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | Feature | Build | Notes |
 |---------|-------|--------|
 | Cross-reference index | 94 | Property Graph tracks module and function call edges |
-| Discovery engine | 98 | Self-describing `@skill` routes (83 today) |
+| Discovery engine | 98 | Self-describing `@skill` routes (76 today) |
 | Semantic search | 100 | Bumblebee embeddings, Nx.dot cosine similarity |
 | Incremental indexing | 102 | Changed files detected by modification time, then content hash; only those are re-parsed |
 | CubDB persistence (L2) | 104 | Warm starts, Merkle tree verification |
