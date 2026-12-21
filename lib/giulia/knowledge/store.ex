@@ -704,6 +704,11 @@ defmodule Giulia.Knowledge.Store do
   `:coupling`) cached — clearing the whole metrics map would force a full
   recompute on every ingest.
 
+  The reduced map is also written to the L2 cache. Without that, L2 keeps
+  the `:dead_code` computed before the ingest: the L1/L2 metrics check
+  reports it as a mismatch once `:dead_code` is recomputed in L1, and a
+  warm restore brings back findings from before the ingest.
+
   `project_path` must be the resolved container path the `dead_code` cache
   is keyed under (both this caller and the `dead_code` route derive it via
   `Giulia.Core.PathMapper.resolve_path/1`). Returns `:cleared` when a
@@ -718,10 +723,14 @@ defmodule Giulia.Knowledge.Store do
 
       _tid ->
         case :ets.lookup(@table, {:metrics, project_path}) do
-          [{_key, metrics}] ->
+          [{_key, %{dead_code: _} = metrics}] ->
             remaining = Map.drop(metrics, @enrichment_dependent_metrics)
             :ets.insert(@table, {{:metrics, project_path}, remaining})
-            if Map.has_key?(metrics, :dead_code), do: :cleared, else: :absent
+            Giulia.Persistence.Writer.persist_metrics(project_path, remaining)
+            :cleared
+
+          [{_key, _metrics}] ->
+            :absent
 
           [] ->
             :absent

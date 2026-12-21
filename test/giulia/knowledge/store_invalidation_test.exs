@@ -46,6 +46,28 @@ defmodule Giulia.Knowledge.StoreInvalidationTest do
       assert Map.has_key?(m, :coupling)
     end
 
+    # Invariant: L2 loses the pre-ingest :dead_code too, so the L1/L2 metrics
+    # check stays clean and a warm restore cannot bring back stale findings.
+    @tag :tmp_dir
+    test "drops :dead_code from the L2 cache as well", %{tmp_dir: dir} do
+      on_exit(fn ->
+        :ets.delete(@table, {:metrics, dir})
+        Giulia.Persistence.Store.close(dir)
+      end)
+
+      {:ok, db} = Giulia.Persistence.Store.open(dir)
+      metrics = %{dead_code: %{dead: [:stale]}, heatmap: %{a: 1}}
+      seed(dir, metrics)
+      CubDB.put(db, {:metrics, :cached}, %{digest: "x", payload: metrics})
+
+      assert Store.invalidate_enrichment_dependent_caches(dir) == :cleared
+
+      assert %{payload: %{heatmap: %{a: 1}} = payload} =
+               await_l2(db, fn %{payload: p} -> not Map.has_key?(p, :dead_code) end)
+
+      refute Map.has_key?(payload, :dead_code)
+    end
+
     test "returns :absent when the metrics map has no :dead_code entry", %{pp: pp} do
       seed(pp, %{heatmap: %{a: 1}})
 
@@ -58,6 +80,17 @@ defmodule Giulia.Knowledge.StoreInvalidationTest do
     test "returns :absent when the project has no cached metrics at all", %{pp: pp} do
       assert read(pp) == []
       assert Store.invalidate_enrichment_dependent_caches(pp) == :absent
+    end
+  end
+
+  # The L2 write runs in a task with no reply to wait on: poll, bounded.
+  defp await_l2(db, done?, attempts \\ 250) do
+    value = CubDB.get(db, {:metrics, :cached})
+
+    cond do
+      done?.(value) -> value
+      attempts > 0 -> Process.sleep(20) && await_l2(db, done?, attempts - 1)
+      true -> flunk("L2 metrics never changed; last value: #{inspect(value)}")
     end
   end
 end

@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 262 · v0.4.0 · 2026-12-21
+> **Document version**: Build 263 · v0.4.0 · 2026-12-21
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -709,6 +709,11 @@ Knowledge.Metrics.dead_code       attaches :enrichments per dead entry via
                                    responses get a project-wide
                                    :enrichments_summary on the first entry)
 ```
+
+Because `dead_code` embeds findings, an ingest drops its cached result
+(telemetry `[:giulia, :enrichment, :ingest]` → `Knowledge.Store`) from L1
+and from the L2 metrics cache; the other cached metrics stay. The next
+`dead_code` read recomputes it against the current findings.
 
 | Module | Responsibility |
 |--------|---------------|
@@ -1453,6 +1458,7 @@ returning after a few releases.
 | Build 259 (unreleased after v0.4.0) | 2026-12-18 | Enrichment ingest refused (409) until the project is indexed; `Enrichment.Ingest.validate/3` (Section 7). |
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
+| Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
 | Build 258 (unreleased after v0.4.0) | 2026-12-18 | Credo findings resolve to functions through `Enrichment.FunctionIndex` (Section 7). |
 | Build 257 (unreleased after v0.4.0) | 2026-12-18 | Monitor interface: version and build in the page header (Section 16). |
 | Build 256 (unreleased after v0.4.0) | 2026-12-18 | External-tool findings in the monitor (module details, status panel); `Enrichment.Reader.ingests/1` and `fetch_for_module_and_functions/2`; ingest time and counts per check in the Writer's sentinel (Sections 7, 16). |

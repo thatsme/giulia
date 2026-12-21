@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — dead code from before an ingest kept in the L2 cache (build 263)
+
+An enrichment ingest dropped the cached `dead_code` result (which embeds
+findings) from memory only. The L2 cache kept the version from before the
+ingest: `GET /api/knowledge/verify_l2?check=metrics` reported `dead_code`
+as mismatched once it was recomputed, and a warm restore brought back the
+old findings. The ingest now writes the metrics cache to L2 without
+`dead_code` as well.
+
 ### Fixed — struct users missed and misattributed (build 262)
 
 `GET /api/knowledge/struct_lifecycle` read only `%Alias{}` and credited
