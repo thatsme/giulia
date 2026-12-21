@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — test credit by a file name other source files share (build 260)
+
+`has_test` falls back to test file names when no test file references a
+module. Its last strategy, a `bar_*test.exs` file anywhere under `test/`,
+credited every source file named `bar.ex`: `Daemon.Routers.Monitor`,
+`Runtime` and `Search` were marked tested by the tests of
+`Runtime.Monitor` and of LiveView pages. That strategy now applies only
+when one file under `lib/` has the name; the mirror, variant and subfolder
+strategies are unchanged. `REPORT_RULES.md` now describes `has_test` as it
+is computed (test references first, then file names), not as a file
+existence check.
+
 ### Fixed — no enrichment ingest into a project that is not indexed (build 259)
 
 After a daemon restart a project is rebuilt from its cache on its first

@@ -37,16 +37,22 @@ reduction. Before interpreting heatmap results — especially red-zone counts �
 verify test detection is working correctly (`has_test` values are plausible for
 the project). A broken test detector inflates ALL scores by 25 points.
 
-**`has_test` is file-existence only — it does NOT measure assertion content.**
-`suggest_test_file` checks that `test/foo_test.exs` exists; it never opens the file.
-A test module containing `assert true` — or zero assertions — flips `has_test` to
+**`has_test` says a test file mentions the module — it does NOT measure assertion
+content.** It is true when a `_test.exs` file under `test/` references the module
+(alias, `use`, `import`, `@behaviour`, qualified call, struct, capture) or, failing
+that, when a test file matches the source file by name: the mirror
+`test/foo/bar_test.exs`, a variant `test/foo/bar_*_test.exs`, a subfolder
+`test/foo/bar/*_test.exs`, or `bar_*test.exs` anywhere under `test/` when no other
+file under `lib/` is named `bar.ex`. A test file that references a module only in
+passing, or that contains `assert true` or no assertions at all, flips `has_test` to
 true and hands the module a 25-point score reduction it has not earned. Before
 crediting any module as tested, the report MUST apply an **assertion floor** (see
-Section 2): open the mapped test file and count real assertion macros (`assert`,
+Section 2): open the test files that reference the module (search `test/` for the
+module name) or the name-matched file, and count real assertion macros (`assert`,
 `refute`, `assert_raise`, `assert_receive`, `assert_received`, `catch_throw`,
 `catch_exit`). A file with fewer than **2 real assertions** (or fewer than 10 lines
 of test body) is **nominal coverage** — report it as untested regardless of the
-`has_test` flag. The heatmap score is computed inside Giulia from file existence and
+`has_test` flag. The heatmap score is computed inside Giulia from references and file names and
 will NOT reflect this floor; reconciling it is the report author's job until the
 heatmap calculation is changed in code.
 
@@ -287,9 +293,9 @@ Three sub-tables: Red (>= 60), Yellow (30-59), Green (< 30).
 - Red zone: list ALL modules individually with full breakdown
 - Yellow zone: list ALL modules individually (abbreviated — score and zone only is acceptable for large projects)
 - Green zone: count only, optionally list notable modules
-- `has_test` comes from real file cross-referencing (`suggest_test_file` maps `lib/foo.ex` to `test/foo_test.exs` and checks `File.exists?`). It is NOT inferred. If has_test is false, there is genuinely no matching `_test.exs` file by naming convention. Note: non-standard test locations (e.g., `test/livebook_teams/` for a `Livebook.Hubs` module) will show as false — the detection uses path convention only.
+- `has_test` comes from the test files themselves (see "Key Scoring Formulas"): a `_test.exs` file that references the module, or one that matches the source file by name. It is NOT inferred. If `has_test` is false, no test file under `test/` mentions the module and none is named after its file. Test files outside `test/` (an umbrella app's own `apps/*/test`, for example) are not read, so their modules show as false.
 - **Measured coverage first**: when `coverage` is among the ingested tools (Stage 1 `enrichments`), it replaces the assertion floor below for deciding nominal coverage. For each module the heatmap marks as tested, read `GET /api/intelligence/enrichments?path=P&module=M&include_functions=true`: if every function of the module that has executable lines carries an `uncovered` finding (compare with the module's functions from `GET /api/index/functions?module=M`; a `defdelegate` or a function without code carries no finding), the module is **nominal coverage** — its test file runs none of its code. Report the counts ("0 of N functions run by tests") instead of an assertion count. If the coverage ingest's `run_at` is older than the module's last change (findings with a stale `source_digest_at_run`), say the coverage may be out of date. Without a coverage ingest, apply the assertion floor.
-- **Assertion floor (MANDATORY without coverage data)**: `has_test = true` only means the file exists, not that it tests anything. For every module the heatmap marks as tested, open the mapped test file and count real assertion macros (`assert`, `refute`, `assert_raise`, `assert_receive`, `assert_received`, `catch_throw`, `catch_exit`). A file under the floor — fewer than 2 real assertions, or fewer than 10 lines of test body — is **nominal coverage**: treat the module as untested in the report (move it to the gap analysis below), and note that its heatmap score is 25 points lower than it should be because the file-existence check credited it. Do not silently trust the flag.
+- **Assertion floor (MANDATORY without coverage data)**: `has_test = true` only means a test file mentions the module, not that it tests anything. For every module the heatmap marks as tested, open the test files that reference it (or the name-matched file) and count real assertion macros (`assert`, `refute`, `assert_raise`, `assert_receive`, `assert_received`, `catch_throw`, `catch_exit`). A file under the floor — fewer than 2 real assertions, or fewer than 10 lines of test body — is **nominal coverage**: treat the module as untested in the report (move it to the gap analysis below), and note that its heatmap score is 25 points lower than it should be because the test detection credited it. Do not silently trust the flag.
 - See "Key Scoring Formulas" above for the test weight interaction — verify `has_test` values are plausible before interpreting red-zone counts
 - **Test Coverage Gap Analysis (MANDATORY)**: After the heatmap tables, include a sub-section listing
   ALL modules that lack test files, grouped by reason. Every untested module must have an explanation:
@@ -827,7 +833,7 @@ pattern matching in Elixir — STOP. Delete it. Rewrite in Elixir terms.**
 ## Anti-Patterns (Do NOT Do These)
 
 1. **Don't grep for dependencies** — use the knowledge graph. Grep misses indirect deps.
-2. **Don't infer test existence** — `has_test` is real file detection, not inference. If it says false, the file doesn't exist (by naming convention).
+2. **Don't infer test existence** — `has_test` is read from the test files, not inferred. If it says false, no test file references the module or is named after its file.
 3. **Don't report stdlib coupling as a problem** — Enum/Map/String coupling is normal Elixir.
 4. **Don't report god modules without fan-in context** — a 200-complexity leaf module is a refactoring opportunity, not a risk.
 5. **Don't generate the report before the graph is built** — graph-dependent sections will all be empty/wrong.
@@ -837,7 +843,7 @@ pattern matching in Elixir — STOP. Delete it. Rewrite in Elixir terms.**
 9. **Don't use OOP framing for Elixir code** — no "encapsulation leaks", no "Law of Demeter violations", no "information hiding concerns" for struct pattern matching. This is Elixir, not Java. See the **ELIXIR IDIOM RULE** section above.
 10. **Don't call 4 separate endpoints when audit covers it** — use `GET /api/knowledge/audit` for unprotected_hubs + struct_lifecycle + duplicates + integrity. Fall back to individual calls only on error.
 11. **Don't print "0 dead code" as a clean result** — it may not stand alone. Print the connected-components count beside it and reconcile in one sentence (Section 1 + Section 9). A zero next to hundreds of unreconciled components reads as health when it is actually an unexamined gap.
-12. **Don't trust `has_test` as coverage** — it is file existence, not assertions. Apply the assertion floor (Section 2). A test file that asserts nothing is nominal coverage, and the heatmap is crediting it 25 points it didn't earn.
+12. **Don't trust `has_test` as coverage** — it says a test file mentions the module, not that it asserts anything. Apply the assertion floor (Section 2). A test file that asserts nothing is nominal coverage, and the heatmap is crediting it 25 points it didn't earn.
 13. **Don't report L2 graph edges without the L3 delta** — print L2 and L3 (ArcadeDB CALLS) edge counts side by side with the delta (Section 1 + Section 13). The report runs off L2, the agent queries L3; a divergence is the line that must scream, given the CALLS-downgrade history. If L3 is down, say "L3 UNAVAILABLE" — never omit it.
 14. **Don't let convention errors evaporate** — Section 15 is mandatory and error-tier violations (`runtime_atom_creation`, `silent_rescue`, `try_rescue_flow_control`) escalate to P0/P1 in Section 16. They are correctness/security bugs the project's own conventions forbid, not style nits.
 15. **Don't print a bare `complexity: N`** — name the algorithm on every complexity figure (module control-flow via `estimate_complexity` vs per-function cognitive via `Complexity.compute_all`). They are different metrics; the same module's heatmap complexity and its complexity-endpoint number disagree, and an unlabeled figure can't be reconciled (see Key Scoring Formulas).
