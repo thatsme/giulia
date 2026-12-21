@@ -6,6 +6,19 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — struct users missed and misattributed (build 262)
+
+`GET /api/knowledge/struct_lifecycle` read only `%Alias{}` and credited
+every match to the first module of its file. `%__MODULE__{}` and
+`%__MODULE__.Sub{}` were not counted, so a struct built only inside its
+own module showed no users, and a struct written in a file's second module
+was credited to the first. Each `%...{}` is now credited to its enclosing
+module. Struct extraction had the same flaw for nested modules: a
+`defstruct` in `defmodule Line` inside `Shop.Order` was recorded as
+`Line`, and a `defstruct` after a nested module was credited to the
+nested one. It is now `Shop.Order.Line`, and the outer module's struct
+stays the outer module's.
+
 ### Fixed — dead code reported framework and library callbacks (build 261)
 
 Three kinds of function reached without a call in the project's source

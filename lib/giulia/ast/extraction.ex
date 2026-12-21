@@ -1061,38 +1061,10 @@ defmodule Giulia.AST.Extraction do
   @spec extract_structs(Macro.t()) :: [Giulia.AST.Processor.struct_info()]
   def extract_structs(ast) do
     try do
-      # We need to track current module context for struct extraction
-      {_ast, {_module, structs}} = Macro.prewalk(ast, {nil, []}, fn node, {current_module, acc} ->
-        case node do
-          # Track module context
-          {:defmodule, _, [{:__aliases__, _, parts} | _]} ->
-            module_name = parts |> Enum.map(&safe_part_to_string/1) |> Enum.join(".")
-            {node, {module_name, acc}}
-
-          # defstruct with keyword list (standard AST)
-          {:defstruct, meta, [fields]} when is_list(fields) ->
-            field_names = extract_struct_fields(fields)
-            struct_info = %{
-              module: current_module || "Unknown",
-              fields: field_names,
-              line: Keyword.get(meta, :line, 0)
-            }
-            {node, {current_module, [struct_info | acc]}}
-
-          # defstruct with Sourceror __block__ wrapper
-          {:defstruct, meta, [{:__block__, _, [fields]}]} when is_list(fields) ->
-            field_names = extract_struct_fields(fields)
-            struct_info = %{
-              module: current_module || "Unknown",
-              fields: field_names,
-              line: Keyword.get(meta, :line, 0)
-            }
-            {node, {current_module, [struct_info | acc]}}
-
-          _ ->
-            {node, {current_module, acc}}
-        end
-      end)
+      # Module context as a stack: a nested `defmodule Inner` inside `Outer`
+      # is `Outer.Inner`, and a `defstruct` after it belongs to `Outer` again.
+      {_ast, {_stack, structs}} =
+        Macro.traverse(ast, {[], []}, &struct_traverse_pre/2, &struct_traverse_post/2)
 
       Enum.reverse(structs)
     rescue
@@ -1101,6 +1073,46 @@ defmodule Giulia.AST.Extraction do
       _, _ -> []
     end
   end
+
+  defp struct_traverse_pre(node, {stack, acc}) do
+    case safe_module_node_info(node) do
+      {:ok, local_name, _line, _body, _impl_for} ->
+        {node, {[qualify(stack, local_name) | stack], acc}}
+
+      {:ok_multi, [local_name | _], _line, _body, _impl_for} ->
+        {node, {[qualify(stack, local_name) | stack], acc}}
+
+      :skip ->
+        case struct_fields(node) do
+          {:ok, fields, meta} ->
+            struct_info = %{
+              module: List.first(stack, "Unknown"),
+              fields: extract_struct_fields(fields),
+              line: Keyword.get(meta, :line, 0)
+            }
+
+            {node, {stack, [struct_info | acc]}}
+
+          :skip ->
+            {node, {stack, acc}}
+        end
+    end
+  end
+
+  defp struct_traverse_post(node, {stack, acc}) do
+    case safe_module_node_info(node) do
+      :skip -> {node, {stack, acc}}
+      _module_node -> {node, {Enum.drop(stack, 1), acc}}
+    end
+  end
+
+  # defstruct with a keyword list (standard AST) or Sourceror's __block__ wrapper
+  defp struct_fields({:defstruct, meta, [fields]}) when is_list(fields), do: {:ok, fields, meta}
+
+  defp struct_fields({:defstruct, meta, [{:__block__, _, [fields]}]}) when is_list(fields),
+    do: {:ok, fields, meta}
+
+  defp struct_fields(_node), do: :skip
 
   defp extract_struct_fields(fields) when is_list(fields) do
     Enum.filter(Enum.map(fields, fn

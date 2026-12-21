@@ -276,6 +276,28 @@ defmodule Giulia.AST.ExtractionTest do
       [s] = Extraction.extract_structs(ast)
       assert s.module == "MyApp.Accounts"
     end
+
+    # Invariant: a nested module's struct carries the nested module's full
+    # name, and a defstruct after the nested module belongs to the outer one.
+    test "names a nested module's struct in full and returns to the outer module" do
+      {:ok, ast} =
+        Sourceror.parse_string("""
+        defmodule Shop.Order do
+          defmodule Line do
+            defstruct [:sku]
+          end
+
+          defstruct [:id]
+        end
+        """)
+
+      structs = Extraction.extract_structs(ast)
+
+      assert Enum.map(structs, &{&1.module, &1.fields}) == [
+               {"Shop.Order.Line", [:sku]},
+               {"Shop.Order", [:id]}
+             ]
+    end
   end
 
   # ============================================================================

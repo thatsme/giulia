@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 261 · v0.4.0 · 2026-12-21
+> **Document version**: Build 262 · v0.4.0 · 2026-12-21
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -2019,7 +2019,7 @@ curl "http://localhost:4000/api/knowledge/unprotected_hubs?path=/projects/Giulia
 
 ### GET /api/knowledge/struct_lifecycle
 
-Trace struct data flow across modules: creation points, usage, and transformations.
+Which modules write each project struct. `users` are the modules whose code contains `%Struct{...}` (construction or pattern), each credited to the module that encloses it: `%__MODULE__{}` and `%__MODULE__.Sub{}` name the enclosing module's struct, and a nested `defmodule Inner` inside `Outer` is `Outer.Inner`. `logic_leaks` are the users other than the defining module. Construction and pattern matching are not told apart; a short name resolves through the file's `alias` lines.
 
 **Parameters (query string):**
 
@@ -2049,8 +2049,8 @@ curl "http://localhost:4000/api/knowledge/struct_lifecycle?path=/projects/Giulia
       "leak_count": 0,
       "defining_module": "Giulia.Context.ScanLog",
       "logic_leaks": [],
-      "user_count": 0,
-      "users": []
+      "user_count": 1,
+      "users": ["Giulia.Context.ScanLog"]
     },
     {
       "fields": [
@@ -2062,8 +2062,8 @@ curl "http://localhost:4000/api/knowledge/struct_lifecycle?path=/projects/Giulia
       "leak_count": 0,
       "defining_module": "Giulia.Core.ProjectContext",
       "logic_leaks": [],
-      "user_count": 0,
-      "users": []
+      "user_count": 1,
+      "users": ["Giulia.Core.ProjectContext"]
     }
   ]
 }

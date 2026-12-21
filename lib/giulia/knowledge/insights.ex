@@ -330,23 +330,42 @@ defmodule Giulia.Knowledge.Insights do
                   {short, imp.module}
                 end)
 
-              # Walk AST looking for struct patterns: %ModuleName{...}
-              {_ast, refs} =
-                Macro.prewalk(ast, [], fn
-                  # %Module.Name{...} — struct construction or pattern match
-                  {:%, _meta, [{:__aliases__, _, parts}, {:%{}, _, _}]} = node, refs ->
-                    raw_name = Enum.map_join(parts, ".", &safe_part_to_string/1)
-                    resolved = Map.get(alias_map, raw_name, raw_name)
+              # Walk AST looking for struct patterns (`%Mod{}`, `%__MODULE__{}`,
+              # `%__MODULE__.Sub{}`), each credited to its enclosing module.
+              {_ast, {refs, _stack}} =
+                Macro.traverse(
+                  ast,
+                  {[], []},
+                  fn node, {refs, stack} ->
+                    current = List.first(stack, file_module)
 
-                    if MapSet.member?(struct_names, resolved) do
-                      {node, [{resolved, file_module} | refs]}
-                    else
-                      {node, refs}
+                    case node do
+                      {:defmodule, _, [{:__aliases__, _, parts} | _]} ->
+                        {node, {refs, [nested_module_name(parts, stack) | stack]}}
+
+                      {:%, _meta, [struct_ast, {:%{}, _, _}]} ->
+                        case struct_name(struct_ast, current, alias_map) do
+                          {:ok, name} ->
+                            if MapSet.member?(struct_names, name),
+                              do: {node, {[{name, current} | refs], stack}},
+                              else: {node, {refs, stack}}
+
+                          :error ->
+                            {node, {refs, stack}}
+                        end
+
+                      _ ->
+                        {node, {refs, stack}}
                     end
+                  end,
+                  fn
+                    {:defmodule, _, [{:__aliases__, _, _} | _]} = node, {refs, [_ | rest]} ->
+                      {node, {refs, rest}}
 
-                  node, refs ->
-                    {node, refs}
-                end)
+                    node, acc ->
+                      {node, acc}
+                  end
+                )
 
               Enum.reduce(refs, acc, fn {struct_mod, using_mod}, map ->
                 existing = Map.get(map, struct_mod, MapSet.new())
@@ -434,6 +453,27 @@ defmodule Giulia.Knowledge.Insights do
   # --- Private helpers ---
 
   # Safely convert AST alias parts to strings.
+  # `defmodule Inner` inside `Outer` defines `Outer.Inner`.
+  defp nested_module_name(parts, []), do: Enum.map_join(parts, ".", &safe_part_to_string/1)
+
+  defp nested_module_name(parts, [outer | _]),
+    do: outer <> "." <> Enum.map_join(parts, ".", &safe_part_to_string/1)
+
+  # The struct a `%...{}` names: `__MODULE__` (or `__MODULE__.Sub`) is the
+  # enclosing module; a short name resolves through the file's aliases.
+  defp struct_name({:__MODULE__, _, ctx}, current, _alias_map) when is_atom(ctx),
+    do: {:ok, current}
+
+  defp struct_name({:__aliases__, _, [{:__MODULE__, _, _} | rest]}, current, _alias_map),
+    do: {:ok, Enum.join([current | Enum.map(rest, &safe_part_to_string/1)], ".")}
+
+  defp struct_name({:__aliases__, _, parts}, _current, alias_map) do
+    raw_name = Enum.map_join(parts, ".", &safe_part_to_string/1)
+    {:ok, Map.get(alias_map, raw_name, raw_name)}
+  end
+
+  defp struct_name(_struct_ast, _current, _alias_map), do: :error
+
   defp safe_part_to_string(part) when is_atom(part), do: Atom.to_string(part)
   defp safe_part_to_string({:__MODULE__, _, _}), do: "__MODULE__"
   defp safe_part_to_string({atom, _, _}) when is_atom(atom), do: Atom.to_string(atom)
