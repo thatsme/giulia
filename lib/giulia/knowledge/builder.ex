@@ -492,7 +492,10 @@ defmodule Giulia.Knowledge.Builder do
               merge_calls(acc, "#{d.module}.#{d.name}/#{d.arity}", calls)
             end)
 
-          add_call_edges(g, func_call_map)
+          calls =
+            Map.merge(default_arity_calls(data), func_call_map, fn _, a, b -> Map.merge(a, b) end)
+
+          add_call_edges(g, calls)
 
         _ ->
           g
@@ -500,10 +503,29 @@ defmodule Giulia.Knowledge.Builder do
     end)
   end
 
+  # `def f(a, b \\ 1)` also defines f/1, which the compiler implements as a
+  # call to f/2. Each shorter arity gets a :local edge to the full one, so
+  # paths through f/1 reach the calls of f/2's body. The defaults may sit on
+  # a bodyless head, which the def walk skips, so they come from the
+  # extracted `min_arity`.
+  defp default_arity_calls(data) do
+    fallback = first_module_name(data)
+
+    Enum.reduce(data[:functions] || [], %{}, fn func, acc ->
+      min_arity = Map.get(func, :min_arity, func.arity)
+      module = Map.get(func, :module) || fallback
+      full = "#{module}.#{func.name}/#{func.arity}"
+
+      Enum.reduce(min_arity..(func.arity - 1)//1, acc, fn arity, a ->
+        merge_calls(a, "#{module}.#{func.name}/#{arity}", %{full => :local})
+      end)
+    end)
+  end
+
   # Add edges for all discovered caller→callee relationships.
   # Each edge is labeled {:calls, via} where via ∈ :direct | :alias_resolved
-  # | :erlang_atom | :local | :import, recording how the target resolved at
-  # extraction time. Used by the stratified sample-identity check in L3.
+  # | :erlang_atom | :local | :import | :capture_ref, recording how the target
+  # resolved at extraction time. Used by the stratified sample-identity check in L3.
   defp add_call_edges(graph, func_call_map) do
     Enum.reduce(func_call_map, graph, fn {caller_mfa, call_targets}, g ->
       if Graph.has_vertex?(g, caller_mfa) do
@@ -709,7 +731,7 @@ defmodule Giulia.Knowledge.Builder do
 
   # Walk a function body AST and collect all call targets.
   # Returns %{target_mfa => via} where via ∈ :direct | :alias_resolved
-  # | :erlang_atom | :local | :import. First-writer-wins if the same target
+  # | :erlang_atom | :local | :import | :capture_ref. First-writer-wins if the same target
   # appears through multiple paths. An unqualified call is a candidate both
   # locally and in every project module the scope imports (honouring
   # only:/except:); only candidates that exist as vertices become edges.
@@ -745,6 +767,21 @@ defmodule Giulia.Knowledge.Builder do
             {node, Map.put_new(acc, target_mfa, :erlang_atom)}
           else
             {node, acc}
+          end
+
+        # Local or imported capture: &func/N names func/N without calling it.
+        {:&, _, [{:/, _, [{local_name, _, ctx}, arity_term]}]} = node, acc
+        when is_atom(local_name) and is_atom(ctx) ->
+          case resolve_arity_int(arity_term) do
+            {:ok, arity} ->
+              via = :capture_ref
+              acc =
+                put_unqualified(acc, local_name, arity, caller_module, scope, all_modules, via)
+
+              {node, acc}
+
+            :skip ->
+              {node, acc}
           end
 
         # Local call: func(args) — same module
@@ -804,25 +841,29 @@ defmodule Giulia.Knowledge.Builder do
                  :sigil_w
                ] ->
           arity = length(args)
-          acc = Map.put_new(acc, "#{caller_module}.#{local_name}/#{arity}", :local)
-
-          acc =
-            Enum.reduce(scope.imports, acc, fn spec, a ->
-              if spec.module != caller_module and MapSet.member?(all_modules, spec.module) and
-                   LexicalScope.import_admits?(spec, local_name, arity) do
-                Map.put_new(a, "#{spec.module}.#{local_name}/#{arity}", :import)
-              else
-                a
-              end
-            end)
-
-          {node, acc}
+          {node, put_unqualified(acc, local_name, arity, caller_module, scope, all_modules, nil)}
 
         node, acc ->
           {node, acc}
       end)
 
     calls
+  end
+
+  # An unqualified name/arity is a candidate in the caller's module and in
+  # every project module the scope imports. `via` labels both candidates;
+  # nil labels them :local and :import, as for a plain call.
+  defp put_unqualified(acc, name, arity, caller_module, scope, all_modules, via) do
+    acc = Map.put_new(acc, "#{caller_module}.#{name}/#{arity}", via || :local)
+
+    Enum.reduce(scope.imports, acc, fn spec, a ->
+      if spec.module != caller_module and MapSet.member?(all_modules, spec.module) and
+           LexicalScope.import_admits?(spec, name, arity) do
+        Map.put_new(a, "#{spec.module}.#{name}/#{arity}", via || :import)
+      else
+        a
+      end
+    end)
   end
 
   # ============================================================================

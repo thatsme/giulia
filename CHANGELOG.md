@@ -6,6 +6,20 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — local captures and default arguments broke call paths (build 268)
+
+A local capture (`Enum.map(xs, &helper/1)`) produced no edge: only
+`&Mod.fun/N` was recorded. It now gets a `{:calls, :capture_ref}` edge to
+`helper/1` in the caller's module, or in a project module the caller
+imports.
+
+`def export(pdf, compress? \\ true)` defines `export/1` and `export/2`, and
+the graph had a vertex for both, but the body's calls belonged to
+`export/2` only and nothing linked the two. A path through a caller of
+`export/1` stopped there. Each shorter arity now has a `{:calls, :local}`
+edge to the full arity, as the compiler implements it, whether the defaults
+sit on a clause or on a bodyless head.
+
 ### Fixed — calls from guarded functions were missing from the graph (build 267)
 
 The knowledge graph builder read the head of a guarded clause
@@ -14,8 +28,7 @@ arguments. Every call, function reference and use-injected import call in
 the body of a guarded clause was credited to `Mod.when/2`, which is no
 vertex, and dropped. Impact maps, call paths, `pre_impact_check`, dead code,
 coupling and hub degrees all missed these calls. Guarded clauses now count
-as the function they define. Local captures (`&helper/1`) are still not
-recorded as references; only `&Mod.fun/N` is.
+as the function they define.
 
 ### Fixed — unexpected messages crashed nine servers (build 265)
 

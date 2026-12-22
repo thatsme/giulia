@@ -739,6 +739,144 @@ defmodule Giulia.Knowledge.BuilderTest do
     end
   end
 
+  # `&helper/1` names helper/1 without calling it. Only a capture whose
+  # name/arity exists in the caller's module, or in a module it imports,
+  # becomes an edge.
+  describe "regression: local captures" do
+    test "a local capture gets a :capture_ref edge" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(xs), do: Enum.map(xs, &helper/1)
+            defp helper(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          labels = graph |> edges("Caller.run/1", "Caller.helper/1") |> Enum.map(& &1.label)
+          assert labels == [{:calls, :capture_ref}]
+        end
+      )
+    end
+
+    test "a capture of an imported project function reaches that module" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            import Util, only: [trim: 1]
+            def run(xs), do: Enum.map(xs, &trim/1)
+          end
+          """,
+          "util.ex" => """
+          defmodule Util do
+            def trim(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          labels = graph |> edges("Caller.run/1", "Util.trim/1") |> Enum.map(& &1.label)
+          assert labels == [{:calls, :capture_ref}]
+        end
+      )
+    end
+
+    test "a capture with the wrong arity or of a non-project function adds no edge" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(xs), do: {Enum.map(xs, &helper/2), Enum.filter(xs, &is_nil/1)}
+            defp helper(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert Graph.out_edges(graph, "Caller.run/1") == []
+        end
+      )
+    end
+  end
+
+  # `def f(a, b \\ 1)` defines f/1 as a call to f/2. The shorter arity must
+  # lead to the calls in the full arity's body.
+  describe "regression: default arguments" do
+    test "the shorter arity calls the full one, so paths reach the body" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(pdf), do: Serialize.export(pdf)
+          end
+          """,
+          "serialize.ex" => """
+          defmodule Serialize do
+            def export(pdf, compress? \\\\ true) when is_boolean(compress?), do: build(pdf)
+            defp build(pdf), do: pdf
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          labels =
+            graph
+            |> edges("Serialize.export/1", "Serialize.export/2")
+            |> Enum.map(& &1.label)
+
+          assert labels == [{:calls, :local}]
+
+          assert Graph.get_shortest_path(graph, "Caller.run/1", "Serialize.build/1") == [
+                   "Caller.run/1",
+                   "Serialize.export/1",
+                   "Serialize.export/2",
+                   "Serialize.build/1"
+                 ]
+        end
+      )
+    end
+
+    test "defaults on a bodyless head and two defaults both lead to the full arity" do
+      with_sources(
+        %{
+          "demo.ex" => """
+          defmodule Demo do
+            def pad(text, width \\\\ 10, char \\\\ " ")
+            def pad(text, width, _char) when width <= 0, do: text
+            def pad(text, width, char), do: pad(char <> text, width - 1, char)
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert edges(graph, "Demo.pad/1", "Demo.pad/3") != []
+          assert edges(graph, "Demo.pad/2", "Demo.pad/3") != []
+          assert edges(graph, "Demo.pad/1", "Demo.pad/2") == []
+        end
+      )
+    end
+
+    test "separate arities without defaults are not linked" do
+      with_sources(
+        %{
+          "demo.ex" => """
+          defmodule Demo do
+            def size(x), do: x
+            def size(x, _unit), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert edges(graph, "Demo.size/1", "Demo.size/2") == []
+        end
+      )
+    end
+  end
+
   describe "regression: :references pass + namespace-prefix fallback" do
     # Commits 5db432e + 9c67dbc. The references pass catches framework
     # wiring where modules are passed as atoms to macros (supervisor
