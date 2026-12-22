@@ -649,6 +649,96 @@ defmodule Giulia.Knowledge.BuilderTest do
     end
   end
 
+  # A guarded head is `{:when, _, [call, guard]}`. The call edges of such a
+  # def must start at the def itself, not at a `when/2` that is no vertex.
+  describe "regression: calls from guarded definitions" do
+    test "a guarded defp calling a local function gets a :local edge" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(x), do: check(x)
+            defp check(x) when is_integer(x), do: helper(x)
+            defp helper(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          edge = Enum.find(edges(graph, "Caller.check/1", "Caller.helper/1"), & &1)
+          assert edge != nil
+          assert edge.label == {:calls, :local}
+        end
+      )
+    end
+
+    test "a guarded def calling another module gets a :direct edge" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(x) when is_binary(x) and byte_size(x) > 0, do: Target.compute(x)
+          end
+          """,
+          "target.ex" => """
+          defmodule Target do
+            def compute(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          edge = Enum.find(edges(graph, "Caller.run/1", "Target.compute/1"), & &1)
+          assert edge != nil
+          assert edge.label == {:calls, :direct}
+        end
+      )
+    end
+
+    test "a function reference in a guarded def gets a :capture_ref edge" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(xs) when is_list(xs), do: Enum.map(xs, &Target.compute/1)
+          end
+          """,
+          "target.ex" => """
+          defmodule Target do
+            def compute(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          labels = graph |> edges("Caller.run/1", "Target.compute/1") |> Enum.map(& &1.label)
+          assert {:calls, :capture_ref} in labels
+        end
+      )
+    end
+
+    test "a guarded clause of a multi-clause function keeps its own calls" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def size(x) when is_list(x), do: count_list(x)
+            def size(x), do: count_other(x)
+            defp count_list(x), do: length(x)
+            defp count_other(_x), do: 0
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert edges(graph, "Caller.size/1", "Caller.count_list/1") != []
+          assert edges(graph, "Caller.size/1", "Caller.count_other/1") != []
+          refute Graph.has_vertex?(graph, "Caller.when/2")
+        end
+      )
+    end
+  end
+
   describe "regression: :references pass + namespace-prefix fallback" do
     # Commits 5db432e + 9c67dbc. The references pass catches framework
     # wiring where modules are passed as atoms to macros (supervisor

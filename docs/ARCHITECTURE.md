@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 264 · v0.4.0 · 2026-12-21
+> **Document version**: Build 267 · v0.4.0 · 2026-12-22
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -785,7 +785,7 @@ walker cannot resolve directly.
 | 1. Vertices | Adds module, function, struct, behaviour vertices | (none — vertices) |
 | 2. Dependency / implements edges | `import`/`alias`/`use`/`require` → `:depends_on`; `use`/`require` of a project module → `:implements` | `:depends_on`, `:implements` |
 | 3. xref call edges | Optional, requires compiled BEAMs in target project | `{:calls, :xref}` |
-| 4. Function-level call edges (AST) | Walks each function body for remote and local calls; module-stack-aware so def nodes attribute to their real enclosing `defmodule`. Names resolve through the def's lexical scope: `alias` (including `as:` and alias groups), `import` (honouring `only:`/`except:`) and `require ..., as:` declared at module level apply to the rest of that module and to modules nested after it; directives inside a function body apply to that function only. An unqualified call is a candidate both locally and in every imported project module | `{:calls, :direct \| :alias_resolved \| :erlang_atom \| :local \| :import}` |
+| 4. Function-level call edges (AST) | Walks each function body for remote and local calls, from every `def`/`defp` clause, guarded (`when`) or not; module-stack-aware so def nodes attribute to their real enclosing `defmodule`. Names resolve through the def's lexical scope: `alias` (including `as:` and alias groups), `import` (honouring `only:`/`except:`) and `require ..., as:` declared at module level apply to the rest of that module and to modules nested after it; directives inside a function body apply to that function only. An unqualified call is a candidate both locally and in every imported project module | `{:calls, :direct \| :alias_resolved \| :erlang_atom \| :local \| :import}` |
 | 5. Module edge promotion | Collapses MFA → MFA `:calls` edges into module-level edges | `:calls` |
 | 6. Module-reference edges | Catches modules passed as atom args to framework macros (Phoenix router, plug, supervision children, struct literals) | `:references` |
 | 7. Protocol-dispatch edges | `defimpl` impl modules → protocol module: synthesizes function-level edges from the protocol to each impl's function vertices | `{:calls, :protocol_impl}` |
@@ -1459,6 +1459,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 267 (unreleased after v0.4.0) | 2026-12-22 | Passes 4, 10 and 11 attribute the calls of a guarded `def`/`defp` clause to that function; they were credited to a `when/2` that is no vertex and dropped. |
 | Build 264 (unreleased after v0.4.0) | 2026-12-21 | Findings carry the tool's `file`; `source_digest_at_run` is its MD5 at ingest; `tool_version` comes from the project's `mix.lock` for every tool. |
 | Build 258 (unreleased after v0.4.0) | 2026-12-18 | Credo findings resolve to functions through `Enrichment.FunctionIndex` (Section 7). |
 | Build 257 (unreleased after v0.4.0) | 2026-12-18 | Monitor interface: version and build in the page header (Section 16). |

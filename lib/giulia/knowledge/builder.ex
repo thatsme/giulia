@@ -673,17 +673,18 @@ defmodule Giulia.Knowledge.Builder do
   defp join_module_name([top | _], local), do: "#{top}.#{local}"
 
   # Returns {:ok, func_name, arity, body} for def/defp nodes, :skip otherwise.
-  # Handles the two shapes the original prewalk matched:
-  # `def foo(args), do: body` and `def foo(args) when guard, do: body`.
-  defp def_node_signature({def_type, _meta, [{func_name, _fn_meta, args}, body]})
+  # Handles `def foo(args), do: body` and `def foo(args) when guard, do: body`.
+  # The guarded shape comes first: its head `{:when, _, [call, guard]}` also
+  # matches the plain clause, which would name the def `when/2`.
+  defp def_node_signature(
+         {def_type, _meta, [{:when, _, [{func_name, _fn_meta, args} | _guards]}, body]}
+       )
        when def_type in [:def, :defp] and is_atom(func_name) do
     arity = if is_list(args), do: length(args), else: 0
     {:ok, func_name, arity, body}
   end
 
-  defp def_node_signature(
-         {def_type, _meta, [{:when, _, [{func_name, _fn_meta, args} | _guards]}, body]}
-       )
+  defp def_node_signature({def_type, _meta, [{func_name, _fn_meta, args}, body]})
        when def_type in [:def, :defp] and is_atom(func_name) do
     arity = if is_list(args), do: length(args), else: 0
     {:ok, func_name, arity, body}

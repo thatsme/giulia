@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — calls from guarded functions were missing from the graph (build 267)
+
+The knowledge graph builder read the head of a guarded clause
+(`defp check(x) when is_integer(x)`) as a function named `when` with two
+arguments. Every call, function reference and use-injected import call in
+the body of a guarded clause was credited to `Mod.when/2`, which is no
+vertex, and dropped. Impact maps, call paths, `pre_impact_check`, dead code,
+coupling and hub degrees all missed these calls. Guarded clauses now count
+as the function they define. Local captures (`&helper/1`) are still not
+recorded as references; only `&Mod.fun/N` is.
+
 ### Fixed — unexpected messages crashed nine servers (build 265)
 
 A GenServer that defines any `handle_info/2` clause replaces the catch-all
