@@ -1367,6 +1367,42 @@ defmodule Giulia.Knowledge.BuilderTest do
         end
       )
     end
+
+    # The template scanner can cut an expression badly; calls in it are lost,
+    # so a build reports how many did not parse instead of hiding them.
+    test "expressions that do not parse are counted in the log" do
+      with_sources(
+        %{
+          "page.ex" => """
+          defmodule Page do
+            def render(assigns), do: ~H"<p :if={match?({:ok, _}, @x)}>{label(@x)}</p>"
+            defp label(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          log = ExUnit.CaptureLog.capture_log(fn -> Builder.build_graph(ast_data) end)
+          assert log =~ ~r/1 ~H template expression\(s\) did not parse/
+        end
+      )
+    end
+
+    test "a build whose templates all parse logs no count" do
+      with_sources(
+        %{
+          "page.ex" => """
+          defmodule Page do
+            def render(assigns), do: ~H"<p>{label(@x)}</p>"
+            defp label(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          log = ExUnit.CaptureLog.capture_log(fn -> Builder.build_graph(ast_data) end)
+          refute log =~ "did not parse"
+        end
+      )
+    end
   end
 
   describe "regression: :references pass + namespace-prefix fallback" do

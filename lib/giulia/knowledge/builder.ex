@@ -483,27 +483,48 @@ defmodule Giulia.Knowledge.Builder do
   # ============================================================================
 
   defp add_function_call_edges(graph, ast_data, all_modules) do
-    Enum.reduce(ast_data, graph, fn {path, data}, g ->
-      case parse_file_ast(path) do
-        {:ok, ast} ->
-          func_call_map =
-            reduce_defs_with_scope(ast, first_module_name(data), %{}, fn acc, d ->
-              scope = LexicalScope.with_body_directives(d.scope, d.body)
-              calls = extract_calls_from_body(d.body, d.module, scope, all_modules)
-              templates = template_calls(d.body, d.module, scope, all_modules)
-              calls = Map.merge(templates, calls)
-              merge_calls(acc, "#{d.module}.#{d.name}/#{d.arity}", calls)
-            end)
+    {graph, unparsed} =
+      Enum.reduce(ast_data, {graph, 0}, fn {path, data}, {g, unparsed} ->
+        case parse_file_ast(path) do
+          {:ok, ast} ->
+            {func_call_map, file_unparsed} = file_call_map(ast, data, all_modules)
 
-          calls =
-            Map.merge(default_arity_calls(data), func_call_map, fn _, a, b -> Map.merge(a, b) end)
+            calls =
+              Map.merge(default_arity_calls(data), func_call_map, fn _, a, b ->
+                Map.merge(a, b)
+              end)
 
-          add_call_edges(g, calls)
+            {add_call_edges(g, calls), unparsed + file_unparsed}
 
-        _ ->
-          g
-      end
+          _ ->
+            {g, unparsed}
+        end
+      end)
+
+    log_unparsed_template_expressions(unparsed, ast_data)
+    graph
+  end
+
+  defp file_call_map(ast, data, all_modules) do
+    reduce_defs_with_scope(ast, first_module_name(data), {%{}, 0}, fn {acc, unparsed}, d ->
+      scope = LexicalScope.with_body_directives(d.scope, d.body)
+      calls = extract_calls_from_body(d.body, d.module, scope, all_modules)
+      {templates, template_unparsed} = template_calls(d.body, d.module, scope, all_modules)
+      calls = Map.merge(templates, calls)
+      {merge_calls(acc, "#{d.module}.#{d.name}/#{d.arity}", calls), unparsed + template_unparsed}
     end)
+  end
+
+  # Calls in a template expression that does not parse have no edge. The
+  # count is logged per build, so a project where the template scanner cuts
+  # expressions badly is visible.
+  defp log_unparsed_template_expressions(0, _ast_data), do: :ok
+
+  defp log_unparsed_template_expressions(count, ast_data) do
+    Logger.info(
+      "#{count} ~H template expression(s) did not parse in " <>
+        "#{infer_project_root(ast_data) || "an unknown project"}; calls in them have no edge"
+    )
   end
 
   # `def f(a, b \\ 1)` also defines f/1, which the compiler implements as a
@@ -914,6 +935,7 @@ defmodule Giulia.Knowledge.Builder do
   # Inline ~H templates hold their calls in a string. A component
   # (`<.name>`, `<Mod.name>`) is called with the assigns, so it is name/1,
   # resolved like a call; each `{expr}` is parsed and walked as code.
+  # Returns the calls and how many expressions did not parse.
   defp template_calls(body, caller_module, scope, all_modules) do
     {_body, sources} =
       Macro.prewalk(body, [], fn node, acc ->
@@ -923,15 +945,32 @@ defmodule Giulia.Knowledge.Builder do
         end
       end)
 
-    Enum.reduce(sources, %{}, fn source, acc ->
+    Enum.reduce(sources, {%{}, 0}, fn source, {acc, unparsed} ->
       %{components: components, expressions: expressions} =
         TemplateReferences.template_parts(source)
 
       acc =
         Enum.reduce(components, acc, &component_call(&2, &1, caller_module, scope, all_modules))
 
-      Enum.reduce(expressions, acc, &expression_calls(&2, &1, caller_module, scope, all_modules))
+      Enum.reduce(
+        expressions,
+        {acc, unparsed},
+        &expression_calls(&2, &1, caller_module, scope, all_modules)
+      )
     end)
+  end
+
+  # An expression the template scanner cut badly does not parse: it is
+  # counted, and names nothing.
+  defp expression_calls({acc, unparsed}, expression, caller_module, scope, all_modules) do
+    case Code.string_to_quoted(expression) do
+      {:ok, ast} ->
+        calls = extract_calls_from_body(ast, caller_module, scope, all_modules)
+        {Map.merge(calls, acc), unparsed}
+
+      {:error, _} ->
+        {acc, unparsed + 1}
+    end
   end
 
   defp component_call(acc, {nil, name}, caller_module, scope, all_modules),
@@ -944,18 +983,6 @@ defmodule Giulia.Knowledge.Builder do
     if MapSet.member?(all_modules, module),
       do: Map.put_new(acc, "#{module}.#{name}/1", via),
       else: acc
-  end
-
-  # An expression the template scanner cut badly does not parse: it names
-  # nothing.
-  defp expression_calls(acc, expression, caller_module, scope, all_modules) do
-    case Code.string_to_quoted(expression) do
-      {:ok, ast} ->
-        Map.merge(extract_calls_from_body(ast, caller_module, scope, all_modules), acc)
-
-      {:error, _} ->
-        acc
-    end
   end
 
   # An unqualified name/arity is a candidate in the caller's module and in

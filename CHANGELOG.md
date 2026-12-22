@@ -6,6 +6,13 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Changed — template expressions that do not parse are counted (build 275)
+
+The template scanner extracts `{expr}` text approximately; an expression it
+cuts badly does not parse, and the calls in it get no edge. Each graph build
+now logs how many `~H` template expressions did not parse, per project,
+when there are any.
+
 ### Fixed — calls in ~H templates were missing from the graph (build 274)
 
 A LiveView's `render/1` and every function component call the functions
