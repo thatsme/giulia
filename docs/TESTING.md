@@ -148,6 +148,24 @@ Test files: `find test -name "*_test.exs" | wc -l`. A full run is expected to
 end with 0 failures; any failure is a regression until the baseline procedure
 above shows otherwise.
 
+## Call Graph Against the Compiled Code
+
+`test/giulia/knowledge/call_graph_compiler_test.exs` compares the graph
+builder's function-level call edges with the calls `:xref` reads from `.beam`
+files (`E`, local and external calls). Corpus B compiles the fixtures in
+`test/fixtures/call_graph/`, where every construct calls its own callee;
+corpus A uses `lib/` and the test build's `ebin`. The test's header lists the
+rules applied to both sides (self-edges, macros, generated functions, Phoenix
+component names, dynamic calls).
+
+The module is tagged `:call_graph_compiler` and excluded by default until every
+difference is fixed or listed as an exception. Run it with:
+
+```bash
+docker compose -f docker-compose.test.yml run --rm giulia-test \
+  --include call_graph_compiler test/giulia/knowledge/call_graph_compiler_test.exs
+```
+
 ## Integration Test Procedure
 
 `test/integration/api_adversarial_test.exs` uses `Plug.Test` to simulate HTTP

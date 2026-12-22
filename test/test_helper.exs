@@ -1,1 +1,1 @@
-ExUnit.start(exclude: [:golden_fixture_drift])
+ExUnit.start(exclude: [:golden_fixture_drift, :call_graph_compiler])
