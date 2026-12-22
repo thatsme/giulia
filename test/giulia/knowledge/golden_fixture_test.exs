@@ -78,13 +78,10 @@ defmodule Giulia.Knowledge.GoldenFixtureTest do
                      %{restart: :unknown, order: 0, strategy: "one_for_one", conditional: false}}},
                    # Pass 2 — explicit alias
                    {"Golden.Consumer", "Golden.Util", :depends_on},
-                   # Pass 5 — promoted from the delegate's function edge
-                   # (single-pair `to:`); the defdelegate pass adds no second edge.
-                   {"Golden.Facade", "Golden.Util", {:calls, :promoted}},
-                   # defdelegate pass — multi-pair (as:) opts. Golden.Data has no
-                   # from_field/1, so no function edge to promote.
+                   # defdelegate pass — single-pair and multi-pair (as:) opts.
                    # History: degraded to :references until the Sourceror
                    # keyword-shape fix (this suite's maiden-run catch).
+                   {"Golden.Facade", "Golden.Util", :depends_on},
                    {"Golden.Facade", "Golden.Data", :depends_on},
                    # Pass 6 — MFA-form aliases land AFTER promotion, so :references
                    {"Golden.Jobs", "Golden.Util", :references},

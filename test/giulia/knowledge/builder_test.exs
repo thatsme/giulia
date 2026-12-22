@@ -1181,6 +1181,31 @@ defmodule Giulia.Knowledge.BuilderTest do
       )
     end
 
+    # L3 persists module edges labelled :depends_on or :implements and drops
+    # the {:calls, :promoted} ones, so the delegate's module edge must stay
+    # :depends_on even now that the delegate has a function edge to promote.
+    test "a facade linked only by a fully qualified delegate keeps a :depends_on edge" do
+      with_sources(
+        %{
+          "facade.ex" => """
+          defmodule Facade do
+            defdelegate fetch(key), to: Deep.Store
+          end
+          """,
+          "store.ex" => """
+          defmodule Deep.Store do
+            def fetch(key), do: key
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          labels = graph |> edges("Facade", "Deep.Store") |> Enum.map(& &1.label)
+          assert labels == [:depends_on]
+        end
+      )
+    end
+
     test "a delegate whose target function is missing still gives :depends_on" do
       with_sources(
         %{

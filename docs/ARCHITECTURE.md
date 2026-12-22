@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 275 · v0.4.0 · 2026-12-22
+> **Document version**: Build 276 · v0.4.0 · 2026-12-22
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -786,7 +786,7 @@ walker cannot resolve directly.
 | 2. Dependency / implements edges | `import`/`alias`/`use`/`require` → `:depends_on`; `use`/`require` of a project module → `:implements` | `:depends_on`, `:implements` |
 | 3. xref call edges | Optional, requires compiled BEAMs in target project | `{:calls, :xref}` |
 | 4. Function-level call edges (AST) | Walks each function body for remote and local calls, from every `def`/`defp` clause, guarded (`when`) or not; module-stack-aware so def nodes attribute to their real enclosing `defmodule`. Names resolve through the def's lexical scope: `alias` (including `as:` and alias groups), `import` (honouring `only:`/`except:`) and `require ..., as:` declared at module level apply to the rest of that module and to modules nested after it; directives inside a function body apply to that function only. A piped call counts the piped value as its first argument (`x |> f(a)` is `f/2`, `x |> f` is `f/1`), and `__MODULE__.f(...)` resolves to the enclosing module. A `defdelegate f(args), to: M, as: :g` is `f/n` calling `M.g/n` (`:direct` or `:alias_resolved`). An unqualified call is a candidate both locally and in every imported project module; so is a local capture `&name/N`, labelled `:capture_ref`. A function with default arguments (`def f(a, b \\ 1)`, on a clause or a bodyless head) gets a `:local` edge from each shorter arity to the full one, as the compiler implements it; a call in a default value belongs to the arities that evaluate it (for `f(a \\ x(), b, c \\ y())`, `f/1` calls `x/0` and `y/0`, `f/2` only `y/0`), and passes 10 and 11 read default values the same way. Calls in an inline `~H` template are read with `TemplateReferences.template_parts/1`, the reader dead-code detection uses: a component (`<.name>`, `<Mod.name>`) is `name/1`, resolved like a call, and each `{expr}` is parsed and walked as code; the number of expressions that do not parse (calls in them have no edge) is logged once per build | `{:calls, :direct \| :alias_resolved \| :erlang_atom \| :local \| :import \| :capture_ref}` |
-| 5. Module edge promotion | Collapses MFA → MFA `:calls` edges into module-level edges | `:calls` |
+| 5. Module edge promotion | Adds a `:depends_on` edge per `defdelegate` target first, then collapses MFA → MFA `:calls` edges into module-level edges for module pairs that have none yet. L3 persists `:depends_on` but not promoted `:calls`, so a delegate's module edge stays `:depends_on` | `:depends_on`, `:calls` |
 | 6. Module-reference edges | Catches modules passed as atom args to framework macros (Phoenix router, plug, supervision children, struct literals) | `:references` |
 | 7. Protocol-dispatch edges | `defimpl` impl modules → protocol module: synthesizes function-level edges from the protocol to each impl's function vertices | `{:calls, :protocol_impl}` |
 | 8. Behaviour-dispatch edges | External-framework behaviours (GenServer, Ecto.Type, Phoenix.LiveView, etc.) → callback functions in implementer modules | `{:calls, :behaviour_impl}` |
@@ -1459,6 +1459,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 276 (unreleased after v0.4.0) | 2026-12-22 | Pass 5 adds defdelegate `:depends_on` edges before promotion, so they reach L3 again. |
 | Build 275 (unreleased after v0.4.0) | 2026-12-22 | Each graph build logs how many `~H` template expressions did not parse. |
 | Build 274 (unreleased after v0.4.0) | 2026-12-22 | Pass 4 reads calls in inline `~H` templates (components and `{expr}`). |
 | Build 273 (unreleased after v0.4.0) | 2026-12-22 | Calls in default-argument values are credited to the shorter arities that evaluate them. |

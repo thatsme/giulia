@@ -65,11 +65,13 @@ defmodule Giulia.Knowledge.Builder do
     # Pass 5: Promote function-level edges to module-level edges
     # Collapses MFA→MFA :calls edges into Module→Module :calls edges,
     # catching fully-qualified calls that bypass alias/import.
-    # Also detects defdelegate targets as module dependencies.
+    # defdelegate targets are added first, as :depends_on: a delegate also
+    # has a function edge, and promotion skips a pair that already has a
+    # module edge. L3 persists :depends_on but not promoted :calls.
     graph =
       graph
-      |> promote_function_edges_to_module(all_modules)
       |> add_defdelegate_edges(ast_data, all_modules)
+      |> promote_function_edges_to_module(all_modules)
 
     # Pass 6: Module-reference edges — catches modules passed as atom args to
     # framework macros (Phoenix router `get("/x", Controller, :action)`, Plug

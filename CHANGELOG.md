@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — delegate module edges were no longer written to L3 (build 276)
+
+Since build 272 a delegate has a function edge to its target, and Pass 5
+promoted it to a module-level `{:calls, :promoted}` edge before the
+defdelegate pass could add `:depends_on`. L3 persists `:depends_on` and
+`:implements` only, so a facade whose sole link to a module was a fully
+qualified `defdelegate` lost that module edge in ArcadeDB. The defdelegate
+pass now runs before promotion, and the module edge is `:depends_on` again.
+
 ### Changed — template expressions that do not parse are counted (build 275)
 
 The template scanner extracts `{expr}` text approximately; an expression it
