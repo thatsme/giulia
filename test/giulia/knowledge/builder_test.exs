@@ -1205,6 +1205,80 @@ defmodule Giulia.Knowledge.BuilderTest do
     end
   end
 
+  # A default value is evaluated by each shorter arity that omits it:
+  # for f(a \\ x(), b, c \\ y()), f/1 evaluates x() and y(), f/2 only y().
+  describe "regression: calls in default-argument values" do
+    defp default_labels(graph, from, to), do: graph |> edges(from, to) |> Enum.map(& &1.label)
+
+    test "a default value's call belongs to the shorter arity, not the full one" do
+      with_sources(
+        %{
+          "demo.ex" => """
+          defmodule Demo do
+            def report(path, daemon \\\\ daemon()), do: {path, daemon}
+            def daemon, do: :versions
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert default_labels(graph, "Demo.report/1", "Demo.daemon/0") == [{:calls, :local}]
+          assert default_labels(graph, "Demo.report/2", "Demo.daemon/0") == []
+        end
+      )
+    end
+
+    test "with two defaults, each value goes to the arities that omit it" do
+      with_sources(
+        %{
+          "demo.ex" => """
+          defmodule Demo do
+            def f(a \\\\ first(), b, c \\\\ second()), do: {a, b, c}
+            def first, do: 1
+            def second, do: 2
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert default_labels(graph, "Demo.f/1", "Demo.first/0") == [{:calls, :local}]
+          assert default_labels(graph, "Demo.f/1", "Demo.second/0") == [{:calls, :local}]
+          assert default_labels(graph, "Demo.f/2", "Demo.second/0") == [{:calls, :local}]
+          assert default_labels(graph, "Demo.f/2", "Demo.first/0") == []
+          assert default_labels(graph, "Demo.f/3", "Demo.first/0") == []
+          assert default_labels(graph, "Demo.f/3", "Demo.second/0") == []
+        end
+      )
+    end
+
+    test "a default on a bodyless head and a captured default are credited" do
+      with_sources(
+        %{
+          "demo.ex" => """
+          defmodule Demo do
+            def h(x, y \\\\ head_default())
+            def h(x, y) when is_integer(y), do: {x, y}
+            def h(x, y), do: {y, x}
+            def head_default, do: 0
+
+            def facades(x, fun \\\\ &helper/1), do: fun.(x)
+            def helper(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert default_labels(graph, "Demo.h/1", "Demo.head_default/0") == [{:calls, :local}]
+
+          assert default_labels(graph, "Demo.facades/1", "Demo.helper/1") ==
+                   [{:calls, :capture_ref}]
+
+          assert default_labels(graph, "Demo.facades/2", "Demo.helper/1") == []
+        end
+      )
+    end
+  end
+
   describe "regression: :references pass + namespace-prefix fallback" do
     # Commits 5db432e + 9c67dbc. The references pass catches framework
     # wiring where modules are passed as atoms to macros (supervisor

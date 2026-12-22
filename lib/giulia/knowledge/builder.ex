@@ -577,21 +577,17 @@ defmodule Giulia.Knowledge.Builder do
 
       :skip ->
         acc =
-          case def_node_signature(node) do
-            {:ok, func_name, arity, body} ->
-              def_info = %{
-                module: frame.module || fallback,
-                name: func_name,
-                arity: arity,
-                body: body,
-                scope: frame
-              }
-
-              fun.(acc, def_info)
-
-            :skip ->
-              acc
-          end
+          node
+          |> def_visits()
+          |> Enum.reduce(acc, fn {func_name, arity, body}, a ->
+            fun.(a, %{
+              module: frame.module || fallback,
+              name: func_name,
+              arity: arity,
+              body: body,
+              scope: frame
+            })
+          end)
 
         cond do
           function_body_node?(node) ->
@@ -693,6 +689,42 @@ defmodule Giulia.Knowledge.Builder do
 
   defp join_module_name([], local), do: local
   defp join_module_name([top | _], local), do: "#{top}.#{local}"
+
+  # The code a definition node runs, as `{name, arity, ast}` visits: its body
+  # for the full arity, then each default-argument value for the arities that
+  # evaluate it. For f(a \\ x(), b, c \\ y()) the compiler's f/1 evaluates
+  # x() and y() and f/2 only y(): the i-th default is evaluated by the arities
+  # from the shortest up to shortest + i, never by the full arity. Defaults may
+  # sit on a bodyless head, which has no body visit.
+  defp def_visits(node) do
+    body =
+      case def_node_signature(node) do
+        {:ok, name, arity, body} -> [{name, arity, body}]
+        :skip -> []
+      end
+
+    body ++ default_visits(node)
+  end
+
+  defp default_visits({kind, _, [head | _]}) when kind in [:def, :defp, :defdelegate] do
+    case unguarded_head(head) do
+      {name, _, args} when is_atom(name) and is_list(args) ->
+        defaults = for {:\\, _, [_pattern, default]} <- args, do: default
+        shortest = length(args) - length(defaults)
+
+        for {default, i} <- Enum.with_index(defaults),
+            arity <- shortest..(shortest + i),
+            do: {name, arity, default}
+
+      _ ->
+        []
+    end
+  end
+
+  defp default_visits(_node), do: []
+
+  defp unguarded_head({:when, _, [head | _]}), do: head
+  defp unguarded_head(head), do: head
 
   # Returns {:ok, func_name, arity, body} for def/defp nodes, :skip otherwise.
   # Handles `def foo(args), do: body` and `def foo(args) when guard, do: body`.

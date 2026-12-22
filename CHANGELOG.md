@@ -6,6 +6,16 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — calls in default-argument values were missing (build 273)
+
+`def report(path, daemon \\ daemon())` calls `daemon/0` whenever
+`report/1` is called, but the builder walked function bodies only, so the
+call had no edge. A call, capture or reference in a default value is now
+credited to the arities that evaluate it, as the compiler does: for
+`f(a \\ x(), b, c \\ y())`, `f/1` calls `x/0` and `y/0` and `f/2` only
+`y/0`; the full arity calls neither. Defaults on a bodyless head and on a
+`defdelegate` head count the same way.
+
 ### Fixed — delegates had no call edge (build 272)
 
 `defdelegate fetch(key), to: Store, as: :get` produced a `fetch/1` vertex
