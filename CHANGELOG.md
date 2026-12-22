@@ -6,6 +6,23 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — piped calls had the wrong arity in the call graph (build 270)
+
+`x |> helper()` was looked up as `helper/0`, `x |> Mod.f(y)` as `Mod.f/1`,
+and `x |> helper` not at all: the builder counted the arguments written on
+the right of `|>` and left out the piped value. Most of these calls were
+dropped because no function had the lower arity. Where one did, the edge
+pointed to the wrong function: `x |> put([])` with `put/1` and `put/2`
+both defined reached `put/1`, and default arguments make that lower arity
+more common. Function-level call edges and use-injected import edges now
+count the piped value as the first argument, the rule `dead_code` and
+`call_sites` already followed; the helper is shared as
+`Giulia.AST.Pipe.piped_call/1`. `__MODULE__.f(x)` now reaches `f/1` of the
+enclosing module, nested modules included.
+
+On Giulia's own `lib/` this adds 197 function-level call edges and
+removes 2 false ones.
+
 ### Fixed — local captures and default arguments broke call paths (build 268)
 
 A local capture (`Enum.map(xs, &helper/1)`) produced no edge: only

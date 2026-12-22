@@ -1403,7 +1403,8 @@ defmodule Giulia.Knowledge.Metrics do
 
   # `value |> f(a)` calls f/2: the piped value is the first argument. Walked
   # as written, the call on the right counted one argument short.
-  defp strip_non_calls({:|>, meta, [left, right]}), do: {:|>, meta, [left, piped_call(right)]}
+  defp strip_non_calls({:|>, meta, [left, right]}),
+    do: {:|>, meta, [left, Giulia.AST.Pipe.piped_call(right)]}
 
   defp strip_non_calls({kind, meta, [head | rest]}) when kind in @definition_kinds do
     {kind, meta, head_calls(head) ++ rest}
@@ -1414,18 +1415,6 @@ defmodule Giulia.Knowledge.Metrics do
   end
 
   defp strip_non_calls(node), do: node
-
-  defp piped_call({{:., _, _} = target, meta, args}) when is_list(args),
-    do: {target, meta, [:__piped__ | args]}
-
-  defp piped_call({name, meta, args}) when is_atom(name) and is_list(args),
-    do: {name, meta, [:__piped__ | args]}
-
-  # `value |> f` without parentheses.
-  defp piped_call({name, meta, ctx}) when is_atom(name) and is_atom(ctx),
-    do: {name, meta, [:__piped__]}
-
-  defp piped_call(other), do: other
 
   defp head_calls({:when, _, [head | guards]}), do: head_calls(head) ++ guards
 

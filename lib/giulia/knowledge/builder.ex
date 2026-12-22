@@ -13,7 +13,7 @@ defmodule Giulia.Knowledge.Builder do
 
   require Logger
 
-  alias Giulia.AST.LexicalScope
+  alias Giulia.AST.{LexicalScope, Pipe}
 
   @doc """
   Build a complete knowledge graph from AST data.
@@ -738,6 +738,16 @@ defmodule Giulia.Knowledge.Builder do
   defp extract_calls_from_body(body, caller_module, scope, all_modules) do
     {_body, calls} =
       Macro.prewalk(body, %{}, fn
+        # `value |> f(a)` calls f/2: count the piped value as the first
+        # argument of the call on the right before walking it.
+        {:|>, meta, [left, right]}, acc ->
+          {{:|>, meta, [left, Pipe.piped_call(right)]}, acc}
+
+        # Remote call on the enclosing module: __MODULE__.func(args).
+        {{:., _, [{:__MODULE__, _, ctx}, func_name]}, _meta, args} = node, acc
+        when is_atom(ctx) and is_atom(func_name) and is_list(args) ->
+          {node, Map.put_new(acc, "#{caller_module}.#{func_name}/#{length(args)}", :direct)}
+
         # Remote call: Module.func(args) — resolve aliases, including
         # multi-segment forms. `alias MyApp.Ingestion` lets a caller
         # write `Ingestion.Request.build(conn)`; parts come through as
@@ -1908,25 +1918,29 @@ defmodule Giulia.Knowledge.Builder do
   # resolution emits one edge tuple `{caller_mfa, target_mfa, label}`.
   defp collect_unqualified_call_edges(body, caller_mfa, extra_imports, graph) do
     {_body, edges} =
-      Macro.prewalk(body, [], fn node, acc ->
-        case unqualified_call_signature(node) do
-          {:ok, name, arity} ->
-            new =
-              Enum.flat_map(extra_imports, fn imported_mod ->
-                target = "#{imported_mod}.#{name}/#{arity}"
+      Macro.prewalk(body, [], fn
+        {:|>, meta, [left, right]}, acc ->
+          {{:|>, meta, [left, Pipe.piped_call(right)]}, acc}
 
-                if Graph.has_vertex?(graph, target) do
-                  [{caller_mfa, target, {:calls, :use_import_ref}}]
-                else
-                  []
-                end
-              end)
+        node, acc ->
+          case unqualified_call_signature(node) do
+            {:ok, name, arity} ->
+              new =
+                Enum.flat_map(extra_imports, fn imported_mod ->
+                  target = "#{imported_mod}.#{name}/#{arity}"
 
-            {node, new ++ acc}
+                  if Graph.has_vertex?(graph, target) do
+                    [{caller_mfa, target, {:calls, :use_import_ref}}]
+                  else
+                    []
+                  end
+                end)
 
-          :skip ->
-            {node, acc}
-        end
+              {node, new ++ acc}
+
+            :skip ->
+              {node, acc}
+          end
       end)
 
     edges
