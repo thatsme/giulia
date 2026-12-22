@@ -1381,13 +1381,10 @@ defmodule Giulia.Knowledge.Metrics do
   # typespec body; the traversal then descends into what remains.
   # `defdelegate name(args), to: Mod, as: other` defines name/n here and
   # calls Mod.other/n: walk it as that remote call.
-  defp strip_non_calls({:defdelegate, meta, [head, opts]}) when is_list(opts) do
-    with {name, _, args} when is_atom(name) and is_list(args) <- delegate_head(head),
-         {:__aliases__, _, _} = target <- keyword_value(opts, :to) do
-      target_name = literal(keyword_value(opts, :as)) || name
-      {:defdelegate, meta, [{{:., meta, [target, target_name]}, meta, args}]}
-    else
-      _ -> {:defdelegate, meta, []}
+  defp strip_non_calls({:defdelegate, meta, [_head, opts]} = node) when is_list(opts) do
+    case Giulia.AST.Delegate.call(node) do
+      {:ok, _name, call} -> {:defdelegate, meta, [call]}
+      :skip -> {:defdelegate, meta, []}
     end
   end
 
@@ -1424,14 +1421,7 @@ defmodule Giulia.Knowledge.Metrics do
 
   defp head_calls(_head), do: []
 
-  defp delegate_head({:when, _, [head | _]}), do: head
-  defp delegate_head(head), do: head
-
   # Sourceror wraps literals (keyword keys, integers, atoms) in __block__.
-  defp keyword_value(opts, key) do
-    Enum.find_value(opts, fn {k, v} -> if literal(k) == key, do: v end)
-  end
-
   defp literal({:__block__, _, [value]}), do: value
   defp literal(value) when is_atom(value) or is_integer(value), do: value
   defp literal(_), do: nil

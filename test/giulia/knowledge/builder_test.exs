@@ -1088,6 +1088,123 @@ defmodule Giulia.Knowledge.BuilderTest do
     end
   end
 
+  # `defdelegate f(x), to: M, as: :g` defines f/1 as a call to M.g/1.
+  describe "regression: defdelegate" do
+    defp delegate_labels(graph, from, to),
+      do: graph |> edges(from, to) |> Enum.map(& &1.label)
+
+    test "a delegate gets a :direct edge to its target" do
+      with_sources(
+        %{
+          "facade.ex" => """
+          defmodule Facade do
+            defdelegate fetch(key), to: Deep.Store
+          end
+          """,
+          "store.ex" => """
+          defmodule Deep.Store do
+            def fetch(key), do: key
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          labels = delegate_labels(graph, "Facade.fetch/1", "Deep.Store.fetch/1")
+          assert labels == [{:calls, :direct}]
+        end
+      )
+    end
+
+    test "as: names the target function; an alias gives :alias_resolved" do
+      with_sources(
+        %{
+          "facade.ex" => """
+          defmodule Facade do
+            alias Deep.Store
+            defdelegate get(key, default), to: Store, as: :fetch
+          end
+          """,
+          "store.ex" => """
+          defmodule Deep.Store do
+            def fetch(key, default), do: {key, default}
+            def get(key, default), do: {key, default}
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+
+          assert delegate_labels(graph, "Facade.get/2", "Deep.Store.fetch/2") ==
+                   [{:calls, :alias_resolved}]
+
+          assert delegate_labels(graph, "Facade.get/2", "Deep.Store.get/2") == []
+        end
+      )
+    end
+
+    test "a delegate with a default reaches the target from both arities" do
+      with_sources(
+        %{
+          "facade.ex" => """
+          defmodule Facade do
+            defdelegate run(mode \\\\ :fast, input), to: Deep.Store, as: :process
+          end
+          """,
+          "store.ex" => """
+          defmodule Deep.Store do
+            def process(mode, input), do: {mode, input}
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          labels = delegate_labels(graph, "Facade.run/2", "Deep.Store.process/2")
+          assert labels == [{:calls, :direct}]
+          assert delegate_labels(graph, "Facade.run/1", "Facade.run/2") == [{:calls, :local}]
+        end
+      )
+    end
+
+    test "a delegate to a module outside the project adds no edge" do
+      with_sources(
+        %{
+          "facade.ex" => """
+          defmodule Facade do
+            defdelegate size(map), to: Map
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert Graph.out_edges(graph, "Facade.size/1") == []
+        end
+      )
+    end
+
+    test "a delegate whose target function is missing still gives :depends_on" do
+      with_sources(
+        %{
+          "facade.ex" => """
+          defmodule Facade do
+            defdelegate missing(key), to: Deep.Store
+          end
+          """,
+          "store.ex" => """
+          defmodule Deep.Store do
+            def other(key), do: key
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert Graph.out_edges(graph, "Facade.missing/1") == []
+          labels = graph |> edges("Facade", "Deep.Store") |> Enum.map(& &1.label)
+          assert labels == [:depends_on]
+        end
+      )
+    end
+  end
+
   describe "regression: :references pass + namespace-prefix fallback" do
     # Commits 5db432e + 9c67dbc. The references pass catches framework
     # wiring where modules are passed as atoms to macros (supervisor

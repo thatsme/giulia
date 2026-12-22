@@ -13,7 +13,7 @@ defmodule Giulia.Knowledge.Builder do
 
   require Logger
 
-  alias Giulia.AST.{LexicalScope, Pipe}
+  alias Giulia.AST.{Delegate, LexicalScope, Pipe}
 
   @doc """
   Build a complete knowledge graph from AST data.
@@ -712,7 +712,23 @@ defmodule Giulia.Knowledge.Builder do
     {:ok, func_name, arity, body}
   end
 
+  # `defdelegate f(args), to: M, as: :g` is f/n with a body that calls M.g/n.
+  # The call gets the bare arguments: default values belong to the head.
+  defp def_node_signature({:defdelegate, _, _} = node) do
+    case Delegate.call(node) do
+      {:ok, name, {target, meta, args}} ->
+        args = Enum.map(args, &strip_default/1)
+        {:ok, name, length(args), {target, meta, args}}
+
+      :skip ->
+        :skip
+    end
+  end
+
   defp def_node_signature(_), do: :skip
+
+  defp strip_default({:\\, _, [arg, _default]}), do: arg
+  defp strip_default(arg), do: arg
 
   # Mirror of `Metrics.safe_part_to_string/1`. Kept private here so
   # Builder can stand alone — the alternative is a `use` / shared

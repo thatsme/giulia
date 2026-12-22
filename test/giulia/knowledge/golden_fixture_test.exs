@@ -78,10 +78,13 @@ defmodule Giulia.Knowledge.GoldenFixtureTest do
                      %{restart: :unknown, order: 0, strategy: "one_for_one", conditional: false}}},
                    # Pass 2 — explicit alias
                    {"Golden.Consumer", "Golden.Util", :depends_on},
-                   # defdelegate pass — single-pair and multi-pair (as:) opts.
+                   # Pass 5 — promoted from the delegate's function edge
+                   # (single-pair `to:`); the defdelegate pass adds no second edge.
+                   {"Golden.Facade", "Golden.Util", {:calls, :promoted}},
+                   # defdelegate pass — multi-pair (as:) opts. Golden.Data has no
+                   # from_field/1, so no function edge to promote.
                    # History: degraded to :references until the Sourceror
                    # keyword-shape fix (this suite's maiden-run catch).
-                   {"Golden.Facade", "Golden.Util", :depends_on},
                    {"Golden.Facade", "Golden.Data", :depends_on},
                    # Pass 6 — MFA-form aliases land AFTER promotion, so :references
                    {"Golden.Jobs", "Golden.Util", :references},
@@ -114,6 +117,8 @@ defmodule Giulia.Knowledge.GoldenFixtureTest do
                 {"Golden.Server.handle_call/3", "Golden.Util.normalize/1", {:calls, :direct}},
                 {"Golden.Consumer.run/1", "Golden.Util.normalize/1", {:calls, :alias_resolved}},
                 {"Golden.Util.normalize/1", "Golden.Util.scrub/1", {:calls, :local}},
+                # Pass 4 — a defdelegate calls its target
+                {"Golden.Facade.normalize/1", "Golden.Util.normalize/1", {:calls, :direct}},
                 # Pass 10 — function-reference forms
                 {"Golden.Jobs.spec/0", "Golden.Util.normalize/1", {:calls, :mfa_ref}},
                 {"Golden.Jobs.hook/0", "Golden.Util.normalize/1", {:calls, :capture_ref}},

@@ -133,35 +133,54 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   defp function_vertex?(graph, vertex), do: :function in Graph.vertex_labels(graph, vertex)
 
   defp compiler_edges(ebin, modules, graph) do
-    pairs =
-      for {from, to} <- xref_calls(ebin),
-          {:ok, from_mod, from_fun} <- [split_mfa(from)],
-          {:ok, to_mod, to_fun} <- [split_mfa(to)],
-          from_mod in modules and (to_mod in modules or dynamic?(to_mod)),
-          do: {"#{from_mod}.#{from_fun}", "#{to_mod}.#{to_fun}", to_mod, from_fun, to_fun}
+    {set, dropped, no_vertex} =
+      ebin
+      |> project_calls(modules)
+      |> Enum.reduce({MapSet.new(), %{}, []}, &sort_pair(&1, &2, graph))
 
-    Enum.reduce(pairs, {MapSet.new(), %{}, []}, fn {from, to, to_mod, from_fun, to_fun},
-                                                   {set, dropped, nv} ->
-      case classify(from, to, {to_mod, from_fun, to_fun}, graph) do
-        :compare -> {MapSet.put(set, {from, to}), dropped, nv}
-        {:no_vertex, side} -> {set, dropped, [{side, from, to} | nv]}
-        reason -> {set, Map.update(dropped, reason, 1, &(&1 + 1)), nv}
-      end
-    end)
-    |> then(fn {set, dropped, nv} -> {set, dropped, nv |> Enum.uniq() |> Enum.sort()} end)
+    {set, dropped, no_vertex |> Enum.uniq() |> Enum.sort()}
+  end
+
+  defp project_calls(ebin, modules) do
+    for {from, to} <- xref_calls(ebin),
+        {:ok, from_mod, from_fun} <- [split_mfa(from)],
+        {:ok, to_mod, to_fun} <- [split_mfa(to)],
+        from_mod in modules and (to_mod in modules or dynamic?(to_mod)),
+        do: {"#{from_mod}.#{from_fun}", "#{to_mod}.#{to_fun}", {to_mod, from_fun, to_fun}}
+  end
+
+  defp sort_pair({from, to, names}, {set, dropped, no_vertex}, graph) do
+    case classify(from, to, names, graph) do
+      :compare -> {MapSet.put(set, {from, to}), dropped, no_vertex}
+      {:no_vertex, side} -> {set, dropped, [{side, from, to} | no_vertex]}
+      reason -> {set, Map.update(dropped, reason, 1, &(&1 + 1)), no_vertex}
+    end
   end
 
   defp classify(from, to, _names, _graph) when from == to, do: :self_edge
 
-  defp classify(from, to, {to_mod, from_fun, to_fun}, graph) do
-    cond do
-      dynamic?(to_mod) or String.starts_with?(to_fun, "$F_EXPR/") -> :dynamic_call
-      String.starts_with?(from_fun, "MACRO-") -> :compiler_caller_is_macro
-      String.starts_with?(to_fun, "MACRO-") -> :compiler_callee_is_macro
-      from_fun in @generated_functions or to_fun in @generated_functions -> :generated
-      true -> vertex_check(function_vertex?(graph, from), function_vertex?(graph, to))
+  defp classify(from, to, names, graph) do
+    case name_rule(names) do
+      nil -> vertex_check(function_vertex?(graph, from), function_vertex?(graph, to))
+      reason -> reason
     end
   end
+
+  defp name_rule({to_mod, from_fun, to_fun}) do
+    cond do
+      dynamic_call?(to_mod, to_fun) -> :dynamic_call
+      String.starts_with?(from_fun, "MACRO-") -> :compiler_caller_is_macro
+      String.starts_with?(to_fun, "MACRO-") -> :compiler_callee_is_macro
+      generated?(from_fun, to_fun) -> :generated
+      true -> nil
+    end
+  end
+
+  defp dynamic_call?(to_mod, to_fun),
+    do: dynamic?(to_mod) or String.starts_with?(to_fun, "$F_EXPR/")
+
+  defp generated?(from_fun, to_fun),
+    do: from_fun in @generated_functions or to_fun in @generated_functions
 
   defp vertex_check(true, true), do: :compare
   defp vertex_check(false, true), do: {:no_vertex, :caller}
@@ -218,16 +237,19 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
         "  #{side} #{from} -> #{to}#{if labels != [], do: " #{inspect(labels)}", else: ""}"
       end
 
+    no_vertex = for {side, f, t} <- report.no_vertex, do: "  #{side} missing: #{f} -> #{t}"
+    only = MapSet.size(report.compiler_only)
+
     """
     #{corpus}
       compared: compiler #{MapSet.size(report.compiler)}, giulia #{MapSet.size(report.giulia)}
-      compiler_only #{MapSet.size(report.compiler_only)}, giulia_only #{MapSet.size(report.giulia_only)}, no_vertex #{length(report.no_vertex)}
+      compiler_only #{only}, giulia_only #{MapSet.size(report.giulia_only)}, no_vertex #{length(no_vertex)}
       not compared: #{inspect(report.dropped)}
     stale exceptions (#{MapSet.size(stale)}): #{inspect(Enum.sort(stale))}
     unexplained differences (#{length(lines)}):
     #{Enum.join(lines, "\n")}
-    endpoints without a graph vertex (#{length(report.no_vertex)}):
-    #{Enum.map_join(report.no_vertex, "\n", fn {side, f, t} -> "  #{side} missing: #{f} -> #{t}" end)}
+    endpoints without a graph vertex (#{length(no_vertex)}):
+    #{Enum.join(no_vertex, "\n")}
     """
   end
 end

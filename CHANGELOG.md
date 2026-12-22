@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — delegates had no call edge (build 272)
+
+`defdelegate fetch(key), to: Store, as: :get` produced a `fetch/1` vertex
+with no edge to `Store.get/1`, so every path through a facade stopped at the
+facade: impact maps, call paths and `pre_impact_check` on the target missed
+its callers through delegates. Each delegate now has a `:direct` or
+`:alias_resolved` edge to its target, honouring `as:`; a delegate with
+default arguments reaches it from every arity. The call a delegate compiles
+to is built by `Giulia.AST.Delegate.call/1`, which dead-code detection now
+shares. On Giulia's own `lib/` this adds 85 function-level call edges.
+
 ### Fixed — piped calls had the wrong arity in the call graph (build 270)
 
 `x |> helper()` was looked up as `helper/0`, `x |> Mod.f(y)` as `Mod.f/1`,
