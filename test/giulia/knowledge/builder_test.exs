@@ -877,6 +877,217 @@ defmodule Giulia.Knowledge.BuilderTest do
     end
   end
 
+  # `x |> f(a)` calls f/2: the piped value is the first argument. Each test
+  # checks the edge to the right arity and, where a lower arity exists, that
+  # no edge points to it.
+  describe "regression: piped calls" do
+    defp labels(graph, from, to), do: graph |> edges(from, to) |> Enum.map(& &1.label)
+
+    test "a local piped call reaches helper/1" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(x), do: x |> helper()
+            defp helper(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert labels(graph, "Caller.run/1", "Caller.helper/1") == [{:calls, :local}]
+        end
+      )
+    end
+
+    test "a remote piped call with an extra argument, direct and through an alias" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            alias Deep.Target
+
+            def direct(x), do: x |> Deep.Target.f(1)
+            def aliased(x), do: x |> Target.g(1)
+          end
+          """,
+          "target.ex" => """
+          defmodule Deep.Target do
+            def f(x, y), do: {x, y}
+            def g(x, y), do: {x, y}
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert labels(graph, "Caller.direct/1", "Deep.Target.f/2") == [{:calls, :direct}]
+
+          assert labels(graph, "Caller.aliased/1", "Deep.Target.g/2") ==
+                   [{:calls, :alias_resolved}]
+        end
+      )
+    end
+
+    test "a chain reaches a/1 and b/2" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(x), do: x |> a() |> b(1)
+            defp a(x), do: x
+            defp b(x, y), do: {x, y}
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert labels(graph, "Caller.run/1", "Caller.a/1") == [{:calls, :local}]
+          assert labels(graph, "Caller.run/1", "Caller.b/2") == [{:calls, :local}]
+        end
+      )
+    end
+
+    test "a pipe without parentheses reaches helper/1" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(x), do: x |> helper
+            defp helper(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert labels(graph, "Caller.run/1", "Caller.helper/1") == [{:calls, :local}]
+        end
+      )
+    end
+
+    test "a piped call to an imported function reaches it" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            import Util, only: [trim: 2]
+            def imported(x), do: x |> trim(:all)
+          end
+          """,
+          "util.ex" => """
+          defmodule Util do
+            def trim(x, _how), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert labels(graph, "Caller.imported/1", "Util.trim/2") == [{:calls, :import}]
+        end
+      )
+    end
+
+    test "a piped call to a use-injected function reaches it (Pass 11)" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            use Injector
+            def injected(x), do: x |> fmt(:short)
+          end
+          """,
+          "injector.ex" => """
+          defmodule Injector do
+            defmacro __using__(_) do
+              quote do
+                import Helpers
+              end
+            end
+          end
+          """,
+          "helpers.ex" => """
+          defmodule Helpers do
+            def fmt(x, _style), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+
+          assert labels(graph, "Caller.injected/1", "Helpers.fmt/2") ==
+                   [{:calls, :use_import_ref}]
+        end
+      )
+    end
+
+    test "with put/1 and put/2 defined, x |> put([]) reaches put/2 only" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(x), do: x |> put([])
+            def put(x), do: x
+            def put(x, opts), do: {x, opts}
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert labels(graph, "Caller.run/1", "Caller.put/1") == []
+          assert labels(graph, "Caller.run/1", "Caller.put/2") == [{:calls, :local}]
+        end
+      )
+    end
+
+    test "__MODULE__.f(x) reaches f/1 of the enclosing module, nested too" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Outer do
+            def run(x), do: __MODULE__.f(x)
+            def f(x), do: x
+
+            defmodule Inner do
+              def run(x), do: __MODULE__.g(x)
+              def g(x), do: x
+            end
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert labels(graph, "Outer.run/1", "Outer.f/1") == [{:calls, :direct}]
+          assert labels(graph, "Outer.Inner.run/1", "Outer.Inner.g/1") == [{:calls, :direct}]
+        end
+      )
+    end
+
+    test "calls inside the branches of a piped case are found" do
+      with_sources(
+        %{
+          "caller.ex" => """
+          defmodule Caller do
+            def run(x) do
+              x
+              |> case do
+                1 -> one()
+                _ -> other()
+              end
+            end
+
+            defp one, do: 1
+            defp other, do: 2
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert labels(graph, "Caller.run/1", "Caller.one/0") == [{:calls, :local}]
+          assert labels(graph, "Caller.run/1", "Caller.other/0") == [{:calls, :local}]
+        end
+      )
+    end
+  end
+
   describe "regression: :references pass + namespace-prefix fallback" do
     # Commits 5db432e + 9c67dbc. The references pass catches framework
     # wiring where modules are passed as atoms to macros (supervisor
