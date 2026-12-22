@@ -135,6 +135,19 @@ defmodule Giulia.Knowledge.TemplateReferences do
   # (over-counting refs only over-exempts, never wrongly flags).
 
   @doc """
+  The source of an inline HEEx template (`~H`), whose content is a string to
+  the parser, so the calls in it (`{helper(@x)}`, `<.component>`,
+  `<Alias.component>`) are not part of the AST. Returns `{:ok, source}` for
+  a `~H` sigil node and `:none` for any other node.
+  """
+  @spec inline_source(Macro.t()) :: {:ok, String.t()} | :none
+  def inline_source({:sigil_H, _, [{:<<>>, _, parts}, _modifiers]}) when is_list(parts) do
+    {:ok, parts |> Enum.filter(&is_binary/1) |> Enum.join()}
+  end
+
+  def inline_source(_node), do: :none
+
+  @doc """
   The parts of a template that name functions, unresolved: the Elixir
   expressions (`<%= expr %>`, `{expr}`) as source text, and the components
   invoked (`<.name>` as `{nil, "name"}`, `<Mod.Sub.name>` as

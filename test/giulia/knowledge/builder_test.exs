@@ -1279,6 +1279,96 @@ defmodule Giulia.Knowledge.BuilderTest do
     end
   end
 
+  # An inline ~H template holds its calls in a string: components
+  # (`<.name>`, `<Mod.name>`, called with the assigns: name/1) and `{expr}`.
+  describe "regression: calls in ~H templates" do
+    defp template_labels(graph, from, to), do: graph |> edges(from, to) |> Enum.map(& &1.label)
+
+    test "local and aliased components reach name/1" do
+      with_sources(
+        %{
+          "page.ex" => """
+          defmodule Page do
+            alias Deep.Widgets, as: W
+            def render(assigns), do: ~H"<.header title={@title} /><W.badge />"
+            def header(assigns), do: assigns
+          end
+          """,
+          "widgets.ex" => """
+          defmodule Deep.Widgets do
+            def badge(assigns), do: assigns
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert template_labels(graph, "Page.render/1", "Page.header/1") == [{:calls, :local}]
+
+          assert template_labels(graph, "Page.render/1", "Deep.Widgets.badge/1") ==
+                   [{:calls, :alias_resolved}]
+        end
+      )
+    end
+
+    test "calls in {expressions} keep their arity, piped ones included" do
+      with_sources(
+        %{
+          "page.ex" => """
+          defmodule Page do
+            def render(assigns), do: ~H"<p>{format(@value, :short)}</p><p>{@value |> label()}</p>"
+            defp format(value, _style), do: value
+            defp label(value), do: value
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert template_labels(graph, "Page.render/1", "Page.format/2") == [{:calls, :local}]
+          assert template_labels(graph, "Page.render/1", "Page.label/1") == [{:calls, :local}]
+        end
+      )
+    end
+
+    test "an imported component reaches the importing module's function" do
+      with_sources(
+        %{
+          "page.ex" => """
+          defmodule Page do
+            import UI
+            def render(assigns), do: ~H"<.button>Go</.button>"
+          end
+          """,
+          "ui.ex" => """
+          defmodule UI do
+            def button(assigns), do: assigns
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert template_labels(graph, "Page.render/1", "UI.button/1") == [{:calls, :import}]
+        end
+      )
+    end
+
+    test "unknown components and call-like text add no edge" do
+      with_sources(
+        %{
+          "page.ex" => """
+          defmodule Page do
+            def render(assigns), do: ~H"<.missing /><p>header(1) is text</p>"
+            def header(x), do: x
+          end
+          """
+        },
+        fn ast_data ->
+          graph = Builder.build_graph(ast_data)
+          assert Graph.out_edges(graph, "Page.render/1") == []
+        end
+      )
+    end
+  end
+
   describe "regression: :references pass + namespace-prefix fallback" do
     # Commits 5db432e + 9c67dbc. The references pass catches framework
     # wiring where modules are passed as atoms to macros (supervisor

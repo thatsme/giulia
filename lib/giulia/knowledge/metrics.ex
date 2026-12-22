@@ -1269,7 +1269,7 @@ defmodule Giulia.Knowledge.Metrics do
       :skip ->
         current_module = List.first(stack) || fallback_module
 
-        case inline_template(node) do
+        case Giulia.Knowledge.TemplateReferences.inline_source(node) do
           {:ok, source} ->
             {node, {template_calls(set, source, alias_map, current_module), stack}}
 
@@ -1320,15 +1320,6 @@ defmodule Giulia.Knowledge.Metrics do
     do: MapSet.put(set, {resolve_alias(parts, alias_map), name, 1})
 
   defp put_callback(set, _target, _name, _alias_map, _current_module), do: set
-
-  # An inline HEEx template (`~H`): its content is a string to the parser,
-  # so the calls in it (`{helper(@x)}`, `<.component>`,
-  # `<Alias.component>`) were never seen.
-  defp inline_template({:sigil_H, _, [{:<<>>, _, parts}, _modifiers]}) when is_list(parts) do
-    {:ok, parts |> Enum.filter(&is_binary/1) |> Enum.join()}
-  end
-
-  defp inline_template(_node), do: :none
 
   # The template's calls, resolved in the scope of the module that holds
   # it. A component receives its assigns: `name/1`.

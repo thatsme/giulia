@@ -14,6 +14,7 @@ defmodule Giulia.Knowledge.Builder do
   require Logger
 
   alias Giulia.AST.{Delegate, LexicalScope, Pipe}
+  alias Giulia.Knowledge.TemplateReferences
 
   @doc """
   Build a complete knowledge graph from AST data.
@@ -489,6 +490,8 @@ defmodule Giulia.Knowledge.Builder do
             reduce_defs_with_scope(ast, first_module_name(data), %{}, fn acc, d ->
               scope = LexicalScope.with_body_directives(d.scope, d.body)
               calls = extract_calls_from_body(d.body, d.module, scope, all_modules)
+              templates = template_calls(d.body, d.module, scope, all_modules)
+              calls = Map.merge(templates, calls)
               merge_calls(acc, "#{d.module}.#{d.name}/#{d.arity}", calls)
             end)
 
@@ -906,6 +909,53 @@ defmodule Giulia.Knowledge.Builder do
       end)
 
     calls
+  end
+
+  # Inline ~H templates hold their calls in a string. A component
+  # (`<.name>`, `<Mod.name>`) is called with the assigns, so it is name/1,
+  # resolved like a call; each `{expr}` is parsed and walked as code.
+  defp template_calls(body, caller_module, scope, all_modules) do
+    {_body, sources} =
+      Macro.prewalk(body, [], fn node, acc ->
+        case TemplateReferences.inline_source(node) do
+          {:ok, source} -> {node, [source | acc]}
+          :none -> {node, acc}
+        end
+      end)
+
+    Enum.reduce(sources, %{}, fn source, acc ->
+      %{components: components, expressions: expressions} =
+        TemplateReferences.template_parts(source)
+
+      acc =
+        Enum.reduce(components, acc, &component_call(&2, &1, caller_module, scope, all_modules))
+
+      Enum.reduce(expressions, acc, &expression_calls(&2, &1, caller_module, scope, all_modules))
+    end)
+  end
+
+  defp component_call(acc, {nil, name}, caller_module, scope, all_modules),
+    do: put_unqualified(acc, name, 1, caller_module, scope, all_modules, nil)
+
+  defp component_call(acc, {written, name}, _caller_module, scope, all_modules) do
+    module = LexicalScope.resolve_alias_prefix(written, scope.aliases)
+    via = if module == written, do: :direct, else: :alias_resolved
+
+    if MapSet.member?(all_modules, module),
+      do: Map.put_new(acc, "#{module}.#{name}/1", via),
+      else: acc
+  end
+
+  # An expression the template scanner cut badly does not parse: it names
+  # nothing.
+  defp expression_calls(acc, expression, caller_module, scope, all_modules) do
+    case Code.string_to_quoted(expression) do
+      {:ok, ast} ->
+        Map.merge(extract_calls_from_body(ast, caller_module, scope, all_modules), acc)
+
+      {:error, _} ->
+        acc
+    end
   end
 
   # An unqualified name/arity is a candidate in the caller's module and in

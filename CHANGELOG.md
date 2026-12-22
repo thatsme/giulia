@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — calls in ~H templates were missing from the graph (build 274)
+
+A LiveView's `render/1` and every function component call the functions
+their `~H` template names, but the template is a string to the parser, so
+none of those calls had an edge. Function-level call edges now include a
+template's components (`<.header>`, `<Widgets.badge>`, each `name/1`,
+resolved through the module's aliases and imports) and the calls in its
+`{expr}` interpolations, with their arity. The template reader is the one
+dead-code detection already used (`TemplateReferences.template_parts/1`,
+with `TemplateReferences.inline_source/1` now shared). On Giulia's own
+`lib/` this adds 112 function-level call edges.
+
 ### Fixed — calls in default-argument values were missing (build 273)
 
 `def report(path, daemon \\ daemon())` calls `daemon/0` whenever
