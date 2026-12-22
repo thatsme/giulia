@@ -447,5 +447,26 @@ defmodule Giulia.Knowledge.TestReferencesTest do
         end
       )
     end
+
+    # `x |> Mod.fun(b)` calls Mod.fun/2: the piped value is the first argument.
+    test "a piped remote call is recorded with the piped argument counted" do
+      with_project(
+        %{
+          "demo_test.exs" => """
+          defmodule DemoTest do
+            use ExUnit.Case
+            test "pipes" do
+              :a |> MyApp.Foo.bar(:b)
+            end
+          end
+          """
+        },
+        fn dir ->
+          refs = TestReferences.referenced_functions(dir)
+          assert "MyApp.Foo.bar/2" in refs
+          refute "MyApp.Foo.bar/1" in refs
+        end
+      )
+    end
   end
 end

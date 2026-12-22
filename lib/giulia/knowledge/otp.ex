@@ -1061,10 +1061,14 @@ defmodule Giulia.Knowledge.Otp do
     Enum.reverse(acc)
   end
 
-  # Local calls, for the intra-module helper closure.
+  # Local calls, for the intra-module helper closure. `x |> f(a)` calls f/2:
+  # the piped value is counted as the first argument.
   defp unqualified_calls(body) do
     {_ast, acc} =
       Macro.prewalk(body, [], fn
+        {:|>, meta, [left, right]}, acc ->
+          {{:|>, meta, [left, Giulia.AST.Pipe.piped_call(right)]}, acc}
+
         {name, _meta, args} = node, acc when is_atom(name) and is_list(args) ->
           {node, [{Atom.to_string(name), length(args)} | acc]}
 

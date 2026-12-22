@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — two more walkers counted piped calls one argument short (build 277)
+
+`blocking_init` follows `init/1` into its same-module helpers, but read
+`arg |> load()` as `load/0`, so a blocking call inside `load/1` was not
+reported. `TestReferences.referenced_functions/1`, which dead-code
+detection uses to mark functions reached only from tests, recorded
+`x |> Mod.fun(b)` as `Mod.fun/1` instead of `Mod.fun/2`. Both now count
+the piped value as the first argument, through `Giulia.AST.Pipe.piped_call/1`.
+
 ### Fixed — delegate module edges were no longer written to L3 (build 276)
 
 Since build 272 a delegate has a function edge to its target, and Pass 5

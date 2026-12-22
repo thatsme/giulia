@@ -109,11 +109,18 @@ defmodule Giulia.Knowledge.TestReferences do
 
     {_ast, refs} =
       Macro.prewalk(ast, acc, fn node, refs_acc ->
+        node = count_piped_argument(node)
         {node, collect_function_from_node(node, refs_acc, alias_map)}
       end)
 
     refs
   end
+
+  # `x |> Mod.fun(b)` calls Mod.fun/2: the piped value is the first argument.
+  defp count_piped_argument({:|>, meta, [left, right]}),
+    do: {:|>, meta, [left, Giulia.AST.Pipe.piped_call(right)]}
+
+  defp count_piped_argument(node), do: node
 
   defp build_alias_map(ast) do
     {_ast, m} =

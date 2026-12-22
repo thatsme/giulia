@@ -57,6 +57,37 @@ defmodule Giulia.Knowledge.OtpTest do
   # blocking_init — PASS side, strictly larger than the drop set
   # ==========================================================================
 
+  # init/1 reaches its same-module helpers; a helper reached through a pipe
+  # is called with the piped value, so `arg |> load()` is load/1.
+  describe "blocking_init follows helpers" do
+    defp server_with_helper(init_body) do
+      """
+      defmodule Fix.Server do
+        use GenServer
+
+        def init(arg) do
+          #{init_body}
+        end
+
+        defp load(arg) do
+          Process.sleep(100)
+          arg
+        end
+      end
+      """
+    end
+
+    test "a helper called directly from init/1" do
+      assert [%{rule: "blocking_init"}] =
+               blocking_findings(server_with_helper("{:ok, load(arg)}"))
+    end
+
+    test "a helper reached through a pipe from init/1" do
+      assert [%{rule: "blocking_init"}] =
+               blocking_findings(server_with_helper("{:ok, arg |> load()}"))
+    end
+  end
+
   describe "blocking_init passes (must not fire)" do
     test "plain module with no OTP behaviour" do
       source = """
