@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 284 · v0.4.0 · 2026-12-23
+> **Document version**: Build 285 · v0.4.0 · 2026-12-23
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1462,6 +1462,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 285 (unreleased after v0.4.0) | 2026-12-23 | Cognitive complexity counts nested blocks and all clauses of a function; cache schema version 12. |
 | Build 284 (unreleased after v0.4.0) | 2026-12-23 | Section 4, L3: snapshots store the metrics of modules and functions, which were 0 in every row. |
 | Build 283 (unreleased after v0.4.0) | 2026-12-23 | Pass 13: `plug Mod` gets edges from the module to `Mod.init/1` and `Mod.call/2` (`:module_plug`). |
 | Build 282 (unreleased after v0.4.0) | 2026-12-23 | Pass 13: `plug :name` gets an edge from the module to `name/2` (`:function_plug`). |

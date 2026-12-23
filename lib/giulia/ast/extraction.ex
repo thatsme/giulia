@@ -7,6 +7,8 @@ defmodule Giulia.AST.Extraction do
   structured metadata maps. Uses Macro.prewalk for traversal.
   """
 
+  alias Giulia.AST.Complexity
+
   # ============================================================================
   # Module Extraction
   # ============================================================================
@@ -379,13 +381,27 @@ defmodule Giulia.AST.Extraction do
 
       {authored, generated} = Enum.split_with(functions, &(not Map.has_key?(&1, :generated)))
 
-      funcs = Enum.uniq_by(authored ++ generated, fn f -> {f.module, f.name, f.arity} end)
+      funcs = merge_clauses(authored ++ generated)
       {funcs, Enum.map(gaps, fn {:gap, gap} -> gap end)}
     rescue
       _ -> {[], []}
     catch
       _, _ -> {[], []}
     end
+  end
+
+  # One entry per function, from its first clause, with the complexity of all.
+  defp merge_clauses(clauses) do
+    key = fn f -> {f.module, f.name, f.arity} end
+
+    totals =
+      Enum.reduce(clauses, %{}, fn f, acc ->
+        Map.update(acc, key.(f), f.complexity, &(&1 + f.complexity))
+      end)
+
+    clauses
+    |> Enum.uniq_by(key)
+    |> Enum.map(&%{&1 | complexity: Map.fetch!(totals, key.(&1))})
   end
 
   defp function_traverse_pre({:quote, _meta, _args} = node, {funcs, stack, quote_depth}) do
@@ -519,10 +535,14 @@ defmodule Giulia.AST.Extraction do
   # def/defp/defmacro/defdelegate/defguard, with or without a `when` guard.
   # A head whose name is `unquote(...)` (or otherwise not a literal atom)
   # is a computed definition: reported as a gap, never as a function.
-  defp extract_function_info({def_type, meta, [head | _]}) when def_type in @def_types do
+  defp extract_function_info({def_type, meta, [head | _]} = node) when def_type in @def_types do
     case def_head(head) do
-      {:ok, name, args} -> {:ok, [build_function_info(name, args, def_type, meta)]}
-      :computed -> {:gap, :computed_def, Keyword.get(meta, :line, 0)}
+      {:ok, name, args} ->
+        info = build_function_info(name, args, def_type, meta)
+        {:ok, [Map.put(info, :complexity, Complexity.definition_complexity(node))]}
+
+      :computed ->
+        {:gap, :computed_def, Keyword.get(meta, :line, 0)}
     end
   end
 
@@ -593,6 +613,7 @@ defmodule Giulia.AST.Extraction do
       min_arity: min_arity,
       type: type,
       line: Keyword.get(meta, :line, 0),
+      complexity: 0,
       generated: definer
     }
   end

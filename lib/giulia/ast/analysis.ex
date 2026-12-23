@@ -7,7 +7,7 @@ defmodule Giulia.AST.Analysis do
   `Giulia.AST.Parser.parse_file/1` for file reading.
   """
 
-  alias Giulia.AST.{Complexity, Extraction}
+  alias Giulia.AST.Extraction
 
   # ============================================================================
   # Core Analysis
@@ -19,16 +19,7 @@ defmodule Giulia.AST.Analysis do
   @spec analyze(Macro.t(), String.t()) :: Giulia.AST.Processor.file_info()
   def analyze(ast, source) do
     modules = Extraction.extract_modules(ast)
-    {raw_functions, definition_gaps} = Extraction.extract_definitions(ast)
-
-    # Enrich functions with per-function cognitive complexity
-    complexity_map = Complexity.compute_all(ast)
-
-    functions =
-      Enum.map(raw_functions, fn func ->
-        complexity = Map.get(complexity_map, {func.name, func.arity}, 0)
-        Map.put(func, :complexity, complexity)
-      end)
+    {functions, definition_gaps} = Extraction.extract_definitions(ast)
 
     types = Extraction.extract_types(ast)
     specs = Extraction.extract_specs(ast)

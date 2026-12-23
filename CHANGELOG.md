@@ -6,6 +6,23 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — cognitive complexity was too low (build 285)
+
+The complexity of a function (`/api/index/complexity`, `/api/index/functions`,
+the ArcadeDB snapshots) missed two things:
+
+- **Nested blocks.** Control flow inside the block of an `if`, `unless`,
+  `case`, `for` or `receive` was not counted: a `case` in an `if` scored 1
+  instead of 3.
+- **Clauses.** Only the first clause of a function counted, and functions of
+  the same name and arity in two modules of one file shared a score. A
+  function's score is now the sum over its clauses, per module.
+
+Scores rise and are not comparable with those of earlier builds. Cached ASTs
+hold the old scores, so the cache schema version is now 12: the first scan of
+each project after the update re-parses all its files. Module-level complexity
+(heatmap, change risk, god modules) uses another measure and is unchanged.
+
 ### Fixed — ArcadeDB snapshots stored 0 for every metric (build 284)
 
 `Module` and `Function` rows in ArcadeDB had `complexity_score`,

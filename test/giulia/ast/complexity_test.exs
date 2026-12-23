@@ -1,7 +1,7 @@
 defmodule Giulia.AST.ComplexityTest do
   use ExUnit.Case, async: true
 
-  alias Giulia.AST.Complexity
+  alias Giulia.AST.{Complexity, Extraction}
 
   # ============================================================================
   # Unit tests — cognitive_complexity/1 on raw body AST
@@ -238,10 +238,10 @@ defmodule Giulia.AST.ComplexityTest do
   end
 
   # ============================================================================
-  # Integration tests — compute_all/1 on full file ASTs
+  # Integration tests — the score of each function of a file
   # ============================================================================
 
-  describe "compute_all/1" do
+  describe "function scores" do
     test "extracts complexity for all functions in a module" do
       ast = parse_file("""
       defmodule Example do
@@ -260,7 +260,7 @@ defmodule Giulia.AST.ComplexityTest do
       end
       """)
 
-      result = Complexity.compute_all(ast)
+      result = scores(ast)
 
       assert Map.get(result, {:simple, 1}) == 0
       assert Map.get(result, {:helper, 1}) == 0
@@ -275,7 +275,7 @@ defmodule Giulia.AST.ComplexityTest do
       end
       """)
 
-      assert Complexity.compute_all(ast) == %{}
+      assert scores(ast) == %{}
     end
 
     test "handles multiple modules in one file" do
@@ -294,15 +294,86 @@ defmodule Giulia.AST.ComplexityTest do
       end
       """)
 
-      result = Complexity.compute_all(ast)
+      result = scores(ast)
       assert Map.get(result, {:foo, 1}) == 1
       # bar: case (depth 0) = 1, if (depth 1) = 2, total = 3
       assert Map.get(result, {:bar, 1}) == 3
     end
 
     test "graceful on unparseable input" do
-      assert Complexity.compute_all(nil) == %{}
-      assert Complexity.compute_all(:garbage) == %{}
+      assert scores(nil) == %{}
+      assert scores(:garbage) == %{}
+    end
+
+    test "every clause counts, in any position" do
+      ast =
+        parse_file("""
+        defmodule Clauses do
+          def pick(x, default \\\\ nil)
+          def pick(nil, default), do: default
+          def pick(x, _default) when is_list(x), do: if(x == [], do: 1, else: 2)
+
+          def pick(x, _default) do
+            if x do
+              case x do
+                1 -> :a
+                _ -> :b
+              end
+            end
+          end
+        end
+        """)
+
+      # head 0, first clause 0, second 1, third 3
+      assert scores(ast) == %{{:pick, 2} => 4}
+    end
+
+    test "functions of the same name in two modules of a file keep their own score" do
+      ast =
+        parse_file("""
+        defmodule First do
+          def run(x), do: x
+        end
+
+        defmodule Second do
+          def run(x), do: if(x, do: 1, else: 2)
+          defmodule Nested do
+            def run(x), do: if(x && true, do: 1, else: 2)
+          end
+        end
+        """)
+
+      by_module = Map.new(Extraction.extract_functions(ast), &{&1.module, &1.complexity})
+      assert by_module == %{"First" => 0, "Second" => 1, "Second.Nested" => 2}
+    end
+
+    test "definitions without a body score 0, templates in a quote are not counted" do
+      ast =
+        parse_file("""
+        defmodule Bodyless do
+          defdelegate size(x), to: Map
+          defexception [:message]
+          def run(x), do: x
+
+          defmacro __using__(_) do
+            quote do
+              def run(x), do: if(x, do: 1, else: 2)
+            end
+          end
+        end
+        """)
+
+      assert %{{:size, 1} => 0, {:exception, 1} => 0, {:run, 1} => 0} = scores(ast)
+    end
+
+    # Invariant: the index parses with Sourceror, which wraps block keys and
+    # literals; the wrapping must not change a score.
+    test "the index's parser and the plain parser give the same scores" do
+      for path <- Path.wildcard("lib/**/*.ex") do
+        source = File.read!(path)
+        {:ok, plain} = Code.string_to_quoted(source)
+        assert {path, scores(parse_file(source))} == {path, scores(plain)}
+      end
     end
   end
 
@@ -320,7 +391,7 @@ defmodule Giulia.AST.ComplexityTest do
       end
       """)
 
-      result = Complexity.compute_all(ast)
+      result = scores(ast)
       assert Map.get(result, {:process, 1}) == 0
     end
 
@@ -337,7 +408,7 @@ defmodule Giulia.AST.ComplexityTest do
       end
       """)
 
-      result = Complexity.compute_all(ast)
+      result = scores(ast)
       assert is_integer(Map.get(result, {:my_if, 2}, 0))
     end
 
@@ -388,13 +459,11 @@ defmodule Giulia.AST.ComplexityTest do
   # Helpers
   # ============================================================================
 
-  defp parse_body(code) do
-    {:ok, ast} = Code.string_to_quoted(code)
-    ast
-  end
+  # The parser of the index (Giulia.AST.Parser), not Code.string_to_quoted/1.
+  defp parse_body(code), do: Sourceror.parse_string!(code)
+  defp parse_file(code), do: Sourceror.parse_string!(code)
 
-  defp parse_file(code) do
-    {:ok, ast} = Code.string_to_quoted(code)
-    ast
+  defp scores(ast) do
+    Map.new(Extraction.extract_functions(ast), &{{&1.name, &1.arity}, &1[:complexity]})
   end
 end

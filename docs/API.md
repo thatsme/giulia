@@ -684,6 +684,7 @@ Payload formats per tool:
 ### GET /api/index/complexity
 
 Rank functions by cognitive complexity (Sonar-style, nesting-aware scoring).
+The score of a function with several clauses is the sum over its clauses.
 
 **Parameters (query string):**
 
@@ -1586,7 +1587,7 @@ curl -X POST http://localhost:4000/api/knowledge/pre_impact_check \
     "HUB CALLER: Giulia.Context.Indexer has 41 dependents"
   ],
   "new_name": "Giulia.Context.ScanLog.history/2",
-  "schema_version": 11,
+  "schema_version": 12,
   "risk_level": "low",
   "risk_score": 17,
   "affected_callers": [

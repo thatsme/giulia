@@ -54,7 +54,9 @@ defmodule Giulia.Persistence.Store do
   #      taken from the bytes parsed, not from a later read. Older
   #      entries may hold a fingerprint of a newer version than their AST
   #      and have no read time; the bump re-indexes them all.
-  @schema_version 11
+  # v12: the complexity of cached functions was too low: blocks nested in
+  #      if/case/for and all clauses but the first were not scored.
+  @schema_version 12
 
   # Client API
 

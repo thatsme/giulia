@@ -20,6 +20,8 @@ defmodule Giulia.AST.Complexity do
     itself costs +1 (structural break) but the lambda body starts at depth 0.
   - **`with`/`try` blocks**: `do`, `else`, `rescue`, `catch`, `after` are
     siblings — all score at depth+1, none nest inside each other.
+  - **Function clauses** are scored on their own and added up; having
+    several clauses costs nothing by itself.
   - **No increment**: `else`, `rescue`, `catch`, `after` keywords themselves
     don't add to score.
 
@@ -43,6 +45,8 @@ defmodule Giulia.AST.Complexity do
   # Boolean operators: +1 base, NO nesting penalty, NO depth increase
   @boolean_ops [:and, :or, :&&, :||]
 
+  @def_types [:def, :defp, :defmacro, :defmacrop]
+
   @doc """
   Compute cognitive complexity for a function body AST.
 
@@ -62,56 +66,19 @@ defmodule Giulia.AST.Complexity do
   end
 
   @doc """
-  Compute cognitive complexity for every function in a file AST.
-
-  Returns a map keyed by `{name, arity}` for easy merging with function_info entries.
+  Cognitive complexity of one definition: a clause of a `def`, `defp`,
+  `defmacro` or `defmacrop`. Any other node, and a head without a body,
+  scores 0. A function's score is the sum over its clauses.
   """
-  @spec compute_all(Macro.t()) :: %{{atom(), non_neg_integer()} => non_neg_integer()}
-  def compute_all(ast) do
-    try do
-      {_ast, results} = Macro.prewalk(ast, %{}, fn node, acc ->
-        case extract_function_body(node) do
-          {:ok, name, arity, body_ast} ->
-            score = cognitive_complexity(body_ast)
-            key = {name, arity}
-            # Keep first occurrence (defdelegate + def for same name/arity)
-            acc = Map.put_new(acc, key, score)
-            {node, acc}
+  @spec definition_complexity(Macro.t()) :: non_neg_integer()
+  def definition_complexity({def_type, _meta, [_head | body]}) when def_type in @def_types,
+    do: body |> extract_do_body() |> cognitive_complexity()
 
-          :skip ->
-            {node, acc}
-        end
-      end)
-
-      results
-    rescue
-      _ -> %{}
-    catch
-      _, _ -> %{}
-    end
-  end
+  def definition_complexity(_node), do: 0
 
   # ============================================================================
-  # Function body extraction — find def/defp, return just the do-block body
+  # Function body extraction — return just the do-block body
   # ============================================================================
-
-  @def_types [:def, :defp, :defmacro, :defmacrop]
-
-  # def foo(x) when guard do ... end
-  defp extract_function_body({def_type, _meta, [{:when, _, [{name, _, args} | _]} | body]})
-       when def_type in @def_types and is_atom(name) do
-    arity = if is_list(args), do: length(args), else: 0
-    {:ok, name, arity, extract_do_body(body)}
-  end
-
-  # def foo(x) do ... end
-  defp extract_function_body({def_type, _meta, [{name, _, args} | body]})
-       when def_type in @def_types and is_atom(name) do
-    arity = if is_list(args), do: length(args), else: 0
-    {:ok, name, arity, extract_do_body(body)}
-  end
-
-  defp extract_function_body(_), do: :skip
 
   # Standard: [[do: body]]
   defp extract_do_body([[do: body]]), do: body
@@ -187,11 +154,11 @@ defmodule Giulia.AST.Complexity do
     score + child_score
   end
 
-  # 2-tuples: keyword pairs like do:/else:/rescue:/catch:/after:
-  # These don't add to score — just pass through to children
-  defp walk({key, value}, score, depth) when is_atom(key) do
-    child_score = walk(value, 0, depth)
-    score + child_score
+  # 2-tuples: keyword pairs like do:/else:/rescue:/catch:/after:, map pairs
+  # and tuples. These don't add to score — just pass through to children. A
+  # block key is an atom, or `{:__block__, _, [:do]}` in Sourceror's AST.
+  defp walk({key, value}, score, depth) do
+    score + walk(key, 0, depth) + walk(value, 0, depth)
   end
 
   # Leaf nodes (atoms, numbers, strings, binaries)
