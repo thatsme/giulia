@@ -214,10 +214,14 @@ defmodule Giulia.Knowledge.Builder do
     # `__using__` is compiled into each module that uses it and is no function
     # of the source there: the using module is the caller of what it calls,
     # with the label `{:calls, :injected_def}`.
+    #
+    # Pass 15: Template-render edges. `render(conn, :show)` in a controller
+    # calls show/1 of the view module named after it, `{:calls, :view_render}`.
     graph
     |> add_supervision_edges(ast_data)
     |> add_plug_edges(ast_data, all_modules, use_injections)
     |> add_injected_def_edges(ast_data, all_modules, use_injections)
+    |> add_render_edges(ast_data)
   end
 
   # ============================================================================
@@ -2443,5 +2447,71 @@ defmodule Giulia.Knowledge.Builder do
       nested = injected(use_injections, [module], :use)
       own ++ Enum.flat_map(nested, &defs_of(&1, use_injections, [module | seen]))
     end
+  end
+
+  # ============================================================================
+  # Pass 15: Template-render edges
+  # ============================================================================
+
+  # The view modules Phoenix derives from a controller's name, one per format.
+  @view_suffixes ["HTML", "JSON"]
+
+  # `render(conn, :show)` in `UserController` calls `UserHTML.show/1` or
+  # `UserJSON.show/1`, by the format of the request: an edge to each that the
+  # source defines. A view set with `put_view` is not followed.
+  defp add_render_edges(graph, ast_data) do
+    Enum.reduce(ast_data, graph, fn {path, data}, g ->
+      with true <- Enum.any?(data[:modules] || [], &String.ends_with?(&1.name, "Controller")),
+           {:ok, ast} <- SourceTree.tree(path, data) do
+        Graph.add_edges(g, render_calls(ast, first_module_name(data), g))
+      else
+        _ -> g
+      end
+    end)
+  end
+
+  defp render_calls(ast, fallback_module, graph) do
+    ast
+    |> reduce_defs_with_scope(fallback_module, [], fn acc, d ->
+      caller = "#{d.module}.#{d.name}/#{d.arity}"
+
+      calls =
+        for view <- view_modules(d.module, graph),
+            template <- rendered_templates(d.body),
+            target = "#{view}.#{template}/1",
+            Graph.has_vertex?(graph, target),
+            do: {caller, target, label: {:calls, :view_render}}
+
+      calls ++ acc
+    end)
+    |> Enum.uniq()
+  end
+
+  # None for a module that is no controller, or whose `render` is its own.
+  defp view_modules(module, graph) do
+    own_render? = Enum.any?(2..3, &Graph.has_vertex?(graph, "#{module}.render/#{&1}"))
+
+    if String.ends_with?(module, "Controller") and not own_render?,
+      do: Enum.map(@view_suffixes, &(String.replace_suffix(module, "Controller", "") <> &1)),
+      else: []
+  end
+
+  # The templates named as atoms: `render(conn, :show)`, `render(conn, :show,
+  # assigns)`, `conn |> render(:show)`.
+  defp rendered_templates(body) do
+    {_body, templates} =
+      Macro.prewalk(body, [], fn
+        {:|>, meta, [left, right]}, acc ->
+          {{:|>, meta, [left, Pipe.piped_call(right)]}, acc}
+
+        {:render, _, [_conn, {:__block__, _, [name]} | rest]} = node, acc
+        when is_atom(name) and not is_nil(name) and length(rest) < 2 ->
+          {node, [name | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    templates
   end
 end

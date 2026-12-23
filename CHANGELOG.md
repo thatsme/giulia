@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — templates a controller renders are in use (build 294)
+
+`render(conn, :show)` in `UserController` calls `UserHTML.show/1`, or
+`UserJSON.show/1` for JSON, but nothing linked the two: the template function
+was reported as dead code and `pre_impact_check` found no caller. The function
+with the `render` now has an edge to the view modules named after its
+controller. Views set with `put_view` are not followed.
+
 ### Fixed — plugs in `pipe_through` and mount hooks are in use (build 293)
 
 A function plug named only in a router's `pipe_through`, such as an imported

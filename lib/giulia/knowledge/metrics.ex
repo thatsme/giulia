@@ -663,7 +663,8 @@ defmodule Giulia.Knowledge.Metrics do
     # / telemetry / Task.async-MFA / supervisor-child-spec entry would
     # appear dead even though the literal naming the function exists in
     # source. Read directly off the graph; no per-codebase config. The
-    # plugs and mount hooks of Pass 13 are named in the source the same way.
+    # plugs and mount hooks of Pass 13 and the templates of Pass 15 are
+    # named in the source the same way.
     reference_targets =
       graph
       |> Graph.edges()
@@ -678,7 +679,8 @@ defmodule Giulia.Knowledge.Metrics do
                  :use_import_ref,
                  :function_plug,
                  :module_plug,
-                 :on_mount
+                 :on_mount,
+                 :view_render
                ],
           edge.label
         )

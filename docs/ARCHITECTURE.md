@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 293 · v0.4.0 · 2026-12-23
+> **Document version**: Build 294 · v0.4.0 · 2026-12-23
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -778,10 +778,10 @@ coordinator, but the actual logic is split across purpose-built modules:
 
 #### Builder Passes
 
-The graph is built in 14 sequential passes over the file-keyed AST data
+The graph is built in 15 sequential passes over the file-keyed AST data
 map. The files are read and parsed once, before the first pass
 (`AST.SourceTree`), and the passes share the trees. Each pass is a pure function that takes a graph and returns a graph;
-all intermediate state lives in the function arguments. Passes 7-11, 13 and 14
+all intermediate state lives in the function arguments. Passes 7-11 and 13-15
 synthesize edges for runtime-dispatched call sites that the static AST
 walker cannot resolve directly.
 
@@ -801,6 +801,7 @@ walker cannot resolve directly.
 | 12. Supervision topology | Parses `Supervisor.start_link/2`, `Supervisor.init/2` and `DynamicSupervisor.start_link/1,2` into the supervision tree. Every endpoint is keyed `name_option \|\| module`, because supervision identity is not module identity — a root supervisor is typically a registered name with no `defmodule`, several children are external modules, and two `{DynamicSupervisor, name: X}` declarations share one module | `{:supervises, %{restart, order, strategy, conditional}}` |
 | 13. Route-body and plug edges | A `Plug.Router` route body (`get "/x" do ... end`) compiles into a generated function that is no vertex, so the router module is the caller of what the body calls or references. Names resolve as in passes 4, 10 and 11. A module is a router through `use Plug.Router`, directly or in the `__using__` of a project module it uses. `plug :name` at module level or in a `pipeline` block, with or without options or a `when` guard, is a call to `name/2` whose caller is the module; `plug Mod`, and in a `Plug.Router` a route or `forward` with `to: Mod`, is a call to `Mod.init/1` and `Mod.call/2` where the source defines them. `pipe_through` with a plug, alone or in a list, is the same call. A mount hook (`on_mount Mod` in a LiveView, `live_session ..., on_mount:` in a router; `Mod`, `{Mod, arg}` or a list) is a call to `Mod.on_mount/4`. Dead-code detection takes the targets of plugs and hooks as used | `{:calls, :route_body \| :function_plug \| :module_plug \| :on_mount}` |
 | 14. Injected-def edges | A `def` in the quote of a project's `__using__` is compiled into each module that uses it and is no vertex there, so the using module is the caller of what the body calls or references. Names of the quote resolve in the scope of the module that defines the macro, local calls in the using module. Functions the using module defines itself are skipped; `__before_compile__` is not read | `{:calls, :injected_def}` |
+| 15. Template-render edges | `render(conn, :name)` in a module named `XController`, piped or not, with or without assigns, is a call from the function that holds it to `XHTML.name/1` and `XJSON.name/1`, the view modules Phoenix derives from the controller's name, where the source defines them. A view set with `put_view`, a template named by a string or a variable, and `.heex` files behind `embed_templates` get no edge. Dead-code detection takes the targets as used | `{:calls, :view_render}` |
 
 Pass 12 only ever *adds*. It never re-labels an existing vertex, because
 `Topology.stats/1`, `Topology.blast_radius/3` and `Insights` filter with exact
@@ -1466,6 +1467,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 294 (unreleased after v0.4.0) | 2026-12-23 | Pass 15: `render(conn, :name)` in a controller gets edges to its view modules (`:view_render`), read by dead-code detection. |
 | Build 293 (unreleased after v0.4.0) | 2026-12-23 | Pass 13: plugs in `pipe_through` and mount hooks (`:on_mount`) get edges from the module; dead-code detection reads the plug and hook edges. |
 | Build 292 (unreleased after v0.4.0) | 2026-12-23 | The code digest covers every module the graph and the metrics are computed with (32 code-tier modules, Section 4). |
 | Build 291 (unreleased after v0.4.0) | 2026-12-23 | Cached metrics: the source trees are read and parsed once and shared by heatmap, change risk, god modules, dead code and coupling. |
