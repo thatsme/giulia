@@ -56,7 +56,9 @@ defmodule Giulia.Persistence.Store do
   #      and have no read time; the bump re-indexes them all.
   # v12: the complexity of cached functions was too low: blocks nested in
   #      if/case/for and all clauses but the first were not scored.
-  @schema_version 12
+  # v13: the complexity of cached functions left out their own rescue, catch,
+  #      else and after sections.
+  @schema_version 13
 
   # Client API
 

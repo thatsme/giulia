@@ -20,6 +20,8 @@ defmodule Giulia.AST.Complexity do
     itself costs +1 (structural break) but the lambda body starts at depth 0.
   - **`with`/`try` blocks**: `do`, `else`, `rescue`, `catch`, `after` are
     siblings — all score at depth+1, none nest inside each other.
+  - **A function's own `rescue`/`catch`/`else`/`after`** make its body a
+    `try`, as in the compiler: it scores the same as the `try` written out.
   - **Function clauses** are scored on their own and added up; having
     several clauses costs nothing by itself.
   - **No increment**: `else`, `rescue`, `catch`, `after` keywords themselves
@@ -80,10 +82,12 @@ defmodule Giulia.AST.Complexity do
   # Function body extraction — return just the do-block body
   # ============================================================================
 
+  # A body with rescue/catch/else/after sections is a `try` around it.
+  defp extract_do_body([[_do, _section | _] = blocks]), do: {:try, [], [blocks]}
   # Standard: [[do: body]]
   defp extract_do_body([[do: body]]), do: body
   # Sourceror format: [[{do_key_ast, body_ast}]]
-  defp extract_do_body([[{_do_key, body} | _]]), do: body
+  defp extract_do_body([[{_do_key, body}]]), do: body
   # Inline: [do: body]
   defp extract_do_body([do: body]), do: body
   # Fallback

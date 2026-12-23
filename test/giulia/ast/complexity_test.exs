@@ -368,6 +368,54 @@ defmodule Giulia.AST.ComplexityTest do
 
     # Invariant: the index parses with Sourceror, which wraps block keys and
     # literals; the wrapping must not change a score.
+    # Elixir compiles rescue/catch/else/after of a function as a `try` around
+    # its body: both spellings must score the same.
+    test "a function's own rescue, catch, else and after score like a try" do
+      sections = """
+        if x, do: risky(x)
+      rescue
+        e in ArgumentError -> if e.message == "a", do: 1
+      catch
+        :exit, r -> r && 1
+      else
+        :ok -> case x do _ -> 1 end
+      after
+        unless x, do: close()
+      """
+
+      source = """
+      defmodule Own do
+        def implicit(x) do
+        #{sections}
+        end
+
+        def explicit(x) do
+          try do
+          #{sections}
+          end
+        end
+
+        defp only_after(x) do
+          x
+        after
+          close()
+        end
+
+        defp plain(x) do
+          x
+        end
+      end
+      """
+
+      for parse <- [&Code.string_to_quoted/1, &Sourceror.parse_string/1] do
+        {:ok, ast} = parse.(source)
+        scores = Map.new(Extraction.extract_functions(ast), &{&1.name, &1.complexity})
+
+        # try 1; if, if, case and unless at depth 1: 2 each; && 1
+        assert scores == %{implicit: 10, explicit: 10, only_after: 1, plain: 0}
+      end
+    end
+
     test "the index's parser and the plain parser give the same scores" do
       for path <- Path.wildcard("lib/**/*.ex") do
         source = File.read!(path)

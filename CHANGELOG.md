@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — complexity left out a function's own `rescue` section (build 289)
+
+The `rescue`, `catch`, `else` and `after` sections of a function written
+without `try` were not scored. Such a function now scores the same as one
+with the `try` written out: 1 for the `try`, and its body and sections one
+level deeper. No score falls. The cache schema version is now 13, so the
+first scan of each project after the update re-parses all its files.
+Module-level complexity (heatmap, change risk, god modules) is unchanged.
+
 ### Removed — ArcadeDB trend analyses that never ran (build 288)
 
 Complexity drift, coupling drift and hotspot detection over the ArcadeDB
