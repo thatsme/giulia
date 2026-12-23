@@ -13,7 +13,7 @@ defmodule Giulia.Knowledge.Builder do
 
   require Logger
 
-  alias Giulia.AST.{Delegate, LexicalScope, Pipe}
+  alias Giulia.AST.{Delegate, LexicalScope, Pipe, SourceTree}
   alias Giulia.Knowledge.TemplateReferences
 
   @doc """
@@ -25,6 +25,13 @@ defmodule Giulia.Knowledge.Builder do
   """
   @spec build_graph(%{String.t() => map()}) :: Graph.t()
   def build_graph(ast_data) do
+    # Read and parsed once: the passes walk the same files.
+    ast_data
+    |> SourceTree.attach()
+    |> run_passes()
+  end
+
+  defp run_passes(ast_data) do
     graph = Graph.new(type: :directed)
 
     # Collect all module names for cross-referencing
@@ -504,7 +511,7 @@ defmodule Giulia.Knowledge.Builder do
   defp add_function_call_edges(graph, ast_data, all_modules) do
     {graph, unparsed} =
       Enum.reduce(ast_data, {graph, 0}, fn {path, data}, {g, unparsed} ->
-        case parse_file_ast(path) do
+        case SourceTree.tree(path, data) do
           {:ok, ast} ->
             {func_call_map, file_unparsed} = file_call_map(ast, data, all_modules)
 
@@ -681,10 +688,6 @@ defmodule Giulia.Knowledge.Builder do
        do: true
 
   defp function_body_node?(_), do: false
-
-  defp parse_file_ast(path) do
-    with {:ok, source} <- File.read(path), do: Sourceror.parse_string(source)
-  end
 
   defp first_module_name(data) do
     case data[:modules] do
@@ -1105,13 +1108,7 @@ defmodule Giulia.Knowledge.Builder do
 
       case modules do
         [source_mod | _] ->
-          source =
-            case File.read(path) do
-              {:ok, content} -> content
-              _ -> ""
-            end
-
-          case Sourceror.parse_string(source) do
+          case SourceTree.tree(path, data) do
             {:ok, ast} ->
               targets = extract_defdelegate_targets(ast, all_modules)
 
@@ -1147,13 +1144,7 @@ defmodule Giulia.Knowledge.Builder do
         [source_mod | _] ->
           source_name = source_mod.name
 
-          source =
-            case File.read(path) do
-              {:ok, content} -> content
-              _ -> ""
-            end
-
-          case Sourceror.parse_string(source) do
+          case SourceTree.tree(path, data) do
             {:ok, ast} ->
               refs = extract_module_references(ast, source_name, all_modules)
 
@@ -1536,20 +1527,14 @@ defmodule Giulia.Knowledge.Builder do
             {short, imp.module}
           end)
 
-        case File.read(path) do
-          {:ok, source} ->
-            case Sourceror.parse_string(source) do
-              {:ok, ast} ->
-                routes = extract_router_routes(ast, alias_map)
+        case SourceTree.tree(path, data) do
+          {:ok, ast} ->
+            routes = extract_router_routes(ast, alias_map)
 
-                if routes == [] do
-                  g
-                else
-                  add_route_edges(g, router_module, routes)
-                end
-
-              _ ->
-                g
+            if routes == [] do
+              g
+            else
+              add_route_edges(g, router_module, routes)
             end
 
           _ ->
@@ -1787,7 +1772,7 @@ defmodule Giulia.Knowledge.Builder do
 
   defp add_function_reference_edges(graph, ast_data) do
     Enum.reduce(ast_data, graph, fn {path, data}, g ->
-      case parse_file_ast(path) do
+      case SourceTree.tree(path, data) do
         {:ok, ast} -> extract_references_per_function(g, ast, first_module_name(data))
         _ -> g
       end
@@ -1980,7 +1965,7 @@ defmodule Giulia.Knowledge.Builder do
       # unqualified calls that resolve through them.
       Enum.reduce(ast_data, graph, fn {path, data}, g ->
         with true <- Enum.any?(data[:imports] || [], &(&1.type == :use)),
-             {:ok, ast} <- parse_file_ast(path) do
+             {:ok, ast} <- SourceTree.tree(path, data) do
           emit_use_import_edges(g, ast, first_module_name(data), use_injections)
         else
           _ -> g
@@ -1994,7 +1979,7 @@ defmodule Giulia.Knowledge.Builder do
   # `%{using_module => [{:import | :use, N} | {:def, definition}, ...]}`.
   defp build_use_injection_map(ast_data) do
     Enum.reduce(ast_data, %{}, fn {path, data}, acc ->
-      case parse_file_ast(path) do
+      case SourceTree.tree(path, data) do
         {:ok, ast} ->
           ast
           |> scan_using_directives(first_module_name(data))
@@ -2268,9 +2253,9 @@ defmodule Giulia.Knowledge.Builder do
       directives = data[:imports] || []
 
       with true <- Enum.any?(directives, &(&1.type == :use)),
-           {:ok, source} <- File.read(path),
+           {:ok, source} <- SourceTree.source(path, data),
            true <- may_use?(directives, names) or source =~ @plug_line,
-           {:ok, ast} <- Sourceror.parse_string(source) do
+           {:ok, ast} <- SourceTree.tree(path, data) do
         calls = plug_calls(ast, first_module_name(data), g, all_modules, use_injections)
         Graph.add_edges(g, calls)
       else
@@ -2385,7 +2370,7 @@ defmodule Giulia.Knowledge.Builder do
 
     Enum.reduce(ast_data, graph, fn {path, data}, g ->
       with true <- may_use?(data[:imports] || [], names),
-           {:ok, ast} <- parse_file_ast(path) do
+           {:ok, ast} <- SourceTree.tree(path, data) do
         calls = injected_calls(ast, first_module_name(data), g, all_modules, use_injections)
         Graph.add_edges(g, calls)
       else

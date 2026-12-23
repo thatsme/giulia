@@ -43,6 +43,8 @@ defmodule Giulia.Knowledge.Supervision do
   flagged `conditional: true`.
   """
 
+  alias Giulia.AST.SourceTree
+
   # Recursion bound, not a modelling limit: it exists to stop runaway descent on
   # pathological input, so it must clear realistic nesting comfortably. The
   # tiered-children idiom alone reaches depth 9 — `children` → `if` → else
@@ -80,7 +82,7 @@ defmodule Giulia.Knowledge.Supervision do
   @spec extract(%{String.t() => map()}) :: [supervisor_decl()]
   def extract(ast_data) do
     ast_data
-    |> Enum.flat_map(fn {path, _data} -> extract_from_file(path) end)
+    |> Enum.flat_map(fn {path, data} -> extract_from_file(path, data) end)
     |> Enum.reject(&is_nil(&1.key))
     |> merge_by_key()
   end
@@ -187,14 +189,14 @@ defmodule Giulia.Knowledge.Supervision do
     end
   end
 
-  defp extract_from_file(path) do
+  defp extract_from_file(path, data) do
     # `Code.string_to_quoted/1`, not `Sourceror.parse_string/1`: Sourceror
     # returns a formatter-style AST that wraps every literal and keyword key in
     # a `{:__block__, meta, [literal]}` node to preserve formatting. Pass 6 is
     # unaffected because it only matches `__aliases__`, but this pass reads
     # keyword options, atom strategies and list literals throughout — the
     # standard AST keeps those as plain terms.
-    with {:ok, source} <- File.read(path),
+    with {:ok, source} <- SourceTree.source(path, data),
          {:ok, ast} <- Code.string_to_quoted(source) do
       call_site_declarations =
         ast

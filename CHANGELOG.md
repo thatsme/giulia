@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Changed — the graph build reads and parses each file once (build 290)
+
+Most of the builder's passes read and parsed every source file again. The
+files are now read and parsed once, in parallel and without attaching
+comments, and all passes share the result, so they also see the same version
+of a file edited during a scan. On a project of 362 files the graph build
+went from 20.9 to 6.1 seconds, with an identical graph; it holds the parsed
+files in memory while it runs (about 240 MB more at its peak there).
+
 ### Fixed — complexity left out a function's own `rescue` section (build 289)
 
 The `rescue`, `catch`, `else` and `after` sections of a function written
