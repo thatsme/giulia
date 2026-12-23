@@ -185,6 +185,91 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
     assert route_targets(graph(dir, [@store, other]), "Rt.Dsl") == []
   end
 
+  describe "routes with to:" do
+    @target """
+    defmodule To.Plug do
+      def init(opts), do: opts
+      def call(conn, _opts), do: conn
+    end
+    """
+
+    @both ["To.Plug.call/2", "To.Plug.init/1"]
+
+    defp module_plugs(graph, module), do: Enum.sort(targets(graph, module, :module_plug))
+
+    test "a verb, match and forward call the plug", %{tmp_dir: dir} do
+      routes = [
+        ~s|get "/a", to: To.Plug|,
+        ~s|match "/b", via: :get, to: Short, init_opts: [x: 1]|,
+        ~s|forward "/c", to: Short|,
+        ~s|forward("/d", to: To.Plug, init_opts: [x: 1])|
+      ]
+
+      for {route, i} <- Enum.with_index(routes) do
+        router = """
+        defmodule To.Router#{i} do
+          use Plug.Router
+          alias To.Plug, as: Short
+          #{route}
+        end
+        """
+
+        assert {route, module_plugs(graph(dir, [@target, router]), "To.Router#{i}")} ==
+                 {route, @both}
+      end
+    end
+
+    test "forward to a function plug calls name/2", %{tmp_dir: dir} do
+      router = """
+      defmodule To.Local do
+        use Plug.Router
+        forward "/x", to: :local
+        def local(conn, _opts), do: conn
+      end
+      """
+
+      assert plug_targets(graph(dir, [router]), "To.Local") == ["To.Local.local/2"]
+    end
+
+    test "a module that is no Plug router adds no edge", %{tmp_dir: dir} do
+      other = """
+      defmodule To.Other do
+        use To.Dsl
+        get "/a", to: To.Plug
+        def run(conn), do: send_to(conn, to: To.Plug)
+        defp send_to(conn, _opts), do: conn
+      end
+      """
+
+      assert module_plugs(graph(dir, [@target, other]), "To.Other") == []
+    end
+
+    test "a Phoenix forward calls the plug, resolved in its scope", %{tmp_dir: dir} do
+      router = """
+      defmodule To.Phoenix do
+        use Phoenix.Router
+        forward "/a", To.Plug
+
+        scope "/", To do
+          forward "/b", Scoped, level: 1
+        end
+      end
+      """
+
+      scoped = """
+      defmodule To.Scoped do
+        def init(opts), do: opts
+        def call(conn, _opts), do: conn
+      end
+      """
+
+      graph = graph(dir, [@target, scoped, router])
+
+      assert Enum.sort(targets(graph, "To.Phoenix", :router_dispatch)) ==
+               @both ++ ["To.Scoped.call/2", "To.Scoped.init/1"]
+    end
+  end
+
   test "routes without a body and calls to unknown functions add no edge", %{tmp_dir: dir} do
     router = """
     defmodule Rt.Bodyless do

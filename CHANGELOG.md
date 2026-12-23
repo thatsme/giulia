@@ -6,6 +6,16 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — plugs named in routes had no call edge (build 286)
+
+`get "/x", to: MyPlug` and `forward "/x", to: MyPlug` in a `Plug.Router`, and
+`forward "/x", MyPlug` in a Phoenix router, call the plug's `init/1` and
+`call/2`. The router is now their caller, labelled `{:calls, :module_plug}`
+(`:function_plug` for `to: :name`) in a `Plug.Router` and
+`{:calls, :router_dispatch}` in a Phoenix router, where the plug's name
+resolves in its `scope`. A router used as a target has generated functions
+only and gets no edge.
+
 ### Fixed — cognitive complexity was too low (build 285)
 
 The complexity of a function (`/api/index/complexity`, `/api/index/functions`,

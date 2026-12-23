@@ -192,12 +192,13 @@ defmodule Giulia.Knowledge.Builder do
     # label-based query. Graph edges are for graph-shaped consumers; the tree
     # comes from `Supervision.tree_from_declarations/1`.
     #
-    # Pass 13: Route-body and function-plug edges. `Plug.Router` compiles `get "/x" do ... end`
-    # into a generated function, so the calls in a route body belong to no
-    # function of the source. The router module is their caller, as in Pass 9,
-    # with the label `{:calls, :route_body}`. `plug :name` calls name/2 and
-    # `plug Mod` calls Mod.init/1 and Mod.call/2 from generated code too: the
-    # caller is the module, `{:calls, :function_plug}` or `{:calls, :module_plug}`.
+    # Pass 13: Route-body and plug edges. `Plug.Router` compiles
+    # `get "/x" do ... end` into a generated function, so the calls in a route
+    # body belong to no function of the source. The router module is their
+    # caller, as in Pass 9, with the label `{:calls, :route_body}`.
+    # `plug :name` calls name/2, and `plug Mod` or a route with `to: Mod`
+    # calls Mod.init/1 and Mod.call/2, from generated code too: the caller is
+    # the module, `{:calls, :function_plug}` or `{:calls, :module_plug}`.
     graph
     |> add_supervision_edges(ast_data)
     |> add_plug_edges(ast_data, all_modules, use_injections)
@@ -1690,6 +1691,16 @@ defmodule Giulia.Knowledge.Builder do
     {:ok, Enum.map(actions, fn a -> {controller, to_string(a), 2} end)}
   end
 
+  # `forward "/path", Plug [, opts]` → the plug's init/1 and call/2.
+  defp route_call(
+         {:forward, _meta, [_path, {:__aliases__, _, parts} | _opts]},
+         alias_map,
+         current_scope_ns
+       ) do
+    plug = resolve_controller(parts, alias_map, current_scope_ns)
+    {:ok, [{plug, "init", 1}, {plug, "call", 2}]}
+  end
+
   defp route_call(_node, _alias_map, _scope_ns), do: :skip
 
   # Controller-name resolution for router DSL:
@@ -2204,7 +2215,7 @@ defmodule Giulia.Knowledge.Builder do
   # Pass 13: Route-body and plug edges
   # ============================================================================
 
-  @route_macros [:get, :post, :put, :patch, :delete, :head, :options, :match]
+  @route_macros [:get, :post, :put, :patch, :delete, :head, :options, :match, :forward]
 
   @plug_line ~r/^\s*plug[ (]/m
 
@@ -2269,19 +2280,24 @@ defmodule Giulia.Knowledge.Builder do
   # Mod.init(opts) and Mod.call(conn, opts).
   defp plug_visits({:plug, _, [plug | _]}, _scope, true, _use_injections), do: plug_call(plug)
 
+  # A route has a body, or names a plug: `get "/x", to: Mod`.
   defp plug_visits({name, _, [_ | _] = args}, scope, _module_level?, use_injections)
        when name in @route_macros do
-    body = List.last(args)
+    options = List.last(args)
 
-    if do_block?(body) and plug_router?(scope.uses, use_injections),
-      do: [{name, length(args), body}],
-      else: []
+    cond do
+      not plug_router?(scope.uses, use_injections) -> []
+      do_block?(options) -> [{name, length(args), options}]
+      true -> options |> option(:to) |> plug_call()
+    end
   end
 
   defp plug_visits(_node, _scope, _module_level?, _use_injections), do: []
 
   defp plug_call({:when, _, [plug, _guard]}), do: plug_call(plug)
   defp plug_call({:__block__, _, [name]}) when is_atom(name), do: plug_call(name)
+
+  defp plug_call(nil), do: []
 
   defp plug_call(name) when is_atom(name),
     do: [{:function_plug, 2, {name, [], [:conn, :opts]}}]
@@ -2294,11 +2310,18 @@ defmodule Giulia.Knowledge.Builder do
 
   defp plug_call(_other), do: []
 
-  defp do_block?(body), do: is_list(body) and Enum.any?(body, &do_entry?/1)
+  defp do_block?(options), do: option(options, :do) != nil
 
-  defp do_entry?({:do, _body}), do: true
-  defp do_entry?({{:__block__, _, [:do]}, _body}), do: true
-  defp do_entry?(_other), do: false
+  # The value of a literal keyword option, whose key Sourceror wraps.
+  defp option(options, key) when is_list(options) do
+    Enum.find_value(options, fn
+      {^key, value} -> value
+      {{:__block__, _, [^key]}, value} -> value
+      _other -> nil
+    end)
+  end
+
+  defp option(_options, _key), do: nil
 
   # A module is a router through `use Plug.Router`, or through a project
   # module whose `__using__` has it.

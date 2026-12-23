@@ -7,6 +7,16 @@ defmodule CG.ModulePlug do
   def call(conn, _opts), do: conn
 end
 
+defmodule CG.RoutePlug do
+  def init(opts), do: opts
+  def call(conn, _opts), do: conn
+end
+
+defmodule CG.ForwardPlug do
+  def init(opts), do: opts
+  def call(conn, _opts), do: conn
+end
+
 defmodule CG.Pipeline do
   use Plug.Builder
   import CG.PlugHelpers
@@ -31,6 +41,9 @@ defmodule CG.Routes do
   get "/" do
     index(conn)
   end
+
+  get "/to", to: CG.RoutePlug, init_opts: [level: 1]
+  forward "/fwd", to: CG.ForwardPlug
 
   defp before_match(conn, _opts), do: conn
   defp index(conn), do: conn
