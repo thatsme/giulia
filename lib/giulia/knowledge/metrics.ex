@@ -662,7 +662,8 @@ defmodule Giulia.Knowledge.Metrics do
     # captures, or `apply/3` calls; without this exemption every PromEx
     # / telemetry / Task.async-MFA / supervisor-child-spec entry would
     # appear dead even though the literal naming the function exists in
-    # source. Read directly off the graph; no per-codebase config.
+    # source. Read directly off the graph; no per-codebase config. The
+    # plugs and mount hooks of Pass 13 are named in the source the same way.
     reference_targets =
       graph
       |> Graph.edges()
@@ -674,7 +675,10 @@ defmodule Giulia.Knowledge.Metrics do
                  :capture_ref,
                  :apply_ref,
                  :mfa_arg_ref,
-                 :use_import_ref
+                 :use_import_ref,
+                 :function_plug,
+                 :module_plug,
+                 :on_mount
                ],
           edge.label
         )

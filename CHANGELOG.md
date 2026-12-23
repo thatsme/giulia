@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — plugs in `pipe_through` and mount hooks are in use (build 293)
+
+A function plug named only in a router's `pipe_through`, such as an imported
+`require_authenticated_user`, and the `on_mount/4` named by a `live_session`
+or a LiveView, were reported as dead code, and `pre_impact_check` found no
+caller for them. The graph now has an edge from the module that names them,
+and dead-code detection reads it.
+
 ### Fixed — saved results are dropped whenever the code behind them changes (build 292)
 
 The saved graph and metrics of a project are discarded after an update when

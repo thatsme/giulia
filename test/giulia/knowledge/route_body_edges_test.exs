@@ -4,6 +4,7 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
   # calls has the router module as its caller, labelled {:calls, :route_body}.
   # The same holds for `plug :name`, which calls name/2: {:calls, :function_plug},
   # and for `plug Mod`, which calls Mod.init/1 and Mod.call/2: {:calls, :module_plug}.
+  # A plug in `pipe_through` is the same; a mount hook is {:calls, :on_mount}.
   use ExUnit.Case, async: true
 
   alias Giulia.AST.Processor
@@ -386,6 +387,178 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
 
       assert plug_targets(graph(dir, [@plugs, other]), "Pl.Other") == []
     end
+  end
+
+  describe "pipe_through" do
+    test "names a function plug alone or in a list, imported or local", %{tmp_dir: dir} do
+      router = """
+      defmodule Pl.Through do
+        use Phoenix.Router
+        import Pl.Auth
+
+        scope "/a" do
+          pipe_through [:browser, :require_user]
+        end
+
+        scope "/b" do
+          pipe_through :other
+        end
+
+        pipe_through([:local])
+        def local(conn, _opts), do: conn
+      end
+      """
+
+      assert plug_targets(graph(dir, [@plugs, router]), "Pl.Through") == [
+               "Pl.Auth.other/2",
+               "Pl.Auth.require_user/2",
+               "Pl.Through.local/2"
+             ]
+    end
+
+    test "names a module plug", %{tmp_dir: dir} do
+      plug = """
+      defmodule Pl.ThroughPlug do
+        def init(opts), do: opts
+        def call(conn, _opts), do: conn
+      end
+      """
+
+      router = """
+      defmodule Pl.ThroughMod do
+        use Phoenix.Router
+        pipe_through [:browser, Pl.ThroughPlug]
+      end
+      """
+
+      assert module_plugs(graph(dir, [plug, router]), "Pl.ThroughMod") ==
+               ["Pl.ThroughPlug.call/2", "Pl.ThroughPlug.init/1"]
+    end
+
+    test "an empty list, a variable, a pipeline and a function body add no edge", ctx do
+      router = """
+      defmodule Pl.ThroughNone do
+        use Phoenix.Router
+        import Pl.Auth
+        @plugs [:other]
+        pipe_through []
+        pipe_through nil
+        pipe_through @plugs
+        pipe_through :browser
+        def run, do: pipe_through(:require_user)
+        defp pipe_through(name), do: name
+      end
+      """
+
+      assert plug_targets(graph(ctx.tmp_dir, [@plugs, router]), "Pl.ThroughNone") == []
+    end
+  end
+
+  describe "on_mount" do
+    @hooks """
+    defmodule Mt.Auth do
+      def on_mount(:user, _params, _session, socket), do: {:cont, socket}
+    end
+    """
+
+    defp mounts(graph, module), do: Enum.sort(targets(graph, module, :on_mount))
+
+    test "every form of a live_session option calls on_mount/4", %{tmp_dir: dir} do
+      forms = ["Mt.Auth", "{Mt.Auth, :user}", "[Mt.Auth]", "[{Lib.Hook, :x}, {Short, :user}]"]
+
+      for {form, i} <- Enum.with_index(forms) do
+        router = """
+        defmodule Mt.Router#{i} do
+          use Phoenix.Router
+          alias Mt.Auth, as: Short
+
+          scope "/", Mt do
+            live_session :signed_in, on_mount: #{form}, layout: false do
+              live "/", Page
+            end
+          end
+        end
+        """
+
+        assert {form, mounts(graph(dir, [@hooks, router]), "Mt.Router#{i}")} ==
+                 {form, ["Mt.Auth.on_mount/4"]}
+      end
+    end
+
+    test "a LiveView names a hook, its own too", %{tmp_dir: dir} do
+      live = """
+      defmodule Mt.Live do
+        use Phoenix.LiveView
+        on_mount {Mt.Auth, :user}
+        on_mount {__MODULE__, :own}
+        def on_mount(:own, _params, _session, socket), do: {:cont, socket}
+      end
+      """
+
+      assert mounts(graph(dir, [@hooks, live]), "Mt.Live") ==
+               ["Mt.Auth.on_mount/4", "Mt.Live.on_mount/4"]
+    end
+
+    test "a session without hooks, a missing hook and a variable add no edge", ctx do
+      router = """
+      defmodule Mt.None do
+        use Phoenix.Router
+        @hook Mt.Auth
+        live_session :a do
+        end
+        live_session :b, on_mount: [] do
+        end
+        live_session :c, on_mount: [Mt.Missing, @hook] do
+        end
+        on_mount nil
+      end
+      """
+
+      assert mounts(graph(ctx.tmp_dir, [@hooks, router]), "Mt.None") == []
+    end
+  end
+
+  # Invariant: a function only the router names is in use, for both answers
+  # someone reads before deleting it.
+  test "dead_code and pre_impact_check know what the router names", %{tmp_dir: dir} do
+    auth = """
+    defmodule Dc.Auth do
+      def require_user(conn, _opts), do: conn
+      def on_mount(_name, _params, _session, socket), do: {:cont, socket}
+      def unused(conn, _opts), do: conn
+    end
+    """
+
+    router = """
+    defmodule Dc.Router do
+      use Phoenix.Router
+      import Dc.Auth
+      pipe_through [:browser, :require_user]
+      live_session :a, on_mount: [{Dc.Auth, :user}] do
+      end
+    end
+    """
+
+    graph = graph(dir, [auth, router])
+
+    for path <- Path.wildcard(Path.join(dir, "*.ex")) do
+      {:ok, data} = Processor.analyze_file(path)
+      Giulia.Context.Store.put_ast(dir, path, data)
+    end
+
+    on_exit(fn -> Giulia.Context.Store.clear_asts(dir) end)
+
+    {:ok, %{dead: dead}} = Giulia.Knowledge.Metrics.dead_code(graph, dir)
+    assert Enum.map(dead, & &1.name) == ["unused"]
+
+    {:ok, result} =
+      Impact.pre_impact_check(graph, dir, %{
+        "action" => "remove_function",
+        "module" => "Dc.Auth",
+        "target" => "require_user/2"
+      })
+
+    assert Enum.map(result.affected_callers, & &1.module) == ["Dc.Router"]
   end
 
   describe "plug Mod" do

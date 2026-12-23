@@ -206,6 +206,9 @@ defmodule Giulia.Knowledge.Builder do
     # `plug :name` calls name/2, and `plug Mod` or a route with `to: Mod`
     # calls Mod.init/1 and Mod.call/2, from generated code too: the caller is
     # the module, `{:calls, :function_plug}` or `{:calls, :module_plug}`.
+    # A plug named in `pipe_through` is the same call. A mount hook
+    # (`on_mount Mod`, `live_session :x, on_mount: Mod`) calls
+    # Mod.on_mount/4, `{:calls, :on_mount}`.
     #
     # Pass 14: Injected-def edges. A `def` in the quote of a project's
     # `__using__` is compiled into each module that uses it and is no function
@@ -2243,7 +2246,7 @@ defmodule Giulia.Knowledge.Builder do
 
   @route_macros [:get, :post, :put, :patch, :delete, :head, :options, :match, :forward]
 
-  @plug_line ~r/^\s*plug[ (]/m
+  @plug_line ~r/^\s*(?:plug|pipe_through|on_mount|live_session)[ (]/m
 
   defp add_plug_edges(graph, ast_data, all_modules, use_injections) do
     providers = ["Plug.Router" | modules_injecting(use_injections, &(&1 == {:use, "Plug.Router"}))]
@@ -2265,7 +2268,7 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   # Whether a file can `use` a module whose last segment is in `names`, so
-  # that only those files, and files with a `plug`, are parsed. The extracted
+  # that only those files, and files matching `@plug_line`, are walked. The extracted
   # names are as written: an `alias ..., as: W` of such a module admits `use W`.
   defp may_use?(directives, names) do
     renamed = for %{as: as, module: module} <- directives, last_segment(module) in names, do: as
@@ -2278,7 +2281,7 @@ defmodule Giulia.Knowledge.Builder do
   defp last_segment(module), do: module |> String.split(".") |> List.last()
 
   # An edge from the module to each function a route body calls or references,
-  # and to the functions a `plug` calls. Names resolve as in a function
+  # and to the functions a plug or a mount hook calls. Names resolve as in a function
   # body in Passes 4, 10 and 11.
   defp plug_calls(ast, fallback_module, graph, all_modules, use_injections) do
     visits = &plug_visits(&1, &2, &3, use_injections)
@@ -2286,7 +2289,7 @@ defmodule Giulia.Knowledge.Builder do
     ast
     |> reduce_with_scope(fallback_module, [], visits, fn acc, d ->
       targets = body_targets(d, d.module, graph, all_modules, use_injections)
-      via = if d.name in [:function_plug, :module_plug], do: d.name, else: :route_body
+      via = if d.name in [:function_plug, :module_plug, :on_mount], do: d.name, else: :route_body
 
       Enum.map(targets, &{d.module, &1, label: {:calls, via}}) ++ acc
     end)
@@ -2311,6 +2314,18 @@ defmodule Giulia.Knowledge.Builder do
   # A plug is visited as the calls it makes: name(conn, opts), or
   # Mod.init(opts) and Mod.call(conn, opts).
   defp plug_visits({:plug, _, [plug | _]}, _scope, true, _use_injections), do: plug_call(plug)
+
+  # `pipe_through` names pipelines and plugs, one or a list. A pipeline is no
+  # function of the source, so it gets no edge.
+  defp plug_visits({:pipe_through, _, [plugs]}, _scope, true, _use_injections),
+    do: plugs |> literal_list() |> Enum.flat_map(&plug_call/1)
+
+  # Mount hooks: `on_mount Mod` in a LiveView, `live_session :x, on_mount: Mod`
+  # in a router.
+  defp plug_visits({:on_mount, _, [hook]}, _scope, true, _use_injections), do: mount_calls(hook)
+
+  defp plug_visits({:live_session, _, [_name, options | _]}, _scope, true, _use_injections),
+    do: options |> option(:on_mount) |> mount_calls()
 
   # A route has a body, or names a plug: `get "/x", to: Mod`.
   defp plug_visits({name, _, [_ | _] = args}, scope, _module_level?, use_injections)
@@ -2341,6 +2356,22 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   defp plug_call(_other), do: []
+
+  # A hook is `Mod` or `{Mod, arg}`, called as Mod.on_mount(arg, params,
+  # session, socket).
+  defp mount_calls(hooks) do
+    for hook <- literal_list(hooks), module = hook_module(hook) do
+      {:on_mount, 4, {{:., [], [module, :on_mount]}, [], [:arg, :params, :session, :socket]}}
+    end
+  end
+
+  defp hook_module({:__block__, _, [{module, _arg}]}), do: hook_module(module)
+  defp hook_module({name, _, _} = module) when name in [:__aliases__, :__MODULE__], do: module
+  defp hook_module(_other), do: nil
+
+  # The elements of a literal that is one element or a list of them.
+  defp literal_list({:__block__, _, [elements]}) when is_list(elements), do: elements
+  defp literal_list(element), do: [element]
 
   defp do_block?(options), do: option(options, :do) != nil
 
