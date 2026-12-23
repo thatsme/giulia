@@ -33,6 +33,53 @@ defmodule Giulia.Storage.Arcade.IndexerTest do
       assert Map.has_key?(result.modules, :ok)
       assert Map.has_key?(result.modules, :error)
     end
+
+    # Invariant: the metrics of the index reach ArcadeDB, not the defaults of
+    # the upserts.
+    @tag :tmp_dir
+    test "writes the metrics of modules and functions", %{tmp_dir: project} do
+      path = Path.join(project, "subject.ex")
+
+      File.write!(path, """
+      defmodule Snap.Subject do
+        alias Snap.Other
+        def pick(x), do: if(x, do: Other.run(x), else: helper())
+        defp helper, do: :ok
+      end
+
+      defmodule Snap.Other do
+        def run(x), do: x
+      end
+      """)
+
+      {:ok, data} = Giulia.AST.Processor.analyze_file(path)
+      Giulia.Context.Store.put_ast(project, path, data)
+      :ok = Giulia.Knowledge.Store.rebuild(project, %{path => data})
+
+      on_exit(fn ->
+        Giulia.Context.Store.clear_asts(project)
+        :ets.delete(:giulia_knowledge_graphs, {:graph, project})
+      end)
+
+      {:ok, _} = Indexer.snapshot(project, 138)
+
+      {:ok, modules} = Client.hotspots(project, 138)
+
+      assert %{"complexity_score" => 1, "function_count" => 2, "dep_out" => dep_out} =
+               Enum.find(modules, &(&1["name"] == "Snap.Subject"))
+
+      assert dep_out > 0
+      assert %{"dep_in" => dep_in} = Enum.find(modules, &(&1["name"] == "Snap.Other"))
+      assert dep_in > 0
+
+      {:ok, functions} =
+        Client.query("SELECT name, complexity FROM Function WHERE project = :p", "sql", %{
+          p: project
+        })
+
+      assert %{"Snap.Subject.pick/1" => 1, "Snap.Subject.helper/0" => 0} =
+               Map.new(functions, &{&1["name"], &1["complexity"]})
+    end
   end
 
   # ============================================================================

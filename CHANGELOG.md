@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — ArcadeDB snapshots stored 0 for every metric (build 284)
+
+`Module` and `Function` rows in ArcadeDB had `complexity_score`,
+`function_count`, `dep_in`, `dep_out` and `complexity` set to 0 for every
+project. `Store.Reader` looked for functions inside the module entries of the
+index, where the parser does not put them, and the snapshot did not pass the
+metrics to the database at all. Snapshots now store the values of the index,
+the same as `GET /api/index/complexity` answers.
+`all_modules/1` and `all_functions/1` also read the index once per call
+instead of once per module or function.
+
 ### Fixed — `plug Mod` had no call edge (build 283)
 
 `plug MyApp.Auth` calls `MyApp.Auth.init/1` and `MyApp.Auth.call/2` from

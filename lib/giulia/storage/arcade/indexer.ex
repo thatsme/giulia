@@ -263,7 +263,7 @@ defmodule Giulia.Storage.Arcade.Indexer do
 
   defp write_modules(project, modules, build_id) do
     results = Enum.map(modules, fn mod ->
-      Client.upsert_module(project, mod.name, build_id)
+      Client.upsert_module(project, mod.name, build_id, mod)
     end)
 
     count_results(results, "module")
@@ -271,7 +271,7 @@ defmodule Giulia.Storage.Arcade.Indexer do
 
   defp write_functions(project, functions, build_id) do
     results = Enum.map(functions, fn func ->
-      Client.upsert_function(project, func.name, build_id)
+      Client.upsert_function(project, func.name, build_id, func.complexity)
     end)
 
     count_results(results, "function")
