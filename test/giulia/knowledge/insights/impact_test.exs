@@ -192,6 +192,99 @@ defmodule Giulia.Knowledge.Insights.ImpactTest do
   end
 
   # ============================================================================
+  # Callers that are modules
+  # ============================================================================
+
+  # Dispatch edges (router_dispatch, behaviour_impl, protocol_impl) have a
+  # module as the caller: renaming or removing the function breaks it too.
+  describe "callers that are module vertices" do
+    @describetag :tmp_dir
+
+    setup %{tmp_dir: project} do
+      sources = %{
+        "router.ex" => """
+        defmodule ImpactWeb.Router do
+          use Phoenix.Router
+          get "/users", ImpactWeb.UserController, :index
+        end
+        """,
+        "user_controller.ex" => """
+        defmodule ImpactWeb.UserController do
+          def index(conn, _params), do: conn
+        end
+        """,
+        "server.ex" => """
+        defmodule ImpactWeb.Server do
+          use GenServer
+          def init(arg), do: {:ok, arg}
+        end
+        """
+      }
+
+      ast_data =
+        for {name, source} <- sources, into: %{} do
+          path = Path.join(project, name)
+          File.write!(path, source)
+          {:ok, data} = Giulia.AST.Processor.analyze_file(path)
+          Giulia.Context.Store.put_ast(project, path, data)
+          {path, data}
+        end
+
+      on_exit(fn -> Giulia.Context.Store.clear_asts(project) end)
+
+      %{graph: Giulia.Knowledge.Builder.build_graph(ast_data), project: project}
+    end
+
+    for action <- ["rename_function", "remove_function"] do
+      test "#{action} reports the router of a controller action", ctx do
+        {:ok, result} = check(ctx, unquote(action), "ImpactWeb.UserController", "index/2")
+
+        assert [%{module: "ImpactWeb.Router", function: nil, file: file}] =
+                 result.affected_callers
+
+        assert file == Path.join(ctx.project, "router.ex")
+        assert result.risk_score > 0
+        assert Enum.any?(result.phases, &("ImpactWeb.Router" in &1.modules))
+      end
+    end
+
+    test "removing a controller action warns that its router breaks", ctx do
+      {:ok, result} = check(ctx, "remove_function", "ImpactWeb.UserController", "index/2")
+      assert Enum.any?(result.warnings, &(&1 =~ "BREAKING: 1 callers"))
+    end
+
+    # The behaviour calls the callback, but it is no module of the project:
+    # no migration phase can update it.
+    test "a behaviour outside the project is a caller but in no phase", ctx do
+      {:ok, result} = check(ctx, "rename_function", "ImpactWeb.Server", "init/1")
+
+      assert [%{module: "GenServer", file: nil}] = result.affected_callers
+      refute Enum.any?(result.phases, &("GenServer" in &1.modules))
+    end
+
+    test "a module edge that is no call is not a caller", ctx do
+      graph =
+        Graph.add_edge(ctx.graph, "ImpactWeb.Server", "ImpactWeb.UserController.index/2",
+          label: :references
+        )
+
+      {:ok, result} =
+        check(%{ctx | graph: graph}, "rename_function", "ImpactWeb.UserController", "index/2")
+
+      assert Enum.map(result.affected_callers, & &1.module) == ["ImpactWeb.Router"]
+    end
+
+    defp check(ctx, action, module, target) do
+      Impact.pre_impact_check(ctx.graph, ctx.project, %{
+        "action" => action,
+        "module" => module,
+        "target" => target,
+        "new_name" => "renamed"
+      })
+    end
+  end
+
+  # ============================================================================
   # rename_module
   # ============================================================================
 

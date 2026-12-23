@@ -1551,6 +1551,11 @@ curl "http://localhost:4000/api/knowledge/style_oracle?path=/projects/Giulia&q=s
 
 Analyze rename/remove risk with callers, risk score, and phased migration plan.
 
+A caller can be a module: the router of a controller action, or the behaviour
+or protocol that calls an implementation. Its `function`, `arity` and `line`
+are `null`. A behaviour outside the project also has a `null` `file` and is in
+no phase.
+
 **Parameters (JSON body):**
 
 | Field      | Required | Description                                                      |

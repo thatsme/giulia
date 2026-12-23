@@ -38,7 +38,8 @@ defmodule Giulia.Knowledge.Insights.Impact do
   end
 
   @doc """
-  Enrich an MFA vertex string with file and line metadata from ETS.
+  Enrich an MFA vertex string with file and line metadata from ETS. A module
+  vertex gets its file, with no function, arity or line.
 
   Used by both impact analysis and logic_flow tracing.
   """
@@ -68,7 +69,15 @@ defmodule Giulia.Knowledge.Insights.Impact do
         %{mfa: mfa, module: module, function: function, arity: arity, file: file, line: line}
 
       :error ->
-        %{mfa: mfa, module: mfa, function: nil, arity: nil, file: nil, line: nil}
+        file = module_file(project_path, mfa)
+        %{mfa: mfa, module: mfa, function: nil, arity: nil, file: file, line: nil}
+    end
+  end
+
+  defp module_file(project_path, module) do
+    case Giulia.Context.Store.Query.find_module(project_path, module) do
+      {:ok, %{file: file}} -> file
+      _ -> nil
     end
   end
 
@@ -82,8 +91,7 @@ defmodule Giulia.Knowledge.Insights.Impact do
         mfa = "#{module}.#{func_name}/#{arity}"
 
         if Graph.has_vertex?(graph, mfa) do
-          callers =
-            Enum.filter(Graph.in_neighbors(graph, mfa), fn v -> String.contains?(v, "/") end)
+          callers = callers(graph, mfa)
 
           affected =
             callers
@@ -131,8 +139,7 @@ defmodule Giulia.Knowledge.Insights.Impact do
         mfa = "#{module}.#{func_name}/#{arity}"
 
         if Graph.has_vertex?(graph, mfa) do
-          callers =
-            Enum.filter(Graph.in_neighbors(graph, mfa), fn v -> String.contains?(v, "/") end)
+          callers = callers(graph, mfa)
 
           callees =
             Enum.filter(Graph.out_neighbors(graph, mfa), fn v -> String.contains?(v, "/") end)
@@ -237,16 +244,31 @@ defmodule Giulia.Knowledge.Insights.Impact do
   # Helpers
   # ============================================================================
 
+  # Who calls `mfa`: functions, and modules through a dispatch edge (a router
+  # and its action, a behaviour or protocol and its implementation).
+  defp callers(graph, mfa) do
+    graph
+    |> Graph.in_edges(mfa)
+    |> Enum.filter(&(String.contains?(&1.v1, "/") or match?({:calls, _}, &1.label)))
+    |> Enum.map(& &1.v1)
+    |> Enum.uniq()
+  end
+
+  # A module caller without a file (GenServer) is outside the project, so
+  # there is nothing to update in it.
+  defp modules_to_update(affected_callers, target_module) do
+    affected_callers
+    |> Enum.reject(&match?(%{function: nil, file: nil}, &1))
+    |> Enum.map(& &1.module)
+    |> Enum.uniq()
+    |> Enum.reject(&(&1 == target_module))
+  end
+
   # Phase algorithm: target first, then leaf callers, then interconnected
   defp build_phases(target_module, affected_callers, graph) do
     phase1 = %{phase: 1, description: "Update target definition", modules: [target_module]}
 
-    caller_modules =
-      affected_callers
-      |> Enum.map(& &1.module)
-      |> Enum.uniq()
-      |> Enum.reject(&(&1 == target_module))
-
+    caller_modules = modules_to_update(affected_callers, target_module)
     affected_set = MapSet.new(caller_modules)
 
     {leaves, interconnected} =

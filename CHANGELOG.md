@@ -6,6 +6,16 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — pre_impact_check ignored callers that are modules (build 278)
+
+Dispatch edges have a module as the caller: a Phoenix router and its
+controller action, a behaviour and its callback, a protocol and its
+implementation. `pre_impact_check` kept function callers only, so renaming
+or removing a controller action reported 0 callers and risk "low". These
+callers are now in `affected_callers`, with `function`, `arity` and `line`
+null and `file` the module's file. A behaviour outside the project, such as
+`GenServer`, is reported with `file` null and is in no migration phase.
+
 ### Fixed — two more walkers counted piped calls one argument short (build 277)
 
 `blocking_init` follows `init/1` into its same-module helpers, but read
