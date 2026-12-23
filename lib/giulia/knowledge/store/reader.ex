@@ -544,7 +544,7 @@ defmodule Giulia.Knowledge.Store.Reader do
   endpoints are both module vertices, which silently drops the synthetic
   edges from Builder Passes 7-11 (protocol_impl, behaviour_impl,
   router_dispatch, mfa_ref, capture_ref, apply_ref, use_import_ref) and 13
-  (route_body, function_plug) —
+  (route_body, function_plug, module_plug) —
   those go module→function or function→function, so module-level
   visualizations show defimpls of project protocols, controller actions,
   MFA-tuple-dispatched modules, etc. as isolated nodes.

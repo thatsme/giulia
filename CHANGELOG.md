@@ -6,6 +6,16 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — `plug Mod` had no call edge (build 283)
+
+`plug MyApp.Auth` calls `MyApp.Auth.init/1` and `MyApp.Auth.call/2` from
+generated code. The module with the `plug` is now the caller of both, with
+the edge label `{:calls, :module_plug}`, so `pre_impact_check` reports the
+routers and pipelines that use a plug. Aliases, options, `when` guards and
+`pipeline` blocks are covered. A plug whose `init/1` and `call/2` are
+themselves generated, such as a Phoenix router, has no function in the graph
+to point at and gets no edge.
+
 ### Fixed — `plug :name` had no call edge (build 282)
 
 `plug :name` calls `name/2` from code that Plug or Phoenix generates, so the
@@ -13,8 +23,7 @@ function looked uncalled to impact maps and `pre_impact_check`. The module
 with the `plug` is now its caller, with the edge label
 `{:calls, :function_plug}`. The name resolves in the module, in project
 modules it imports and in imports that a project `__using__` injects;
-options, `when` guards and `pipeline` blocks are covered. Module plugs
-(`plug MyApp.Auth`) are unchanged.
+options, `when` guards and `pipeline` blocks are covered.
 
 ### Fixed — `raise Mod` and calls to nested modules had no call edge; the compiler comparison runs by default (build 281)
 

@@ -2,7 +2,8 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
   # Plug.Router compiles `get "/x" do ... end` into a generated function, so
   # the body belongs to no function of the source. Invariant: what a route body
   # calls has the router module as its caller, labelled {:calls, :route_body}.
-  # The same holds for `plug :name`, which calls name/2: {:calls, :function_plug}.
+  # The same holds for `plug :name`, which calls name/2: {:calls, :function_plug},
+  # and for `plug Mod`, which calls Mod.init/1 and Mod.call/2: {:calls, :module_plug}.
   use ExUnit.Case, async: true
 
   alias Giulia.AST.Processor
@@ -279,11 +280,10 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
              ]
     end
 
-    test "module plugs, plugs in a quote or a function body add no edge", %{tmp_dir: dir} do
+    test "unknown functions, plugs in a quote or a function body add no edge", %{tmp_dir: dir} do
       other = """
       defmodule Pl.Other do
         use Plug.Builder
-        plug Pl.Auth
         plug :missing
 
         defmacro __using__(_opts) do
@@ -300,6 +300,82 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
       """
 
       assert plug_targets(graph(dir, [@plugs, other]), "Pl.Other") == []
+    end
+  end
+
+  describe "plug Mod" do
+    @module_plug """
+    defmodule Pl.RequireAuth do
+      def init(opts), do: opts
+      def call(conn, _opts), do: conn
+      def call(conn), do: conn
+    end
+    """
+
+    test "calls init/1 and call/2, in a pipeline block too", %{tmp_dir: dir} do
+      router = """
+      defmodule Pl.ModRouter do
+        use Phoenix.Router
+
+        pipeline :auth do
+          plug(Pl.RequireAuth)
+        end
+      end
+      """
+
+      assert targets(graph(dir, [@module_plug, router]), "Pl.ModRouter", :module_plug)
+             |> Enum.sort() == ["Pl.RequireAuth.call/2", "Pl.RequireAuth.init/1"]
+    end
+
+    test "resolves an alias, with options and a guard", %{tmp_dir: dir} do
+      controller = """
+      defmodule Pl.ModController do
+        use Pl.Web, :controller
+        alias Pl.RequireAuth, as: Auth
+        plug Auth, [level: 1] when action in [:show]
+      end
+      """
+
+      assert targets(graph(dir, [@module_plug, controller]), "Pl.ModController", :module_plug)
+             |> Enum.sort() == ["Pl.RequireAuth.call/2", "Pl.RequireAuth.init/1"]
+    end
+
+    test "library modules, and plugs in a quote or a body, add no edge", %{tmp_dir: dir} do
+      other = """
+      defmodule Pl.ModOther do
+        use Plug.Builder
+        plug Plug.Logger
+
+        defmacro __using__(_opts) do
+          quote do
+            plug Pl.RequireAuth
+          end
+        end
+
+        def run, do: plug(Pl.RequireAuth)
+        defp plug(module), do: module
+      end
+      """
+
+      assert targets(graph(dir, [@module_plug, other]), "Pl.ModOther", :module_plug) == []
+    end
+
+    test "pre_impact_check reports the module with the plug", %{tmp_dir: dir} do
+      pipeline = """
+      defmodule Pl.ModImpact do
+        use Plug.Builder
+        plug Pl.RequireAuth
+      end
+      """
+
+      {:ok, result} =
+        Impact.pre_impact_check(graph(dir, [@module_plug, pipeline]), dir, %{
+          "action" => "remove_function",
+          "module" => "Pl.RequireAuth",
+          "target" => "call/2"
+        })
+
+      assert Enum.map(result.affected_callers, & &1.module) == ["Pl.ModImpact"]
     end
   end
 

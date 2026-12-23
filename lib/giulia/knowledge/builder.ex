@@ -195,8 +195,9 @@ defmodule Giulia.Knowledge.Builder do
     # Pass 13: Route-body and function-plug edges. `Plug.Router` compiles `get "/x" do ... end`
     # into a generated function, so the calls in a route body belong to no
     # function of the source. The router module is their caller, as in Pass 9,
-    # with the label `{:calls, :route_body}`. `plug :name` calls name/2 from
-    # generated code too: its caller is the module, `{:calls, :function_plug}`.
+    # with the label `{:calls, :route_body}`. `plug :name` calls name/2 and
+    # `plug Mod` calls Mod.init/1 and Mod.call/2 from generated code too: the
+    # caller is the module, `{:calls, :function_plug}` or `{:calls, :module_plug}`.
     graph
     |> add_supervision_edges(ast_data)
     |> add_plug_edges(ast_data, all_modules, use_injections)
@@ -2200,7 +2201,7 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   # ============================================================================
-  # Pass 13: Route-body and function-plug edges
+  # Pass 13: Route-body and plug edges
   # ============================================================================
 
   @route_macros [:get, :post, :put, :patch, :delete, :head, :options, :match]
@@ -2240,7 +2241,7 @@ defmodule Giulia.Knowledge.Builder do
   defp last_segment(module), do: module |> String.split(".") |> List.last()
 
   # An edge from the module to each function a route body calls or references,
-  # and to the function a `plug :name` calls. Names resolve as in a function
+  # and to the functions a `plug` calls. Names resolve as in a function
   # body in Passes 4, 10 and 11.
   defp plug_calls(ast, fallback_module, graph, all_modules, use_injections) do
     visits = &plug_visits(&1, &2, &3, use_injections)
@@ -2254,7 +2255,7 @@ defmodule Giulia.Knowledge.Builder do
       imported = collect_unqualified_call_edges(d.body, d.module, imports, graph)
       targets = Map.keys(calls) ++ Map.keys(refs) ++ Enum.map(imported, &elem(&1, 1))
 
-      via = if d.name == :plug, do: :function_plug, else: :route_body
+      via = if d.name in [:function_plug, :module_plug], do: d.name, else: :route_body
 
       Enum.map(targets, &{d.module, &1, label: {:calls, via}}) ++ acc
     end)
@@ -2264,13 +2265,9 @@ defmodule Giulia.Knowledge.Builder do
     end)
   end
 
-  # `plug :name` is visited as the call it makes: name(conn, opts).
-  defp plug_visits({:plug, _, [plug | _]}, _scope, true, _use_injections) do
-    case plug_name(plug) do
-      nil -> []
-      name -> [{:plug, 2, {name, [], [:conn, :opts]}}]
-    end
-  end
+  # A plug is visited as the calls it makes: name(conn, opts), or
+  # Mod.init(opts) and Mod.call(conn, opts).
+  defp plug_visits({:plug, _, [plug | _]}, _scope, true, _use_injections), do: plug_call(plug)
 
   defp plug_visits({name, _, [_ | _] = args}, scope, _module_level?, use_injections)
        when name in @route_macros do
@@ -2283,10 +2280,19 @@ defmodule Giulia.Knowledge.Builder do
 
   defp plug_visits(_node, _scope, _module_level?, _use_injections), do: []
 
-  defp plug_name({:when, _, [plug, _guard]}), do: plug_name(plug)
-  defp plug_name({:__block__, _, [name]}) when is_atom(name), do: name
-  defp plug_name(name) when is_atom(name), do: name
-  defp plug_name(_module), do: nil
+  defp plug_call({:when, _, [plug, _guard]}), do: plug_call(plug)
+  defp plug_call({:__block__, _, [name]}) when is_atom(name), do: plug_call(name)
+
+  defp plug_call(name) when is_atom(name),
+    do: [{:function_plug, 2, {name, [], [:conn, :opts]}}]
+
+  defp plug_call({:__aliases__, _, _} = module) do
+    init = {{:., [], [module, :init]}, [], [:opts]}
+    call = {{:., [], [module, :call]}, [], [:conn, :opts]}
+    [{:module_plug, 2, {:__block__, [], [init, call]}}]
+  end
+
+  defp plug_call(_other), do: []
 
   defp do_block?(body), do: is_list(body) and Enum.any?(body, &do_entry?/1)
 
