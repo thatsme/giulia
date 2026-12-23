@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 291 · v0.4.0 · 2026-12-23
+> **Document version**: Build 292 · v0.4.0 · 2026-12-23
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -259,10 +259,10 @@ On-disk key-value store for surviving restarts without re-scanning.
 
 - **Code-digest envelope**: graph and metrics are persisted wrapped in a
   `%{digest: <12-char hex>, payload: <data>}` envelope. The digest is
-  computed by `Knowledge.CodeDigest` from the BEAM md5 of fifteen code-tier
-  modules (the graph/metric tier — `Builder`, `Metrics`, `Behaviours`,
-  `DispatchPatterns`, `DeadCodeClassifier`, `TemplateReferences`,
-  `ModuleImports` — plus the enrichment tier) and the content md5 of six config files (`scoring.json`,
+  computed by `Knowledge.CodeDigest` from the BEAM md5 of 32 code-tier
+  modules (`Builder`, `Metrics` and every module they compute with, directly
+  or not, plus the enrichment tier; a test derives the list from the compiled
+  code) and the content md5 of six config files (`scoring.json`,
   `dispatch_patterns.json`, `scan_defaults.json`, `enrichment_sources.json`,
   `dispatch_invariants.json`, `otp_checks.json`). On warm-restore, the loader
   compares the stored digest against the current digest:
@@ -276,9 +276,9 @@ On-disk key-value store for surviving restarts without re-scanning.
 
   This automates the "I edited the builder/scoring.json, restart, expect
   fresh metrics" workflow without per-edit ceremony. The AST cache is
-  intentionally NOT in the digest — re-extracting 580+ files takes
-  seconds-to-tens-of-seconds, so AST invalidation stays under user control
-  via `?force=true` on `/api/index/scan`. Only the cheap downstream path
+  intentionally not governed by the digest — re-extracting 580+ files takes
+  seconds-to-tens-of-seconds, so ASTs are re-extracted only when the cache
+  schema version changes or on `?force=true` on `/api/index/scan`. Only the cheap downstream path
   (graph rebuild + metric recompute from existing ASTs) is auto-invalidated.
 
   See [`CONFIGURATION.md`](CONFIGURATION.md) for the full
@@ -1466,6 +1466,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 292 (unreleased after v0.4.0) | 2026-12-23 | The code digest covers every module the graph and the metrics are computed with (32 code-tier modules, Section 4). |
 | Build 291 (unreleased after v0.4.0) | 2026-12-23 | Cached metrics: the source trees are read and parsed once and shared by heatmap, change risk, god modules, dead code and coupling. |
 | Build 290 (unreleased after v0.4.0) | 2026-12-23 | Graph build: each file is read and parsed once (`AST.SourceTree`) and shared by all passes. |
 | Build 289 (unreleased after v0.4.0) | 2026-12-23 | Cognitive complexity counts the `rescue`, `catch`, `else` and `after` sections of a function; cache schema version 13. |

@@ -10,17 +10,18 @@ defmodule Giulia.Knowledge.CodeDigest do
   without forcing re-extraction, and without rebuilding at boot every
   cached project, used or not.
 
-  Scope is deliberately narrow: AST extraction stays outside this digest.
+  Scope is deliberately narrow: the AST cache does not depend on this digest.
   Re-extracting 580+ files takes seconds-to-tens-of-seconds; auto-running
-  it on every metric/builder/config edit would be wrong. AST-cache
-  invalidation is the user's job via `POST /api/index/scan` with
-  `force: true`. This module covers the cheap downstream path — graph
-  rebuild + metric recompute from existing ASTs.
+  it on every metric/builder/config edit would be wrong. The AST cache is
+  invalidated by its schema version (`Giulia.Persistence.Store`) or by
+  `POST /api/index/scan` with `force: true`. This module covers the cheap
+  downstream path — graph rebuild + metric recompute from existing ASTs.
 
   Tracked surfaces:
 
-  - **Code modules** (loaded BEAM md5): the graph/metric tier plus the
-    enrichment tier — see `@tier_modules`. Editing any of these and
+  - **Code modules** (loaded BEAM md5): the builder, the metrics and the
+    modules they compute with, plus the enrichment tier — see
+    `@tier_modules`. Editing any of these and
     recompiling shifts the digest.
   - **Config files** (file content md5): every `priv/config/*.json` whose
     values are baked into cached output — see `@tier_config_files`.
@@ -37,6 +38,9 @@ defmodule Giulia.Knowledge.CodeDigest do
   are free; writes only happen on the first call after boot.
   """
 
+  # Every module the builder and the metrics call, directly or not, belongs
+  # here; the test "every module the graph and metrics are computed with is
+  # tracked" enforces it from the compiled code.
   @tier_modules [
     Giulia.Knowledge.Builder,
     Giulia.Knowledge.Metrics,
@@ -45,7 +49,24 @@ defmodule Giulia.Knowledge.CodeDigest do
     Giulia.Knowledge.DeadCodeClassifier,
     Giulia.Knowledge.TemplateReferences,
     Giulia.Knowledge.ModuleImports,
+    Giulia.Knowledge.ScoringConfig,
+    Giulia.Knowledge.Supervision,
+    Giulia.Knowledge.TestFiles,
+    Giulia.Knowledge.TestReferences,
+    Giulia.Knowledge.Topology,
+    Giulia.AST.Analysis,
+    Giulia.AST.Complexity,
+    Giulia.AST.Delegate,
+    Giulia.AST.Extraction,
+    Giulia.AST.LexicalScope,
+    Giulia.AST.Pipe,
+    Giulia.AST.Processor,
+    Giulia.AST.SourceTree,
+    Giulia.Config.DispatchInvariants,
+    Giulia.Context.ScanConfig,
+    Giulia.Context.Store.Query,
     Giulia.Enrichment.Registry,
+    Giulia.Enrichment.Reader,
     Giulia.Enrichment.Sources.Credo,
     Giulia.Enrichment.Sources.Dialyzer,
     Giulia.Enrichment.Sources.Sobelow,
@@ -95,6 +116,10 @@ defmodule Giulia.Knowledge.CodeDigest do
         digest
     end
   end
+
+  @doc false
+  @spec tier_modules() :: [module()]
+  def tier_modules, do: @tier_modules
 
   @doc """
   Force-recompute the digest (after a hot-code-load test scenario or a

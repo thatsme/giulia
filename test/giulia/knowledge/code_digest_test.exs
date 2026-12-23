@@ -94,6 +94,68 @@ defmodule Giulia.Knowledge.CodeDigestTest do
              "invalidate L2 caches whenever the poller is tuned"
   end
 
+  # Used by the analyses without shaping what they return. Their own
+  # dependencies are not followed.
+  @not_tracked %{
+    Giulia.AST.Parser => "parses for the AST cache, which has its own schema version",
+    Giulia.AST.Slicer => "cuts source text for responses",
+    Giulia.Config.Files => "picks the config file; the digest hashes that file's content",
+    Giulia.Context.Indexer => "gives the builder the xref build folder",
+    Giulia.Context.Store => "holds the index in memory",
+    Giulia.Persistence.Store => "opens the project's cache database"
+  }
+
+  # Invariant: cached graphs and metrics are dropped when any code that
+  # shapes them changes, so everything the builder and the metrics call,
+  # directly or not, is in the digest or excluded above with a reason.
+  test "every module the graph and metrics are computed with is tracked" do
+    roots = [Giulia.Knowledge.Builder, Giulia.Knowledge.Metrics]
+    used = reachable(roots, MapSet.new())
+
+    # The walk reads the compiled code: these are reached directly and not.
+    assert Giulia.AST.LexicalScope in used
+    assert Giulia.AST.Complexity in used
+
+    untracked = MapSet.difference(used, MapSet.new(CodeDigest.tier_modules()))
+
+    assert MapSet.to_list(untracked) == [],
+           "not in @tier_modules of CodeDigest, nor in @not_tracked here with a reason: " <>
+             inspect(MapSet.to_list(untracked))
+  end
+
+  test "every tracked module exists, and the exclusions are neither tracked nor stale" do
+    tracked = CodeDigest.tier_modules()
+    assert tracked == Enum.uniq(tracked)
+
+    for module <- tracked, do: assert({:module, ^module} = Code.ensure_loaded(module))
+
+    called = tracked |> Enum.flat_map(&called_modules/1) |> MapSet.new()
+
+    for {module, _reason} <- @not_tracked do
+      refute module in tracked
+      assert module in called, "#{inspect(module)} is no longer used: remove it from @not_tracked"
+    end
+  end
+
+  defp reachable([], seen), do: seen
+
+  defp reachable([module | rest], seen) do
+    if module in seen or is_map_key(@not_tracked, module),
+      do: reachable(rest, seen),
+      else: reachable(called_modules(module) ++ rest, MapSet.put(seen, module))
+  end
+
+  # The project's modules that the compiled code of `module` calls.
+  defp called_modules(module) do
+    {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(:code.which(module), [:imports])
+
+    for {called, _name, _arity} <- imports,
+        called != module,
+        String.starts_with?(Atom.to_string(called), "Elixir.Giulia."),
+        uniq: true,
+        do: called
+  end
+
   # Appends a byte to `path`, recomputes, restores, and reports whether the
   # digest moved. Raises if the restore fails to bring the digest back.
   defp digest_shifts?(path) do

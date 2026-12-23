@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — saved results are dropped whenever the code behind them changes (build 292)
+
+The saved graph and metrics of a project are discarded after an update when
+the code digest changes. The digest covered 15 modules, but the graph and the
+metrics are computed with 17 more: name resolution, supervision trees,
+complexity, test references, scoring and others. An update that changed only
+one of those kept serving the results of the previous version until the
+project was rebuilt for another reason. All of them are now in the digest,
+and a test derives the list from the compiled code, so a module added later
+cannot be left out unnoticed.
+
 ### Changed — the metrics read and parse each file once (build 291)
 
 Heatmap, change risk, god modules, dead code and coupling, computed after
