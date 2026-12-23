@@ -6,6 +6,16 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — `plug :name` had no call edge (build 282)
+
+`plug :name` calls `name/2` from code that Plug or Phoenix generates, so the
+function looked uncalled to impact maps and `pre_impact_check`. The module
+with the `plug` is now its caller, with the edge label
+`{:calls, :function_plug}`. The name resolves in the module, in project
+modules it imports and in imports that a project `__using__` injects;
+options, `when` guards and `pipeline` blocks are covered. Module plugs
+(`plug MyApp.Auth`) are unchanged.
+
 ### Fixed — `raise Mod` and calls to nested modules had no call edge; the compiler comparison runs by default (build 281)
 
 `raise Mod`, `raise Mod, args` and `reraise Mod, ...` call
@@ -21,9 +31,8 @@ The test that compares the call graph with the compiled code now runs with
 the default suite. Functions that a library's macros generate are recognised
 by the macro context recorded in the `.beam` debug info and are counted, not
 compared. The remaining differences on `lib/` are listed one by one: a
-child-spec MFA tuple, and ten calls the graph does not have yet (three
-function plugs, `plug :name`, and the `call/2` that `SkillRouter`'s
-`__using__` defines in seven routers).
+child-spec MFA tuple, and calls the graph does not have yet: those of the
+`call/2` that `SkillRouter`'s `__using__` defines in seven routers.
 
 ### Fixed — calls in Plug route bodies were missing (build 280)
 

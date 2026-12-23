@@ -2,6 +2,7 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
   # Plug.Router compiles `get "/x" do ... end` into a generated function, so
   # the body belongs to no function of the source. Invariant: what a route body
   # calls has the router module as its caller, labelled {:calls, :route_body}.
+  # The same holds for `plug :name`, which calls name/2: {:calls, :function_plug}.
   use ExUnit.Case, async: true
 
   alias Giulia.AST.Processor
@@ -38,9 +39,11 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
     Builder.build_graph(ast_data)
   end
 
-  defp route_targets(graph, router) do
-    for %{v1: ^router, v2: to, label: {:calls, :route_body}} <- Graph.edges(graph),
-        do: to
+  defp route_targets(graph, router), do: targets(graph, router, :route_body)
+  defp plug_targets(graph, module), do: Enum.sort(targets(graph, module, :function_plug))
+
+  defp targets(graph, module, via) do
+    for %{v1: ^module, v2: to, label: {:calls, ^via}} <- Graph.edges(graph), do: to
   end
 
   test "calls, pipes, captures and local calls in a route body", %{tmp_dir: dir} do
@@ -196,6 +199,108 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
     """
 
     assert route_targets(graph(dir, [@store, router]), "Rt.Bodyless") == []
+  end
+
+  describe "plug :name" do
+    @plugs """
+    defmodule Pl.Auth do
+      def require_user(conn, _opts), do: conn
+      def other(conn, _opts), do: conn
+    end
+    """
+
+    test "calls name/2 of the module, with options or a guard too", %{tmp_dir: dir} do
+      controller = """
+      defmodule Pl.Controller do
+        use Pl.Web, :controller
+
+        plug :load
+        plug :scope, level: 1
+        plug :guarded when action in [:show]
+        plug :both, [level: 1] when action in [:show]
+
+        def show(conn, _params), do: conn
+        def load(conn, _opts), do: conn
+        def load(conn), do: conn
+        defp scope(conn, _opts), do: conn
+        defp guarded(conn, _opts), do: conn
+        defp both(conn, _opts), do: conn
+      end
+      """
+
+      assert plug_targets(graph(dir, [controller]), "Pl.Controller") == [
+               "Pl.Controller.both/2",
+               "Pl.Controller.guarded/2",
+               "Pl.Controller.load/2",
+               "Pl.Controller.scope/2"
+             ]
+    end
+
+    test "resolves through an import, inside a pipeline block", %{tmp_dir: dir} do
+      router = """
+      defmodule Pl.Router do
+        use Phoenix.Router
+        import Pl.Auth, only: [require_user: 2]
+
+        pipeline :browser do
+          plug :fetch_session
+          plug :require_user
+          plug :other
+        end
+      end
+      """
+
+      assert plug_targets(graph(dir, [@plugs, router]), "Pl.Router") == [
+               "Pl.Auth.require_user/2"
+             ]
+    end
+
+    test "resolves through an import that a project __using__ injects", %{tmp_dir: dir} do
+      web = """
+      defmodule Pl.Base do
+        defmacro __using__(_opts) do
+          quote do
+            use Plug.Builder
+            import Pl.Auth
+          end
+        end
+      end
+      """
+
+      pipeline = """
+      defmodule Pl.Injected do
+        use Pl.Base
+        plug :require_user
+      end
+      """
+
+      assert plug_targets(graph(dir, [@plugs, web, pipeline]), "Pl.Injected") == [
+               "Pl.Auth.require_user/2"
+             ]
+    end
+
+    test "module plugs, plugs in a quote or a function body add no edge", %{tmp_dir: dir} do
+      other = """
+      defmodule Pl.Other do
+        use Plug.Builder
+        plug Pl.Auth
+        plug :missing
+
+        defmacro __using__(_opts) do
+          quote do
+            plug :quoted
+          end
+        end
+
+        def run, do: plug(:in_body)
+        def quoted(conn, _opts), do: conn
+        def in_body(conn, _opts), do: conn
+        defp plug(name), do: name
+      end
+      """
+
+      assert plug_targets(graph(dir, [@plugs, other]), "Pl.Other") == []
+    end
   end
 
   test "pre_impact_check reports the router", %{tmp_dir: dir} do

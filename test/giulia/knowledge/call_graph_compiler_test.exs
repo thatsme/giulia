@@ -18,8 +18,9 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   #   - xref writes a call whose module or function is a runtime value as
   #     `$M_EXPR` / `$F_EXPR`: no static graph can name its callee, so such
   #     pairs are counted, not compared
-  #   - Plug.Router compiles route bodies into `do_match/4`; in the graph their
-  #     caller is the router module, labelled :route_body
+  #   - Plug.Router compiles route bodies into `do_match/4`, and Plug.Builder
+  #     compiles `plug :name` into `plug_builder_call/2`; in the graph the
+  #     caller of both is the module, labelled :route_body or :function_plug
   #   - a function that a library's macro generated (`use Plug.Router` makes
   #     match/2) is not in the source and has no graph vertex. The .beam names
   #     the macro's module in each definition's `context`. A pair is counted,
@@ -54,7 +55,6 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
                        ])
 
   @mfa_tuple "the MFA tuple of a child spec: a reference, not a call in the code"
-  @function_plug "known gap: `plug :name` calls the module's own name/2"
   @injected_def "known gap: a def in the quote of a project's __using__ (SkillRouter)"
 
   # {:compiler_only | :giulia_only | :no_vertex, caller, callee, reason}
@@ -62,12 +62,6 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   @lib_exceptions [
     {:giulia_only, "Giulia.Intelligence.EmbeddingServing.child_spec/1",
      "Giulia.Intelligence.EmbeddingServing.start_link/1", @mfa_tuple},
-    {:no_vertex, "Giulia.Daemon.Endpoint.plug_builder_call/2",
-     "Giulia.Daemon.Endpoint.index_freshness_header/2", @function_plug},
-    {:no_vertex, "Giulia.Daemon.Endpoint.plug_builder_call/2",
-     "Giulia.Daemon.Endpoint.maybe_parse_body/2", @function_plug},
-    {:no_vertex, "Giulia.MonitorWeb.Endpoint.plug_builder_call/2",
-     "Giulia.MonitorWeb.Endpoint.dispatch/2", @function_plug},
     {:no_vertex, "Giulia.Daemon.Routers.Discovery.call/2", "Giulia.Daemon.Consistency.call/2",
      @injected_def},
     {:no_vertex, "Giulia.Daemon.Routers.Index.call/2", "Giulia.Daemon.Consistency.call/2",
@@ -153,7 +147,7 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
       for %{v1: from, v2: to, label: {:calls, via}} <- Graph.edges(graph),
           via != :xref,
           from != to,
-          function_vertex?(graph, from) or via == :route_body,
+          function_vertex?(graph, from) or via in [:route_body, :function_plug],
           function_vertex?(graph, to),
           do: {{from, to}, via}
 
@@ -201,7 +195,9 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
            {from, to}}
   end
 
-  defp caller(router, "do_match/4"), do: router
+  defp caller(module, generated) when generated in ["do_match/4", "plug_builder_call/2"],
+    do: module
+
   defp caller(module, fun), do: "#{module}.#{fun}"
 
   defp sort_pair({from, to, names, mfas}, {set, dropped, no_vertex}, graph, from_library) do

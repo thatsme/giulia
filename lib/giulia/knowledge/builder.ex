@@ -192,13 +192,14 @@ defmodule Giulia.Knowledge.Builder do
     # label-based query. Graph edges are for graph-shaped consumers; the tree
     # comes from `Supervision.tree_from_declarations/1`.
     #
-    # Pass 13: Route-body edges. `Plug.Router` compiles `get "/x" do ... end`
+    # Pass 13: Route-body and function-plug edges. `Plug.Router` compiles `get "/x" do ... end`
     # into a generated function, so the calls in a route body belong to no
     # function of the source. The router module is their caller, as in Pass 9,
-    # with the label `{:calls, :route_body}`.
+    # with the label `{:calls, :route_body}`. `plug :name` calls name/2 from
+    # generated code too: its caller is the module, `{:calls, :function_plug}`.
     graph
     |> add_supervision_edges(ast_data)
-    |> add_route_body_edges(ast_data, all_modules, use_injections)
+    |> add_plug_edges(ast_data, all_modules, use_injections)
   end
 
   # ============================================================================
@@ -588,10 +589,11 @@ defmodule Giulia.Knowledge.Builder do
   # `fun.(acc, %{module, name, arity, body, scope})`
   # folds over the defs; `scope` is `%{module, aliases, imports, uses}`.
   defp reduce_defs_with_scope(ast, fallback_module, acc, fun),
-    do: reduce_with_scope(ast, fallback_module, acc, fn node, _scope -> def_visits(node) end, fun)
+    do: reduce_with_scope(ast, fallback_module, acc, &def_visits/3, fun)
 
-  # The same walk over the nodes `visits` picks: `visits.(node, scope)`
-  # returns the `{name, arity, body}` visits of a node.
+  # The same walk over the nodes `visits` picks: `visits.(node, scope,
+  # module_level?)` returns the `{name, arity, body}` visits of a node;
+  # `module_level?` is false in function bodies and `quote` blocks.
   defp reduce_with_scope(ast, fallback_module, acc, visits, fun) do
     root = LexicalScope.new()
 
@@ -621,7 +623,7 @@ defmodule Giulia.Knowledge.Builder do
       :skip ->
         acc =
           node
-          |> visits.(frame)
+          |> visits.(frame, fn_depth == 0 and quote_depth == 0)
           |> Enum.reduce(acc, fn {func_name, arity, body}, a ->
             fun.(a, %{
               module: frame.module || fallback,
@@ -663,6 +665,8 @@ defmodule Giulia.Knowledge.Builder do
         {node, state}
     end
   end
+
+  defp def_visits(node, _scope, _module_level?), do: def_visits(node)
 
   defp function_body_node?({def_type, _, [_head, _body]})
        when def_type in [:def, :defp, :defmacro, :defmacrop],
@@ -2196,19 +2200,25 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   # ============================================================================
-  # Pass 13: Route-body edges
+  # Pass 13: Route-body and function-plug edges
   # ============================================================================
 
   @route_macros [:get, :post, :put, :patch, :delete, :head, :options, :match]
 
-  defp add_route_body_edges(graph, ast_data, all_modules, use_injections) do
+  @plug_line ~r/^\s*plug[ (]/m
+
+  defp add_plug_edges(graph, ast_data, all_modules, use_injections) do
     providers = ["Plug.Router" | modules_injecting(use_injections, &(&1 == {:use, "Plug.Router"}))]
     names = MapSet.new(providers, &last_segment/1)
 
     Enum.reduce(ast_data, graph, fn {path, data}, g ->
-      with true <- may_use?(data[:imports] || [], names),
-           {:ok, ast} <- parse_file_ast(path) do
-        calls = route_body_calls(ast, first_module_name(data), g, all_modules, use_injections)
+      directives = data[:imports] || []
+
+      with true <- Enum.any?(directives, &(&1.type == :use)),
+           {:ok, source} <- File.read(path),
+           true <- may_use?(directives, names) or source =~ @plug_line,
+           {:ok, ast} <- Sourceror.parse_string(source) do
+        calls = plug_calls(ast, first_module_name(data), g, all_modules, use_injections)
         Graph.add_edges(g, calls)
       else
         _ -> g
@@ -2217,8 +2227,8 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   # Whether a file can `use` a module whose last segment is in `names`, so
-  # that only those files are parsed. The extracted names are as written: an
-  # `alias ..., as: W` of such a module admits `use W`.
+  # that only those files, and files with a `plug`, are parsed. The extracted
+  # names are as written: an `alias ..., as: W` of such a module admits `use W`.
   defp may_use?(directives, names) do
     renamed = for %{as: as, module: module} <- directives, last_segment(module) in names, do: as
 
@@ -2229,12 +2239,14 @@ defmodule Giulia.Knowledge.Builder do
 
   defp last_segment(module), do: module |> String.split(".") |> List.last()
 
-  # An edge from the router module to each function a route body calls or
-  # references. The body resolves names as a function body does in Passes 4,
-  # 10 and 11.
-  defp route_body_calls(ast, fallback_module, graph, all_modules, use_injections) do
+  # An edge from the module to each function a route body calls or references,
+  # and to the function a `plug :name` calls. Names resolve as in a function
+  # body in Passes 4, 10 and 11.
+  defp plug_calls(ast, fallback_module, graph, all_modules, use_injections) do
+    visits = &plug_visits(&1, &2, &3, use_injections)
+
     ast
-    |> reduce_with_scope(fallback_module, [], &route_visits(&1, &2, use_injections), fn acc, d ->
+    |> reduce_with_scope(fallback_module, [], visits, fn acc, d ->
       scope = LexicalScope.with_body_directives(d.scope, d.body)
       calls = extract_calls_from_body(d.body, d.module, scope, all_modules)
       refs = extract_references_from_body(d.body, d.module, scope.aliases)
@@ -2242,16 +2254,25 @@ defmodule Giulia.Knowledge.Builder do
       imported = collect_unqualified_call_edges(d.body, d.module, imports, graph)
       targets = Map.keys(calls) ++ Map.keys(refs) ++ Enum.map(imported, &elem(&1, 1))
 
-      Enum.map(targets, &{d.module, &1}) ++ acc
+      via = if d.name == :plug, do: :function_plug, else: :route_body
+
+      Enum.map(targets, &{d.module, &1, label: {:calls, via}}) ++ acc
     end)
     |> Enum.uniq()
-    |> Enum.filter(fn {router, target} ->
-      Graph.has_vertex?(graph, router) and Graph.has_vertex?(graph, target)
+    |> Enum.filter(fn {module, target, _label} ->
+      Graph.has_vertex?(graph, module) and Graph.has_vertex?(graph, target)
     end)
-    |> Enum.map(fn {router, target} -> {router, target, label: {:calls, :route_body}} end)
   end
 
-  defp route_visits({name, _, [_ | _] = args}, scope, use_injections)
+  # `plug :name` is visited as the call it makes: name(conn, opts).
+  defp plug_visits({:plug, _, [plug | _]}, _scope, true, _use_injections) do
+    case plug_name(plug) do
+      nil -> []
+      name -> [{:plug, 2, {name, [], [:conn, :opts]}}]
+    end
+  end
+
+  defp plug_visits({name, _, [_ | _] = args}, scope, _module_level?, use_injections)
        when name in @route_macros do
     body = List.last(args)
 
@@ -2260,7 +2281,12 @@ defmodule Giulia.Knowledge.Builder do
       else: []
   end
 
-  defp route_visits(_node, _scope, _use_injections), do: []
+  defp plug_visits(_node, _scope, _module_level?, _use_injections), do: []
+
+  defp plug_name({:when, _, [plug, _guard]}), do: plug_name(plug)
+  defp plug_name({:__block__, _, [name]}) when is_atom(name), do: name
+  defp plug_name(name) when is_atom(name), do: name
+  defp plug_name(_module), do: nil
 
   defp do_block?(body), do: is_list(body) and Enum.any?(body, &do_entry?/1)
 
