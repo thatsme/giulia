@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 278 · v0.4.0 · 2026-12-23
+> **Document version**: Build 279 · v0.4.0 · 2026-12-23
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1459,6 +1459,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 279 (unreleased after v0.4.0) | 2026-12-23 | Hubs, out-degree, fan-out, `dependencies` and `dep_out` leave out the functions a module dispatches to (`Topology.dependency_targets/2`). |
 | Build 278 (unreleased after v0.4.0) | 2026-12-23 | `pre_impact_check` reports callers that are modules (router, behaviour and protocol dispatch edges). |
 | Build 276 (unreleased after v0.4.0) | 2026-12-22 | Pass 5 adds defdelegate `:depends_on` edges before promotion, so they reach L3 again. |
 | Build 275 (unreleased after v0.4.0) | 2026-12-22 | Each graph build logs how many `~H` template expressions did not parse. |

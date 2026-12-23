@@ -852,6 +852,8 @@ curl "http://localhost:4000/api/knowledge/dependencies?path=/projects/Giulia&mod
 ### GET /api/knowledge/centrality
 
 Hub detection score for a module: in-degree, out-degree, and dependent list.
+Out-degree counts modules, not the functions a router or a behaviour
+dispatches to.
 
 **Parameters (query string):**
 

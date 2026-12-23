@@ -39,7 +39,7 @@ defmodule Giulia.Knowledge.Topology do
       |> Enum.filter(fn v -> Graph.vertex_labels(graph, v) == [:module] end)
       |> Enum.map(fn v ->
         in_degree = length(Graph.in_neighbors(graph, v))
-        out_degree = length(Graph.out_neighbors(graph, v))
+        out_degree = length(dependency_targets(graph, v))
         {v, in_degree + out_degree}
       end)
       |> Enum.sort_by(fn {_v, degree} -> -degree end)
@@ -62,7 +62,7 @@ defmodule Giulia.Knowledge.Topology do
   def centrality(graph, module) do
     if Graph.has_vertex?(graph, module) do
       dependents = Graph.in_neighbors(graph, module)
-      dependencies = Graph.out_neighbors(graph, module)
+      dependencies = dependency_targets(graph, module)
       {:ok, %{
         in_degree: length(dependents),
         out_degree: length(dependencies),
@@ -88,12 +88,29 @@ defmodule Giulia.Knowledge.Topology do
   def dependencies(graph, module) do
     if Graph.has_vertex?(graph, module) do
       # What this module points TO (outgoing edges) = what I depend on
-      deps = Graph.out_neighbors(graph, module)
+      deps = dependency_targets(graph, module)
       {:ok, Enum.sort(deps)}
     else
       {:error, {:not_found, module}}
     end
   end
+
+  @doc """
+  What `vertex` depends on: its out-neighbours, without the functions a
+  module points to. Those come from dispatch edges (a router and its actions,
+  a behaviour and its callbacks), which are calls and not dependencies on
+  modules. A function vertex keeps all its targets.
+  """
+  @spec dependency_targets(Graph.t(), String.t()) :: [String.t()]
+  def dependency_targets(graph, vertex) do
+    targets = Graph.out_neighbors(graph, vertex)
+
+    if function_vertex?(graph, vertex),
+      do: targets,
+      else: Enum.reject(targets, &function_vertex?(graph, &1))
+  end
+
+  defp function_vertex?(graph, vertex), do: :function in Graph.vertex_labels(graph, vertex)
 
   # ============================================================================
   # Impact Analysis
@@ -235,7 +252,7 @@ defmodule Giulia.Knowledge.Topology do
       module_vertices
       |> Enum.map(fn v ->
         fan_in = length(Graph.in_neighbors(graph, v))
-        fan_out = length(Graph.out_neighbors(graph, v))
+        fan_out = length(dependency_targets(graph, v))
 
         %{
           module: v,

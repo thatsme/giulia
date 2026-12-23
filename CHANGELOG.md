@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — functions counted as module dependencies (build 279)
+
+A router points to its actions and a behaviour to its callbacks, and each of
+those functions counted as a dependency of the module. `GenServer` led the
+hub list of any project with many servers, and a Phoenix router's fan-out
+grew with its routes. Hubs in `stats`, `out_degree` in `centrality`,
+`fan_out` in `fan_in_out` and `change_risk`, `dependencies`, and `dep_out`
+in L3 now count modules only, so `change_risk` scores of routers go down.
+
 ### Fixed — pre_impact_check ignored callers that are modules (build 278)
 
 Dispatch edges have a module as the caller: a Phoenix router and its

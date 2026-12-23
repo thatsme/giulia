@@ -166,7 +166,7 @@ defmodule Giulia.Knowledge.Metrics do
       |> Enum.map(fn mod ->
         # Fan-in / Fan-out
         fan_in = length(Graph.in_neighbors(graph, mod))
-        fan_out = length(Graph.out_neighbors(graph, mod))
+        fan_out = length(Giulia.Knowledge.Topology.dependency_targets(graph, mod))
 
         # Centrality (already have)
         centrality_val = fan_in

@@ -485,7 +485,12 @@ defmodule Giulia.Knowledge.Store.Reader do
         function_count = length(functions)
 
         in_degree = graph |> Graph.in_edges(name) |> length()
-        out_degree = graph |> Graph.out_edges(name) |> length()
+
+        # Dispatch edges to functions are calls, not dependencies on modules.
+        out_degree =
+          Enum.count(Graph.out_edges(graph, name), fn edge ->
+            :function not in Graph.vertex_labels(graph, edge.v2)
+          end)
 
         Map.merge(%{
           name: name,

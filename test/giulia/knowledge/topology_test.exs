@@ -104,6 +104,57 @@ defmodule Giulia.Knowledge.TopologyTest do
   end
 
   # ============================================================================
+  # Function targets of a module (dispatch edges)
+  # ============================================================================
+
+  # A router points to its actions and a behaviour to its callbacks. Those are
+  # calls, not dependencies on modules: the number of routes must not make a
+  # router a hub.
+  describe "function targets of a module" do
+    setup %{graph: graph} do
+      graph =
+        Enum.reduce(1..5, graph, fn i, g ->
+          g
+          |> Graph.add_vertex("C.action/#{i}", :function)
+          |> Graph.add_edge("D", "C.action/#{i}", label: {:calls, :router_dispatch})
+        end)
+
+      %{graph: graph}
+    end
+
+    test "are not counted in hub degree", %{graph: graph} do
+      assert {"D", 2} in Topology.stats(graph).hubs
+    end
+
+    test "are not counted in out_degree", %{graph: graph} do
+      assert {:ok, %{out_degree: 1}} = Topology.centrality(graph, "D")
+    end
+
+    test "are not listed as dependencies", %{graph: graph} do
+      assert Topology.dependencies(graph, "D") == {:ok, ["C"]}
+    end
+
+    test "are not counted in fan_out", %{graph: graph} do
+      {:ok, %{modules: modules}} = Topology.fan_in_out(graph, "/nonexistent")
+      assert %{fan_out: 1, total: 2} = Enum.find(modules, &(&1.module == "D"))
+    end
+
+    test "are not counted in change_risk's fan_out", %{graph: graph} do
+      {:ok, %{modules: modules}} =
+        Giulia.Knowledge.Metrics.change_risk_with_coupling(graph, "/nonexistent", %{}, %{})
+
+      assert %{breakdown: %{fan_out: 1}} = Enum.find(modules, &(&1.module == "D"))
+    end
+
+    test "count for a function vertex, whose targets are functions", %{graph: graph} do
+      graph = Graph.add_edge(graph, "A.func/1", "C.action/1", label: {:calls, :direct})
+
+      assert {:ok, %{out_degree: 2}} = Topology.centrality(graph, "A.func/1")
+      assert Topology.dependencies(graph, "A.func/1") == {:ok, ["B", "C.action/1"]}
+    end
+  end
+
+  # ============================================================================
   # impact_map/3
   # ============================================================================
 

@@ -130,6 +130,26 @@ defmodule Giulia.Knowledge.Store.ReaderEnrichmentTest do
       assert gamma.dep_out >= 2
     end
 
+    # A behaviour points to its callbacks; dep_out counts modules only.
+    @tag :tmp_dir
+    test "dep_out leaves out the functions a module dispatches to", %{tmp_dir: project} do
+      path = Path.join(project, "server.ex")
+
+      File.write!(path, """
+      defmodule DepOut.Server do
+        use GenServer
+        def init(arg), do: {:ok, arg}
+      end
+      """)
+
+      {:ok, data} = Giulia.AST.Processor.analyze_file(path)
+      :ok = Store.rebuild(project, %{path => data})
+      on_exit(fn -> :ets.delete(:giulia_knowledge_graphs, {:graph, project}) end)
+
+      {:ok, modules} = Store.all_modules(project)
+      assert %{dep_out: 0} = Enum.find(modules, &(&1.name == "GenServer"))
+    end
+
     test "returns function_count for enriched modules" do
       {:ok, modules} = Store.all_modules(@project)
 
