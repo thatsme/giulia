@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 290 · v0.4.0 · 2026-12-23
+> **Document version**: Build 291 · v0.4.0 · 2026-12-23
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1466,6 +1466,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 291 (unreleased after v0.4.0) | 2026-12-23 | Cached metrics: the source trees are read and parsed once and shared by heatmap, change risk, god modules, dead code and coupling. |
 | Build 290 (unreleased after v0.4.0) | 2026-12-23 | Graph build: each file is read and parsed once (`AST.SourceTree`) and shared by all passes. |
 | Build 289 (unreleased after v0.4.0) | 2026-12-23 | Cognitive complexity counts the `rescue`, `catch`, `else` and `after` sections of a function; cache schema version 13. |
 | Build 288 (unreleased after v0.4.0) | 2026-12-23 | L3: the complexity-drift, coupling-drift and hotspot analyses, described here but never run, are removed with the `Insight` type. The section states what the history holds. |

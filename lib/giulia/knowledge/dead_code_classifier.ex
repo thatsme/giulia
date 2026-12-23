@@ -71,9 +71,9 @@ defmodule Giulia.Knowledge.DeadCodeClassifier do
   Pass the result to `classify/2` for every dead-code candidate.
   """
   @spec compute_signals(String.t(), map()) :: signals()
-  def compute_signals(project_path, _all_asts) when is_binary(project_path) do
+  def compute_signals(project_path, all_asts) when is_binary(project_path) do
     %{
-      test_function_refs: TestReferences.referenced_functions(project_path),
+      test_function_refs: TestReferences.referenced_functions(project_path, all_asts),
       application_mod?: ScanConfig.application_mod?(project_path)
     }
   end

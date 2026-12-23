@@ -35,16 +35,19 @@ defmodule Giulia.Knowledge.TestReferences do
   for every module check.
   """
 
+  alias Giulia.AST.SourceTree
+
   require Logger
 
   @doc """
   Collect every project module name referenced from any `*_test.exs`
   file under `<project_path>/test/`. Returns a `MapSet` of fully-
-  qualified module name strings.
+  qualified module name strings. Files attached to `entries`
+  (`Giulia.AST.SourceTree.attach/1`) are not read again.
   """
-  @spec referenced_modules(String.t()) :: MapSet.t()
-  def referenced_modules(project_path) when is_binary(project_path) do
-    walk_test_files(project_path, MapSet.new(), &collect_from_ast/2)
+  @spec referenced_modules(String.t(), SourceTree.entries()) :: MapSet.t()
+  def referenced_modules(project_path, entries \\ %{}) when is_binary(project_path) do
+    walk_test_files(project_path, entries, &collect_from_ast/2)
   end
 
   @doc """
@@ -56,34 +59,28 @@ defmodule Giulia.Knowledge.TestReferences do
 
   Used by `Giulia.Knowledge.DeadCodeClassifier` to mark dead-code
   candidates as `:test_only` when their only reachability signal is a
-  test file.
+  test file. `entries` as in `referenced_modules/2`.
   """
-  @spec referenced_functions(String.t()) :: MapSet.t()
-  def referenced_functions(project_path) when is_binary(project_path) do
-    walk_test_files(project_path, MapSet.new(), &collect_functions_from_ast/2)
+  @spec referenced_functions(String.t(), SourceTree.entries()) :: MapSet.t()
+  def referenced_functions(project_path, entries \\ %{}) when is_binary(project_path) do
+    walk_test_files(project_path, entries, &collect_functions_from_ast/2)
   end
 
-  defp walk_test_files(project_path, init_acc, collector) do
+  defp walk_test_files(project_path, entries, collector) do
     test_root = Path.join(project_path, "test")
 
     if File.dir?(test_root) do
       test_root
       |> Path.join("**/*_test.exs")
       |> Path.wildcard()
-      |> Enum.reduce(init_acc, fn path, acc ->
-        case File.read(path) do
-          {:ok, source} ->
-            case Sourceror.parse_string(source) do
-              {:ok, ast} -> collector.(ast, acc)
-              _ -> acc
-            end
-
-          _ ->
-            acc
+      |> Enum.reduce(MapSet.new(), fn path, acc ->
+        case SourceTree.tree(path, Map.get(entries, path, %{})) do
+          {:ok, ast} -> collector.(ast, acc)
+          _ -> acc
         end
       end)
     else
-      init_acc
+      MapSet.new()
     end
   end
 

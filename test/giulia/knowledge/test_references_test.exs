@@ -469,4 +469,23 @@ defmodule Giulia.Knowledge.TestReferencesTest do
       )
     end
   end
+
+  # Invariant: a file attached to the entries is not read again, and one
+  # that is not attached still counts.
+  @tag :tmp_dir
+  test "attached files are used as attached, others are read", %{tmp_dir: dir} do
+    attached = Path.join(dir, "test/a_test.exs")
+    File.mkdir_p!(Path.dirname(attached))
+    File.write!(attached, "Before.run(1)")
+    entries = Giulia.AST.SourceTree.attach(%{attached => %{}})
+    File.write!(attached, "After.run(1)")
+    File.write!(Path.join(dir, "test/b_test.exs"), "Other.run(1)")
+
+    assert TestReferences.referenced_modules(dir, entries) == MapSet.new(["Before", "Other"])
+
+    assert TestReferences.referenced_functions(dir, entries) ==
+             MapSet.new(["Before.run/1", "Other.run/1"])
+
+    assert TestReferences.referenced_modules(dir) == MapSet.new(["After", "Other"])
+  end
 end

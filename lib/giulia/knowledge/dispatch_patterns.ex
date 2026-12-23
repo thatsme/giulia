@@ -21,6 +21,8 @@ defmodule Giulia.Knowledge.DispatchPatterns do
   no code change.
   """
 
+  alias Giulia.AST.SourceTree
+
   require Logger
 
   @config_file "config/dispatch_patterns.json"
@@ -178,7 +180,11 @@ defmodule Giulia.Knowledge.DispatchPatterns do
   # (2) re-scan the parsed ASTs for `use <detected_mod>, :atom` call
   # sites, emitting `{detected_mod, atom, 0}` exemptions.
   defp scan_meta_macro_using_apply(all_asts) do
-    parsed = parse_sources_concurrently(all_asts)
+    parsed =
+      for {path, data} <- all_asts, {:ok, ast} <- [SourceTree.tree(path, data)], into: %{} do
+        {path, ast}
+      end
+
     meta_modules = detect_meta_modules(parsed)
 
     if MapSet.size(meta_modules) == 0 do
@@ -186,26 +192,6 @@ defmodule Giulia.Knowledge.DispatchPatterns do
     else
       find_meta_callers(parsed, all_asts, meta_modules)
     end
-  end
-
-  defp parse_sources_concurrently(all_asts) do
-    all_asts
-    |> Task.async_stream(
-      fn {path, _} ->
-        with {:ok, content} <- File.read(path),
-             {:ok, ast} <- Sourceror.parse_string(content) do
-          {path, ast}
-        else
-          _ -> nil
-        end
-      end,
-      max_concurrency: System.schedulers_online(),
-      timeout: 15_000
-    )
-    |> Enum.reduce(%{}, fn
-      {:ok, {path, ast}}, acc -> Map.put(acc, path, ast)
-      _, acc -> acc
-    end)
   end
 
   # Walk each AST tracking the enclosing-module stack. At each

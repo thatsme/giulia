@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Changed — the metrics read and parse each file once (build 291)
+
+Heatmap, change risk, god modules, dead code and coupling, computed after
+every graph build, each read and parsed the source files again, some of them
+several times. They now share one read and parse, as the graph build does.
+On a project of 362 files they went from 28.1 to 6.0 seconds, with identical
+results and no more memory at the peak.
+
 ### Changed — the graph build reads and parses each file once (build 290)
 
 Most of the builder's passes read and parsed every source file again. The

@@ -10,6 +10,8 @@ defmodule Giulia.Knowledge.Metrics do
   Extracted from `Knowledge.Analyzer` (Build 108).
   """
 
+  alias Giulia.AST.SourceTree
+
   # ============================================================================
   # Heatmap (Composite module health score)
   # ============================================================================
@@ -41,7 +43,7 @@ defmodule Giulia.Knowledge.Metrics do
     # yellow zones on every library codebase tested. Fallback to the
     # filename-based detector remains for projects with non-standard test
     # directory layouts that this set wouldn't catch.
-    test_refs = Giulia.Knowledge.TestReferences.referenced_modules(project_path)
+    test_refs = Giulia.Knowledge.TestReferences.referenced_modules(project_path, all_asts)
 
     # One walk of test/ for the filename-based fallback, instead of up to
     # three globs (one a full-tree `test/**`) per module.
@@ -174,21 +176,7 @@ defmodule Giulia.Knowledge.Metrics do
         # Complexity from AST
         path = Map.get(module_files, mod)
 
-        complexity =
-          if path do
-            case File.read(path) do
-              {:ok, source} ->
-                case Sourceror.parse_string(source) do
-                  {:ok, ast} -> Giulia.AST.Processor.estimate_complexity(ast)
-                  _ -> 0
-                end
-
-              _ ->
-                0
-            end
-          else
-            0
-          end
+        complexity = if path, do: file_complexity(path, Map.get(all_asts, path, %{})), else: 0
 
         # Function count + API surface
         {public, private} =
@@ -279,17 +267,7 @@ defmodule Giulia.Knowledge.Metrics do
             func_count = length(functions)
 
             # Get complexity from AST
-            complexity =
-              case File.read(path) do
-                {:ok, source} ->
-                  case Sourceror.parse_string(source) do
-                    {:ok, ast} -> Giulia.AST.Processor.estimate_complexity(ast)
-                    _ -> 0
-                  end
-
-                _ ->
-                  0
-              end
+            complexity = file_complexity(path, data)
 
             # Get centrality from graph
             centrality_val =
@@ -598,7 +576,7 @@ defmodule Giulia.Knowledge.Metrics do
 
   @spec dead_code(Graph.t(), String.t()) :: {:ok, map()}
   def dead_code(graph, project_path) do
-    all_asts = Giulia.Context.Store.all_asts(project_path)
+    all_asts = project_path |> Giulia.Context.Store.all_asts() |> SourceTree.attach()
     dead_code_with_asts(graph, project_path, all_asts)
   end
 
@@ -629,16 +607,14 @@ defmodule Giulia.Knowledge.Metrics do
     ignored_modules =
       all_asts
       |> Enum.flat_map(fn {path, data} ->
-        source =
-          case File.read(path) do
-            {:ok, content} -> content
-            _ -> ""
-          end
+        case SourceTree.source(path, data) do
+          {:ok, source} ->
+            if String.contains?(source, "@dead_code_ignore"),
+              do: Enum.map(data[:modules] || [], & &1.name),
+              else: []
 
-        if String.contains?(source, "@dead_code_ignore") do
-          Enum.map(data[:modules] || [], fn mod -> mod.name end)
-        else
-          []
+          _ ->
+            []
         end
       end)
       |> MapSet.new()
@@ -875,13 +851,7 @@ defmodule Giulia.Knowledge.Metrics do
           end
 
         if caller_module do
-          source =
-            case File.read(path) do
-              {:ok, content} -> content
-              _ -> ""
-            end
-
-          case Sourceror.parse_string(source) do
+          case SourceTree.tree(path, data) do
             {:ok, ast} ->
               {_ast, calls} =
                 Macro.prewalk(ast, acc, fn
@@ -946,9 +916,10 @@ defmodule Giulia.Knowledge.Metrics do
   """
   @spec compute_cached_metrics(Graph.t(), String.t()) :: map()
   def compute_cached_metrics(graph, project_path) do
-    all_asts = Giulia.Context.Store.all_asts(project_path)
+    # Read and parsed once: the metrics walk the same files.
+    all_asts = project_path |> Giulia.Context.Store.all_asts() |> SourceTree.attach()
 
-    # Single Sourceror pass for all coupling-derived metrics
+    # One walk for all coupling-derived metrics
     call_triples = collect_remote_calls(all_asts)
     coupling_map = build_coupling_map_from_calls(call_triples)
 
@@ -987,13 +958,7 @@ defmodule Giulia.Knowledge.Metrics do
         end
 
       if caller_module do
-        source =
-          case File.read(path) do
-            {:ok, content} -> content
-            _ -> ""
-          end
-
-        case Sourceror.parse_string(source) do
+        case SourceTree.tree(path, data) do
           {:ok, ast} ->
             {_ast, calls} =
               Macro.prewalk(ast, acc, fn
@@ -1070,6 +1035,13 @@ defmodule Giulia.Knowledge.Metrics do
 
   # --- Private helpers ---
 
+  defp file_complexity(path, data) do
+    case SourceTree.tree(path, data) do
+      {:ok, ast} -> Giulia.AST.Processor.estimate_complexity(ast)
+      _ -> 0
+    end
+  end
+
   # Build a map of module -> max coupling count to any single other module
   defp build_coupling_map(all_asts) do
     call_pairs =
@@ -1081,13 +1053,7 @@ defmodule Giulia.Knowledge.Metrics do
           end
 
         if caller do
-          source =
-            case File.read(path) do
-              {:ok, content} -> content
-              _ -> ""
-            end
-
-          case Sourceror.parse_string(source) do
+          case SourceTree.tree(path, data) do
             {:ok, ast} ->
               {_ast, calls} =
                 Macro.prewalk(ast, acc, fn
@@ -1219,14 +1185,7 @@ defmodule Giulia.Knowledge.Metrics do
         |> Enum.flat_map(&alias_entry/1)
         |> Map.new()
 
-      # Read source from disk — ETS stores metadata, not raw source.
-      source =
-        case File.read(path) do
-          {:ok, content} -> content
-          _ -> ""
-        end
-
-      case Sourceror.parse_string(source) do
+      case SourceTree.tree(path, data) do
         {:ok, ast} ->
           fallback_module =
             case data[:modules] do
@@ -1594,19 +1553,13 @@ defmodule Giulia.Knowledge.Metrics do
           {short, imp.module}
         end)
 
-      case File.read(path) do
-        {:ok, source} ->
-          case Sourceror.parse_string(source) do
-            {:ok, ast} ->
-              routes = walk_routes_with_scope(ast, alias_map)
+      case SourceTree.tree(path, data) do
+        {:ok, ast} ->
+          routes = walk_routes_with_scope(ast, alias_map)
 
-              Enum.reduce(routes, acc, fn {mod, name, arity}, set ->
-                MapSet.put(set, {mod, name, arity})
-              end)
-
-            _ ->
-              acc
-          end
+          Enum.reduce(routes, acc, fn {mod, name, arity}, set ->
+            MapSet.put(set, {mod, name, arity})
+          end)
 
         _ ->
           acc
