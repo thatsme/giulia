@@ -12,7 +12,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
   import Phoenix.LiveViewTest
 
   alias Giulia.Context.Indexer
-  alias Giulia.Monitor.Panels
+  alias Giulia.Monitor.{Notices, Panels}
 
   @endpoint Giulia.MonitorWeb.Endpoint
 
@@ -37,7 +37,12 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     end
 
     File.write!(Path.join(project, "GIULIA.md"), "# fixture\n")
+    # The graph answers before its metrics are cached. A page opened between
+    # the two reads everything again when the notice arrives, in the middle
+    # of a test, so the setup waits for the notice.
+    :ok = Notices.subscribe_graph(node())
     :ok = Indexer.scan(project)
+    assert_receive {:graph_ready, ^project}, 30_000
     wait_until(fn -> match?({:ok, _}, Panels.neighbourhood(project, "LiveFx.Hub")) end)
 
     on_exit(fn -> File.rm_rf!(project) end)

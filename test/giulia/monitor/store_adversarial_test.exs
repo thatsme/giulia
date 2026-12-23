@@ -16,6 +16,15 @@ defmodule Giulia.Monitor.StoreAdversarialTest do
 
   alias Giulia.Monitor.Store
 
+  # The store is shared with every other test: the events that are no maps
+  # must not stay in its history, which other tests read.
+  setup_all do
+    on_exit(fn ->
+      :ok = Supervisor.terminate_child(Giulia.Supervisor, Store)
+      {:ok, _pid} = Supervisor.restart_child(Giulia.Supervisor, Store)
+    end)
+  end
+
   # ============================================================================
   # 1. Buffer overflow
   # ============================================================================
