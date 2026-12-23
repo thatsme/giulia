@@ -156,7 +156,7 @@ files (`E`, local and external calls). Corpus B compiles the fixtures in
 `test/fixtures/call_graph/`, where every construct calls its own callee;
 corpus A uses `lib/` and the test build's `ebin`. The test's header lists the
 rules applied to both sides (self-edges, macros, generated functions, Phoenix
-component names, dynamic calls).
+component names, `Plug.Router` route bodies, dynamic calls).
 
 The module is tagged `:call_graph_compiler` and excluded by default until every
 difference is fixed or listed as an exception. Run it with:

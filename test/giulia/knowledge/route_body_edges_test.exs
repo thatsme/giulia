@@ -1,0 +1,218 @@
+defmodule Giulia.Knowledge.RouteBodyEdgesTest do
+  # Plug.Router compiles `get "/x" do ... end` into a generated function, so
+  # the body belongs to no function of the source. Invariant: what a route body
+  # calls has the router module as its caller, labelled {:calls, :route_body}.
+  use ExUnit.Case, async: true
+
+  alias Giulia.AST.Processor
+  alias Giulia.Knowledge.Builder
+  alias Giulia.Knowledge.Insights.Impact
+
+  @moduletag :tmp_dir
+
+  @store """
+  defmodule Rt.Store do
+    def all, do: []
+    def get(id), do: id
+    def get(id, opts), do: {id, opts}
+    def format(x), do: x
+    def unused, do: :ok
+  end
+  """
+
+  @helpers """
+  defmodule Rt.Helpers do
+    def send_json(conn, body), do: {conn, body}
+  end
+  """
+
+  defp graph(dir, sources) do
+    ast_data =
+      for {source, i} <- Enum.with_index(sources), into: %{} do
+        path = Path.join(dir, "source_#{i}.ex")
+        File.write!(path, source)
+        {:ok, data} = Processor.analyze_file(path)
+        {path, data}
+      end
+
+    Builder.build_graph(ast_data)
+  end
+
+  defp route_targets(graph, router) do
+    for %{v1: ^router, v2: to, label: {:calls, :route_body}} <- Graph.edges(graph),
+        do: to
+  end
+
+  test "calls, pipes, captures and local calls in a route body", %{tmp_dir: dir} do
+    router = """
+    defmodule Rt.Router do
+      use Plug.Router
+      alias Rt.Store, as: S
+
+      plug :match
+      plug :dispatch
+
+      get "/all" do
+        Enum.map(S.all(), &Rt.Store.format/1)
+      end
+
+      post "/one", do: conn |> id() |> Rt.Store.get(limit: 1)
+
+      match _ do
+        fallback(conn)
+      end
+
+      defp id(conn), do: conn
+      defp fallback(conn), do: conn
+    end
+    """
+
+    assert Enum.sort(route_targets(graph(dir, [@store, router]), "Rt.Router")) == [
+             "Rt.Router.fallback/1",
+             "Rt.Router.id/1",
+             "Rt.Store.all/0",
+             "Rt.Store.format/1",
+             "Rt.Store.get/2"
+           ]
+  end
+
+  test "a router that gets Plug.Router and its imports from a project module", %{tmp_dir: dir} do
+    base = """
+    defmodule Rt.Base do
+      defmacro __using__(_opts) do
+        quote do
+          use Plug.Router
+          import Rt.Helpers
+        end
+      end
+    end
+    """
+
+    router = """
+    defmodule Rt.Injected do
+      use Rt.Base
+
+      get "/one" do
+        send_json(conn, Rt.Store.get(1))
+      end
+    end
+    """
+
+    assert Enum.sort(route_targets(graph(dir, [@store, @helpers, base, router]), "Rt.Injected")) ==
+             ["Rt.Helpers.send_json/2", "Rt.Store.get/1"]
+  end
+
+  test "a router module used through an alias", %{tmp_dir: dir} do
+    base = """
+    defmodule Rt.Aliased do
+      defmacro __using__(_opts) do
+        quote do
+          use Plug.Router
+        end
+      end
+    end
+    """
+
+    routers = """
+    defmodule Rt.Short do
+      alias Rt.Aliased
+      use Aliased
+      get "/", do: Rt.Store.all()
+    end
+    """
+
+    renamed = """
+    defmodule Rt.Renamed do
+      alias Rt.Aliased, as: Web
+      use Web
+      get "/", do: Rt.Store.get(1)
+    end
+    """
+
+    graph = graph(dir, [@store, base, routers, renamed])
+    assert route_targets(graph, "Rt.Short") == ["Rt.Store.all/0"]
+    assert route_targets(graph, "Rt.Renamed") == ["Rt.Store.get/1"]
+  end
+
+  test "an alias inside a route body applies to that route", %{tmp_dir: dir} do
+    router = """
+    defmodule Rt.Scoped do
+      use Plug.Router
+
+      get "/all" do
+        alias Rt.Store
+        Store.all()
+      end
+    end
+    """
+
+    assert route_targets(graph(dir, [@store, router]), "Rt.Scoped") == ["Rt.Store.all/0"]
+  end
+
+  test "each router in a file is credited with its own routes", %{tmp_dir: dir} do
+    routers = """
+    defmodule Rt.One do
+      use Plug.Router
+      get "/", do: Rt.Store.all()
+    end
+
+    defmodule Rt.Two do
+      use Plug.Router
+      get "/", do: Rt.Store.get(1)
+    end
+    """
+
+    graph = graph(dir, [@store, routers])
+    assert route_targets(graph, "Rt.One") == ["Rt.Store.all/0"]
+    assert route_targets(graph, "Rt.Two") == ["Rt.Store.get/1"]
+  end
+
+  test "get/2 with a block in a module that is no router adds no edge", %{tmp_dir: dir} do
+    other = """
+    defmodule Rt.Dsl do
+      use Rt.SomethingElse
+
+      get "/all" do
+        Rt.Store.all()
+      end
+    end
+    """
+
+    assert route_targets(graph(dir, [@store, other]), "Rt.Dsl") == []
+  end
+
+  test "routes without a body and calls to unknown functions add no edge", %{tmp_dir: dir} do
+    router = """
+    defmodule Rt.Bodyless do
+      use Plug.Router
+      get "/a", to: Rt.Store
+      forward "/b", to: Rt.Store
+
+      get "/c" do
+      end
+
+      get "/d", do: Rt.Store.missing(conn)
+    end
+    """
+
+    assert route_targets(graph(dir, [@store, router]), "Rt.Bodyless") == []
+  end
+
+  test "pre_impact_check reports the router", %{tmp_dir: dir} do
+    router = """
+    defmodule Rt.Impact do
+      use Plug.Router
+      get "/", do: Rt.Store.all()
+    end
+    """
+
+    {:ok, result} =
+      Impact.pre_impact_check(graph(dir, [@store, router]), dir, %{
+        "action" => "remove_function",
+        "module" => "Rt.Store",
+        "target" => "all/0"
+      })
+
+    assert Enum.map(result.affected_callers, & &1.module) == ["Rt.Impact"]
+  end
+end

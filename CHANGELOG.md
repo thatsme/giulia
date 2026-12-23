@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — calls in Plug route bodies were missing (build 280)
+
+`Plug.Router` compiles `get "/x" do ... end` into a generated function, so
+the calls in a route body belonged to no function of the graph and had no
+edge. A function used only by routes looked uncalled to impact maps, call
+paths and `pre_impact_check`. The router module is now their caller, with
+the edge label `{:calls, :route_body}`. A module is a router through
+`use Plug.Router`, directly or through a project module whose `__using__`
+has it. On Giulia's own `lib/` this adds 135 edges from 8 routers, the same
+calls as in the compiled code. L3 stores function-to-function calls only,
+so these edges are not written there.
+
 ### Fixed — functions counted as module dependencies (build 279)
 
 A router points to its actions and a behaviour to its callbacks, and each of

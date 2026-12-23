@@ -18,6 +18,8 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   #   - xref writes a call whose module or function is a runtime value as
   #     `$M_EXPR` / `$F_EXPR`: no static graph can name its callee, so such
   #     pairs are counted, not compared
+  #   - Plug.Router compiles route bodies into `do_match/4`; in the graph their
+  #     caller is the router module, labelled :route_body
   #   - a compiler pair whose caller or callee has no graph vertex is listed
   #     separately: a missing vertex is a bug of its own
   #
@@ -121,7 +123,8 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
       for %{v1: from, v2: to, label: {:calls, via}} <- Graph.edges(graph),
           via != :xref,
           from != to,
-          function_vertex?(graph, from) and function_vertex?(graph, to),
+          function_vertex?(graph, from) or via == :route_body,
+          function_vertex?(graph, to),
           do: {{from, to}, via}
 
     {into_macro, compared} = Enum.split_with(calls, fn {{_, to}, _} -> to in macros end)
@@ -131,6 +134,10 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   end
 
   defp function_vertex?(graph, vertex), do: :function in Graph.vertex_labels(graph, vertex)
+
+  # A compiler caller is a function, or the module `caller/2` puts in its place.
+  defp caller_vertex?(graph, vertex),
+    do: function_vertex?(graph, vertex) or :module in Graph.vertex_labels(graph, vertex)
 
   defp compiler_edges(ebin, modules, graph) do
     {set, dropped, no_vertex} =
@@ -146,8 +153,11 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
         {:ok, from_mod, from_fun} <- [split_mfa(from)],
         {:ok, to_mod, to_fun} <- [split_mfa(to)],
         from_mod in modules and (to_mod in modules or dynamic?(to_mod)),
-        do: {"#{from_mod}.#{from_fun}", "#{to_mod}.#{to_fun}", {to_mod, from_fun, to_fun}}
+        do: {caller(from_mod, from_fun), "#{to_mod}.#{to_fun}", {to_mod, from_fun, to_fun}}
   end
+
+  defp caller(router, "do_match/4"), do: router
+  defp caller(module, fun), do: "#{module}.#{fun}"
 
   defp sort_pair({from, to, names}, {set, dropped, no_vertex}, graph) do
     case classify(from, to, names, graph) do
@@ -161,7 +171,7 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
 
   defp classify(from, to, names, graph) do
     case name_rule(names) do
-      nil -> vertex_check(function_vertex?(graph, from), function_vertex?(graph, to))
+      nil -> vertex_check(caller_vertex?(graph, from), function_vertex?(graph, to))
       reason -> reason
     end
   end

@@ -162,7 +162,8 @@ defmodule Giulia.Knowledge.Builder do
     # Conservative: only literal alias references are followed (no
     # alias-table resolution inside the `quote` body, no conditional
     # imports). False negatives over false positives.
-    graph = add_use_import_edges(graph, ast_data)
+    use_injections = build_use_injection_map(ast_data)
+    graph = add_use_import_edges(graph, ast_data, use_injections)
 
     # Pass 12: Supervision topology. Parses `Supervisor.start_link/2`,
     # `Supervisor.init/2` and `DynamicSupervisor.start_link/1,2` into
@@ -190,7 +191,14 @@ defmodule Giulia.Knowledge.Builder do
     # already minted keeps that pass's labels and is invisible to any
     # label-based query. Graph edges are for graph-shaped consumers; the tree
     # comes from `Supervision.tree_from_declarations/1`.
-    add_supervision_edges(graph, ast_data)
+    #
+    # Pass 13: Route-body edges. `Plug.Router` compiles `get "/x" do ... end`
+    # into a generated function, so the calls in a route body belong to no
+    # function of the source. The router module is their caller, as in Pass 9,
+    # with the label `{:calls, :route_body}`.
+    graph
+    |> add_supervision_edges(ast_data)
+    |> add_route_body_edges(ast_data, all_modules, use_injections)
   end
 
   # ============================================================================
@@ -569,7 +577,7 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   # ----------------------------------------------------------------------------
-  # Lexical scope walk (Passes 4, 10, 11)
+  # Lexical scope walk (Passes 4, 10, 11, 13)
   # ----------------------------------------------------------------------------
 
   # Visits every def/defp with the alias/import/use scope in effect for it.
@@ -578,24 +586,29 @@ defmodule Giulia.Knowledge.Builder do
   # bodies and `quote` blocks — applies to the rest of that module and to
   # modules nested after it. `fun.(acc, %{module, name, arity, body, scope})`
   # folds over the defs; `scope` is `%{module, aliases, imports, uses}`.
-  defp reduce_defs_with_scope(ast, fallback_module, acc, fun) do
+  defp reduce_defs_with_scope(ast, fallback_module, acc, fun),
+    do: reduce_with_scope(ast, fallback_module, acc, fn node, _scope -> def_visits(node) end, fun)
+
+  # The same walk over the nodes `visits` picks: `visits.(node, scope)`
+  # returns the `{name, arity, body}` visits of a node.
+  defp reduce_with_scope(ast, fallback_module, acc, visits, fun) do
     root = LexicalScope.new()
 
     {_ast, {acc, _frames, _fn_depth, _quote_depth}} =
       Macro.traverse(
         ast,
         {acc, [root], 0, 0},
-        fn node, state -> scope_pre(node, state, fallback_module, fun) end,
+        fn node, state -> scope_pre(node, state, fallback_module, visits, fun) end,
         &scope_post/2
       )
 
     acc
   end
 
-  defp scope_pre({:quote, _, _} = node, {acc, frames, fn_depth, quote_depth}, _fallback, _fun),
+  defp scope_pre({:quote, _, _} = node, {acc, frames, fn_depth, quote_depth}, _, _, _),
     do: {node, {acc, frames, fn_depth, quote_depth + 1}}
 
-  defp scope_pre(node, {acc, [frame | _] = frames, fn_depth, quote_depth}, fallback, fun) do
+  defp scope_pre(node, {acc, [frame | _] = frames, fn_depth, quote_depth}, fallback, visits, fun) do
     case def_module_local_name(node) do
       {:ok, local_name} ->
         name = if frame.module, do: "#{frame.module}.#{local_name}", else: local_name
@@ -604,7 +617,7 @@ defmodule Giulia.Knowledge.Builder do
       :skip ->
         acc =
           node
-          |> def_visits()
+          |> visits.(frame)
           |> Enum.reduce(acc, fn {func_name, arity, body}, a ->
             fun.(a, %{
               module: frame.module || fallback,
@@ -1914,17 +1927,15 @@ defmodule Giulia.Knowledge.Builder do
   # Pass 11: Use-injected import edges
   # ============================================================================
 
-  defp add_use_import_edges(graph, ast_data) do
-    # Step 1: build %{module => [imported_module, ...]} from each module's
-    # `defmacro __using__/1` body, credited to the module that defines it.
-    use_injections = build_use_injection_map(ast_data)
-
-    if map_size(use_injections) == 0 do
+  # `use_injections` holds what each module's `defmacro __using__/1` body
+  # imports and uses, credited to the module that defines it.
+  defp add_use_import_edges(graph, ast_data, use_injections) do
+    if modules_injecting(use_injections, &match?({:import, _}, &1)) == [] do
       graph
     else
-      # Step 2: for each def, the effective extra imports are the
-      # injections of every `use X` in its module's lexical scope; walk the
-      # body for unqualified calls that resolve through them.
+      # For each def, the effective extra imports are the injections of
+      # every `use X` in its module's lexical scope; walk the body for
+      # unqualified calls that resolve through them.
       Enum.reduce(ast_data, graph, fn {path, data}, g ->
         with true <- Enum.any?(data[:imports] || [], &(&1.type == :use)),
              {:ok, ast} <- parse_file_ast(path) do
@@ -1936,13 +1947,14 @@ defmodule Giulia.Knowledge.Builder do
     end
   end
 
-  # Walk every project module's `defmacro __using__/1` body for top-level
-  # `import N` directives. Returns `%{using_module => [imported, ...]}`.
+  # Walk every project module's `defmacro __using__/1` body for `import N`
+  # and `use N` directives. Returns
+  # `%{using_module => [{:import | :use, N}, ...]}`.
   defp build_use_injection_map(ast_data) do
     Enum.reduce(ast_data, %{}, fn {path, data}, acc ->
       case parse_file_ast(path) do
         {:ok, ast} ->
-          Map.merge(acc, scan_using_imports(ast, first_module_name(data)), fn _k, a, b ->
+          Map.merge(acc, scan_using_directives(ast, first_module_name(data)), fn _k, a, b ->
             Enum.uniq(a ++ b)
           end)
 
@@ -1952,12 +1964,20 @@ defmodule Giulia.Knowledge.Builder do
     end)
   end
 
-  # Extract import directives nested inside `defmacro __using__(_) do quote
+  defp modules_injecting(use_injections, fun),
+    do: for({module, directives} <- use_injections, Enum.any?(directives, fun), do: module)
+
+  # What the modules in `uses` inject with directive `kind`.
+  defp injected(use_injections, uses, kind) do
+    Enum.uniq(for used <- uses, {^kind, name} <- Map.get(use_injections, used, []), do: name)
+  end
+
+  # Extract import and use directives nested inside `defmacro __using__(_) do quote
   # do ... end end`, keyed by the enclosing module. Only literal aliases and
   # `__MODULE__` are resolved; anything more elaborate (alias-table lookup,
   # conditional imports, nested quotes) is skipped — false negatives over
   # false positives.
-  defp scan_using_imports(ast, fallback_module) do
+  defp scan_using_directives(ast, fallback_module) do
     {_ast, {found, _stack}} =
       Macro.traverse(
         ast,
@@ -1969,8 +1989,8 @@ defmodule Giulia.Knowledge.Builder do
 
             {:skip, {:defmacro, _, [{:__using__, _, _args}, body]}} ->
               module = List.first(stack) || fallback_module
-              imports = collect_imports_in_using_body(body, module)
-              {node, {Map.update(found, module, imports, &(&1 ++ imports)), stack}}
+              directives = collect_directives_in_using_body(body, module)
+              {node, {Map.update(found, module, directives, &(&1 ++ directives)), stack}}
 
             _ ->
               {node, {found, stack}}
@@ -1985,17 +2005,17 @@ defmodule Giulia.Knowledge.Builder do
       )
 
     found
-    |> Enum.map(fn {module, imports} -> {module, Enum.uniq(imports)} end)
-    |> Enum.reject(fn {_module, imports} -> imports == [] end)
+    |> Enum.map(fn {module, directives} -> {module, Enum.uniq(directives)} end)
+    |> Enum.reject(fn {_module, directives} -> directives == [] end)
     |> Map.new()
   end
 
-  defp collect_imports_in_using_body(body, current_module) do
-    {_body, imports} =
+  defp collect_directives_in_using_body(body, current_module) do
+    {_body, directives} =
       Macro.prewalk(body, [], fn
-        {:import, _, [mod_term | _opts]} = node, acc ->
+        {kind, _, [mod_term | _opts]} = node, acc when kind in [:import, :use] ->
           case import_alias_name(mod_term, current_module) do
-            {:ok, name} -> {node, [name | acc]}
+            {:ok, name} -> {node, [{kind, name} | acc]}
             :skip -> {node, acc}
           end
 
@@ -2003,7 +2023,7 @@ defmodule Giulia.Knowledge.Builder do
           {other, acc}
       end)
 
-    imports
+    directives
   end
 
   defp import_alias_name({:__MODULE__, _, _}, current_module), do: {:ok, current_module}
@@ -2017,10 +2037,7 @@ defmodule Giulia.Knowledge.Builder do
   defp emit_use_import_edges(graph, ast, fallback_caller, use_injections) do
     edge_acc =
       reduce_defs_with_scope(ast, fallback_caller, [], fn edges, d ->
-        extra_imports =
-          d.scope.uses
-          |> Enum.flat_map(&Map.get(use_injections, &1, []))
-          |> Enum.uniq()
+        extra_imports = injected(use_injections, d.scope.uses, :import)
 
         if extra_imports == [] do
           edges
@@ -2157,4 +2174,82 @@ defmodule Giulia.Knowledge.Builder do
       Graph.add_vertex(graph, key, label)
     end
   end
+
+  # ============================================================================
+  # Pass 13: Route-body edges
+  # ============================================================================
+
+  @route_macros [:get, :post, :put, :patch, :delete, :head, :options, :match]
+
+  defp add_route_body_edges(graph, ast_data, all_modules, use_injections) do
+    providers = ["Plug.Router" | modules_injecting(use_injections, &(&1 == {:use, "Plug.Router"}))]
+    names = MapSet.new(providers, &last_segment/1)
+
+    Enum.reduce(ast_data, graph, fn {path, data}, g ->
+      with true <- may_use?(data[:imports] || [], names),
+           {:ok, ast} <- parse_file_ast(path) do
+        calls = route_body_calls(ast, first_module_name(data), g, all_modules, use_injections)
+        Graph.add_edges(g, calls)
+      else
+        _ -> g
+      end
+    end)
+  end
+
+  # Whether a file can `use` a module whose last segment is in `names`, so
+  # that only those files are parsed. The extracted names are as written: an
+  # `alias ..., as: W` of such a module admits `use W`.
+  defp may_use?(directives, names) do
+    renamed = for %{as: as, module: module} <- directives, last_segment(module) in names, do: as
+
+    Enum.any?(directives, fn d ->
+      d.type == :use and (last_segment(d.module) in names or d.module in renamed)
+    end)
+  end
+
+  defp last_segment(module), do: module |> String.split(".") |> List.last()
+
+  # An edge from the router module to each function a route body calls or
+  # references. The body resolves names as a function body does in Passes 4,
+  # 10 and 11.
+  defp route_body_calls(ast, fallback_module, graph, all_modules, use_injections) do
+    ast
+    |> reduce_with_scope(fallback_module, [], &route_visits(&1, &2, use_injections), fn acc, d ->
+      scope = LexicalScope.with_body_directives(d.scope, d.body)
+      calls = extract_calls_from_body(d.body, d.module, scope, all_modules)
+      refs = extract_references_from_body(d.body, d.module, scope.aliases)
+      imports = injected(use_injections, scope.uses, :import)
+      imported = collect_unqualified_call_edges(d.body, d.module, imports, graph)
+      targets = Map.keys(calls) ++ Map.keys(refs) ++ Enum.map(imported, &elem(&1, 1))
+
+      Enum.map(targets, &{d.module, &1}) ++ acc
+    end)
+    |> Enum.uniq()
+    |> Enum.filter(fn {router, target} ->
+      Graph.has_vertex?(graph, router) and Graph.has_vertex?(graph, target)
+    end)
+    |> Enum.map(fn {router, target} -> {router, target, label: {:calls, :route_body}} end)
+  end
+
+  defp route_visits({name, _, [_ | _] = args}, scope, use_injections)
+       when name in @route_macros do
+    body = List.last(args)
+
+    if do_block?(body) and plug_router?(scope.uses, use_injections),
+      do: [{name, length(args), body}],
+      else: []
+  end
+
+  defp route_visits(_node, _scope, _use_injections), do: []
+
+  defp do_block?(body), do: is_list(body) and Enum.any?(body, &do_entry?/1)
+
+  defp do_entry?({:do, _body}), do: true
+  defp do_entry?({{:__block__, _, [:do]}, _body}), do: true
+  defp do_entry?(_other), do: false
+
+  # A module is a router through `use Plug.Router`, or through a project
+  # module whose `__using__` has it.
+  defp plug_router?(uses, use_injections),
+    do: "Plug.Router" in uses or "Plug.Router" in injected(use_injections, uses, :use)
 end
