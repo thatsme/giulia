@@ -2,7 +2,7 @@ defmodule Giulia.Storage.Arcade.Client do
   @moduledoc """
   HTTP client for ArcadeDB REST API.
 
-  L2 storage — persistence, history, consolidation queries.
+  L3 storage — graph snapshots per build.
   Not on the hot path. ETS + libgraph remain L1 for real-time queries.
 
   All writes are scoped by `project` (path string) so multiple projects
@@ -76,7 +76,6 @@ defmodule Giulia.Storage.Arcade.Client do
       "CREATE VERTEX TYPE Module IF NOT EXISTS",
       "CREATE VERTEX TYPE Function IF NOT EXISTS",
       "CREATE VERTEX TYPE File IF NOT EXISTS",
-      "CREATE VERTEX TYPE Insight IF NOT EXISTS",
       "CREATE EDGE TYPE DEPENDS_ON IF NOT EXISTS",
       "CREATE EDGE TYPE CALLS IF NOT EXISTS",
       "CREATE EDGE TYPE DEFINED_IN IF NOT EXISTS"
@@ -103,18 +102,6 @@ defmodule Giulia.Storage.Arcade.Client do
          "complexity INTEGER"
        ]},
       {"File", ["name STRING", "project STRING", "build_id INTEGER", "indexed_at DATETIME"]},
-      {"Insight",
-       [
-         "type STRING",
-         "module STRING",
-         "project STRING",
-         "build_id INTEGER",
-         "severity STRING",
-         "trend STRING",
-         "detected_at DATETIME",
-         "build_range_start INTEGER",
-         "build_range_end INTEGER"
-       ]},
       {"DEPENDS_ON", ["project STRING", "build_id INTEGER"]},
       {"CALLS", ["project STRING", "build_id INTEGER"]},
       {"DEFINED_IN", ["project STRING", "build_id INTEGER"]}
@@ -124,8 +111,7 @@ defmodule Giulia.Storage.Arcade.Client do
     indexes = [
       "CREATE INDEX IF NOT EXISTS ON Module (project, name) UNIQUE",
       "CREATE INDEX IF NOT EXISTS ON Function (project, name) UNIQUE",
-      "CREATE INDEX IF NOT EXISTS ON File (project, name) UNIQUE",
-      "CREATE INDEX IF NOT EXISTS ON Insight (project, type, module) UNIQUE"
+      "CREATE INDEX IF NOT EXISTS ON File (project, name) UNIQUE"
     ]
 
     with :ok <- run_statements(types),
@@ -207,110 +193,6 @@ defmodule Giulia.Storage.Arcade.Client do
       UPSERT WHERE project = :project AND name = :name
       """,
       %{project: project, name: name, build_id: build_id, complexity: complexity}
-    )
-  end
-
-  @doc "Upsert an Insight vertex. Idempotent per (project, type, module)."
-  @spec upsert_insight(
-          String.t(),
-          String.t(),
-          String.t(),
-          String.t(),
-          integer(),
-          String.t(),
-          integer(),
-          integer()
-        ) ::
-          {:ok, term()} | {:error, term()}
-  def upsert_insight(
-        project,
-        type,
-        module,
-        severity,
-        build_id,
-        trend,
-        build_range_start,
-        build_range_end
-      ) do
-    command(
-      """
-      UPDATE Insight SET build_id = :build_id, severity = :severity, trend = :trend,
-        build_range_start = :brs, build_range_end = :bre, detected_at = sysdate()
-      UPSERT WHERE project = :project AND type = :type AND module = :module
-      """,
-      %{
-        project: project,
-        type: type,
-        module: module,
-        severity: severity,
-        build_id: build_id,
-        trend: trend,
-        brs: build_range_start,
-        bre: build_range_end
-      }
-    )
-  end
-
-  @doc "List insights for a project, optionally filtered by build_id."
-  @spec list_insights(String.t(), integer() | nil) :: {:ok, list()} | {:error, term()}
-  def list_insights(project, build_id \\ nil) do
-    if build_id do
-      query("SELECT FROM Insight WHERE project = :p AND build_id = :b", "sql", %{
-        p: project,
-        b: build_id
-      })
-    else
-      query("SELECT FROM Insight WHERE project = :p", "sql", %{p: project})
-    end
-  end
-
-  @doc "Return modules ranked by hotspot score for a given build."
-  @spec hotspots(String.t(), integer(), non_neg_integer()) :: {:ok, list()} | {:error, term()}
-  def hotspots(project, build_id, limit \\ 10) do
-    query(
-      """
-        SELECT name, complexity_score, dep_in, dep_out, function_count,
-          (complexity_score + dep_in + dep_out) AS hotspot_score
-        FROM Module
-        WHERE project = :p AND build_id = :b
-          AND (complexity_score > 0 OR dep_in > 0 OR dep_out > 0)
-        ORDER BY hotspot_score DESC
-        LIMIT #{limit}
-      """,
-      "sql",
-      %{p: project, b: build_id}
-    )
-  end
-
-  @doc "Return complexity history across builds for a project."
-  @spec complexity_history(String.t(), non_neg_integer()) :: {:ok, list()} | {:error, term()}
-  def complexity_history(project, limit \\ 10) do
-    query(
-      """
-        SELECT name, build_id, complexity_score
-        FROM Module
-        WHERE project = :p AND complexity_score > 0
-        ORDER BY name, build_id
-        LIMIT #{limit * 50}
-      """,
-      "sql",
-      %{p: project}
-    )
-  end
-
-  @doc "Return coupling history across builds for a project."
-  @spec coupling_history(String.t(), non_neg_integer()) :: {:ok, list()} | {:error, term()}
-  def coupling_history(project, limit \\ 10) do
-    query(
-      """
-        SELECT name, build_id, dep_in, dep_out
-        FROM Module
-        WHERE project = :p AND (dep_in > 0 OR dep_out > 0)
-        ORDER BY name, build_id
-        LIMIT #{limit * 50}
-      """,
-      "sql",
-      %{p: project}
     )
   end
 

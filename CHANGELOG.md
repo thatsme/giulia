@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Removed — ArcadeDB trend analyses that never ran (build 288)
+
+Complexity drift, coupling drift and hotspot detection over the ArcadeDB
+history were documented as part of the Consolidator, but nothing called them,
+and the history keeps one row per module, so there were no past scores to
+compare. The analyses, their queries and the `Insight` vertex type are
+removed; an existing database keeps its empty `Insight` type. Pruning of old
+builds and its `arcade_history_builds` setting (minimum 3) are unchanged.
+
 ### Fixed — functions injected by `use` had no call edges (build 287)
 
 A `def` in the quote of a project's `defmacro __using__` is compiled into

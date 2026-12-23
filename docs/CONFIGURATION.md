@@ -392,7 +392,7 @@ Number of historical builds to retain in ArcadeDB before pruning by `Giulia.Stor
 |---|---|
 | Default | `10` |
 | Minimum | Clamped to `3` even if config sets it lower |
-| Why ≥3 | Drift / coupling / hotspot detectors require ≥3 builds of history per module to detect monotonic trends |
+| Why ≥3 | The previous builds stay available for comparison |
 | Effect on `verify_l3` | Without retention, `count_parity.status == "l3_exceeds_l1"` accumulates forever as scans repeat. With `N=10`, count_parity remains `match` regardless of how many prior builds exist |
 | Effect on disk | Each retained build keeps its CALLS edge set in ArcadeDB; on a 1500-edge project with N=10, that's ~15k edges |
 

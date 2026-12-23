@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 287 · v0.4.0 · 2026-12-23
+> **Document version**: Build 288 · v0.4.0 · 2026-12-23
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -36,7 +36,7 @@ memory across invocations.
 
 The daemon holds per-project state in ETS tables, a libgraph-based property graph,
 CubDB persistence for warm restarts, and an optional ArcadeDB connection for
-cross-build historical analysis.
+the graph history across builds.
 
 
 ## 2. Two-Node Model
@@ -121,7 +121,7 @@ Giulia.Supervisor (:one_for_one)
 |   |-- Persistence.WarmRestore (boot-time L2→L1 restore, non-blocking)
 |   |-- Context.LiveReindex (polls active projects, requests refreshes; owns its ETS table)
 |   |-- Storage.Arcade.Indexer (L3 graph sync on {:graph_ready}; not on the monitor)
-|   +-- Storage.Arcade.Consolidator (periodic cross-build analysis; not on the monitor)
+|   +-- Storage.Arcade.Consolidator (periodic pruning of old builds; not on the monitor)
 |
 |-- TIER 2: Heavy (skipped when GIULIA_ROLE=monitor)
 |   |-- Intelligence.EmbeddingServing (Bumblebee + all-MiniLM-L6-v2)
@@ -285,9 +285,9 @@ On-disk key-value store for surviving restarts without re-scanning.
   invalidation contract and the operator workflow for tuning each config
   surface.
 
-### L3 -- ArcadeDB (history, consolidation)
+### L3 -- ArcadeDB (history)
 
-External multi-model graph database for cross-build analysis. Not on the hot path.
+External multi-model graph database for the graph history across builds. Not on the hot path.
 
 - **Deployment**: Standalone container on port 2480. Not managed by the Giulia
   docker-compose file, which documents the `docker run` command
@@ -303,7 +303,7 @@ External multi-model graph database for cross-build analysis. Not on the hot pat
   (`Giulia.Storage.Arcade.Client`) supports all three.
 
 - **Schema**:
-  - Vertex types: `Module`, `Function`, `File`, `Insight`
+  - Vertex types: `Module`, `Function`, `File`
   - Edge types: `DEPENDS_ON`, `CALLS`, `DEFINED_IN`
   - All records carry `project`, `build_id`, and `indexed_at` fields
   - Composite unique indexes on `(project, name)` per vertex type
@@ -316,16 +316,18 @@ External multi-model graph database for cross-build analysis. Not on the hot pat
 - **Consolidator**: `Giulia.Storage.Arcade.Consolidator` runs on a 30-minute
   schedule (or on-demand via `POST /api/index/compact` with `"include": "arcade"`
   in the JSON body).
-  Until v0.3.7 this was a Build-137 skeleton — the timer fired but did
-  nothing; v0.3.7 wired it to real pruning (`prune_old_builds/2`) and
-  three cross-build analyses: `complexity_drift`, `coupling_drift`
-  (fan-in/fan-out), and `hotspot` detection. Retention window controlled
-  by `arcade_history_builds` in `priv/config/scan_defaults.json` (default
-  `10`, clamped ≥3 — drift / coupling / hotspot detectors require ≥3
-  builds of history). Analysis results stored as `Insight` vertices.
+  It deletes the `CALLS` and `DEPENDS_ON` edges of builds older than the
+  retention window (`prune_old_builds/2`), set by `arcade_history_builds` in
+  `priv/config/scan_defaults.json` (default `10`, clamped ≥3).
+
+- **What the history holds**: edges are kept per build. `Module` and
+  `Function` rows are unique on `(project, name)` and hold the values of the
+  latest snapshot only, so there is no history of complexity or coupling
+  scores. `build_id` is the daemon's build number, not a version of the
+  analysed project. No analysis runs on the history.
 
 - **Purpose**: ETS + libgraph stays L1 for real-time queries. ArcadeDB is for
-  history -- trend analysis, regression detection, cross-build comparisons. Typical
+  the graph edges of past builds. Typical
   warm query latency is ~100ms, acceptable for L2/L3 but not the hot path.
 
 ## 5. Configuration Surface
@@ -1463,6 +1465,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 288 (unreleased after v0.4.0) | 2026-12-23 | L3: the complexity-drift, coupling-drift and hotspot analyses, described here but never run, are removed with the `Insight` type. The section states what the history holds. |
 | Build 287 (unreleased after v0.4.0) | 2026-12-23 | Pass 14: functions injected by a project `__using__` get their call edges from the using module (`:injected_def`). |
 | Build 286 (unreleased after v0.4.0) | 2026-12-23 | Passes 9 and 13: plugs named in routes (`to: Mod`, `forward`) get edges from the router. |
 | Build 285 (unreleased after v0.4.0) | 2026-12-23 | Cognitive complexity counts nested blocks and all clauses of a function; cache schema version 12. |

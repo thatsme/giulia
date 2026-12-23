@@ -22,7 +22,7 @@ defmodule Giulia.Storage.Arcade.ConsolidatorPruneTest do
   alias Giulia.Storage.Arcade.Consolidator
 
   describe "prune_old_builds/2 — input contracts" do
-    test "rejects retention < 3 (drift detection needs >=3 builds)" do
+    test "rejects retention < 3" do
       assert_raise FunctionClauseError, fn ->
         Consolidator.prune_old_builds("/projects/example", 2)
       end
@@ -57,11 +57,8 @@ defmodule Giulia.Storage.Arcade.ConsolidatorPruneTest do
 
   describe "ScanConfig.arcade_history_builds/0 — retention default + clamp" do
     test "returns at least 3 even if config says lower" do
-      # ScanConfig clamps any value < 3 to 3 because the Consolidator's
-      # drift detectors (complexity_history, coupling_history) need
-      # length(scores) >= 3 to detect monotonic trends. A user who
-      # configures retention=1 in scan_defaults.json would otherwise
-      # silently break drift detection.
+      # prune_old_builds/2 rejects a retention below 3, so an unclamped 1 in
+      # scan_defaults.json would crash the Consolidator on every cycle.
       assert Giulia.Context.ScanConfig.arcade_history_builds() >= 3
     end
   end

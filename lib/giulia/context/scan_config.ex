@@ -264,10 +264,9 @@ defmodule Giulia.Context.ScanConfig do
   Number of historical builds to retain in ArcadeDB before pruning by
   `Giulia.Storage.Arcade.Consolidator`.
 
-  Values below 3 are clamped to 3 because the Consolidator's drift /
-  coupling / hotspot detectors require at least three builds of history
-  per module to detect monotonic trends. Falls back to 10 if the
-  config key is missing or malformed.
+  Values below 3 are clamped to 3, so the previous builds stay available
+  for comparison. Falls back to 10 if the config key is missing or
+  malformed.
   """
   @spec arcade_history_builds() :: pos_integer()
   def arcade_history_builds do

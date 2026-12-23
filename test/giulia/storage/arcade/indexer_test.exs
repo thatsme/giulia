@@ -63,7 +63,10 @@ defmodule Giulia.Storage.Arcade.IndexerTest do
 
       {:ok, _} = Indexer.snapshot(project, 138)
 
-      {:ok, modules} = Client.hotspots(project, 138)
+      {:ok, modules} =
+        Client.query("SELECT FROM Module WHERE project = :p AND build_id = 138", "sql", %{
+          p: project
+        })
 
       assert %{"complexity_score" => 1, "function_count" => 2, "dep_out" => dep_out} =
                Enum.find(modules, &(&1["name"] == "Snap.Subject"))

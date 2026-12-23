@@ -1,28 +1,13 @@
 defmodule Giulia.Storage.Arcade.Consolidator do
   @moduledoc """
-  Periodic consolidation of ArcadeDB graph history.
+  Periodic pruning of the ArcadeDB graph history.
 
-  Runs on a schedule (default: every 30 minutes) and after each indexing pass.
-  Analyzes cross-build data to surface insights:
-
-  - Complexity drift — modules with monotonically increasing complexity
-  - Coupling drift — modules gaining dependency edges across builds
-  - Hotspot detection — high complexity AND high coupling in current build
-
-  Insights are written back to ArcadeDB as first-class graph data,
-  queryable by Claude Code like any other vertex.
-
-  Build 137: skeleton only — schedule ticking, empty consolidation logic.
-  Build 138+: consolidation queries.
-
-  Build 159+: retention pruning. Each scan re-snapshots the current
-  build's CALLS / DEPENDS_ON edges into ArcadeDB; prior builds' edges
-  accumulate forever because `Client.delete_edges_for_build/3` is
-  build-id-scoped (it only purges duplicates of the same snapshot).
-  Without pruning, `verify_l3.count_parity.status == "l3_exceeds_l1"`
-  reliably even on a healthy system. The Consolidator now drops edges
-  older than the configured retention window
-  (`ScanConfig.arcade_history_builds/0`, default 10) on each cycle.
+  Each scan snapshots the current build's CALLS / DEPENDS_ON edges into
+  ArcadeDB, and `Client.delete_edges_for_build/3` only replaces the edges of
+  that same build. Every 30 minutes this process deletes, for each project,
+  the edges older than the retention window
+  (`ScanConfig.arcade_history_builds/0`, default 10 builds), so the history
+  does not grow without limit.
   """
 
   use GenServer
@@ -106,118 +91,6 @@ defmodule Giulia.Storage.Arcade.Consolidator do
   end
 
   # ---------------------------------------------------------------------------
-  # Pure functions (testable without GenServer)
-  # ---------------------------------------------------------------------------
-
-  @doc "Returns true if the list has 2+ elements and each is strictly greater than the previous."
-  @spec monotonically_increasing?(list(number())) :: boolean()
-  def monotonically_increasing?([]), do: false
-  def monotonically_increasing?([_]), do: false
-  def monotonically_increasing?([a, b]) when b > a, do: true
-  def monotonically_increasing?([_, _]), do: false
-
-  def monotonically_increasing?([a, b | rest]) when b > a do
-    monotonically_increasing?([b | rest])
-  end
-
-  def monotonically_increasing?(_), do: false
-
-  @doc "Classify complexity severity based on score thresholds."
-  @spec classify_complexity_severity(number()) :: String.t()
-  def classify_complexity_severity(score) when score >= 50, do: "high"
-  def classify_complexity_severity(score) when score >= 20, do: "medium"
-  def classify_complexity_severity(_score), do: "low"
-
-  @doc "Classify coupling severity based on score thresholds."
-  @spec classify_coupling_severity(number()) :: String.t()
-  def classify_coupling_severity(score) when score >= 10, do: "high"
-  def classify_coupling_severity(score) when score >= 5, do: "medium"
-  def classify_coupling_severity(_score), do: "low"
-
-  @doc "Classify hotspot severity based on score thresholds."
-  @spec classify_hotspot_severity(number()) :: String.t()
-  def classify_hotspot_severity(score) when score >= 40, do: "high"
-  def classify_hotspot_severity(score) when score >= 20, do: "medium"
-  def classify_hotspot_severity(_score), do: "low"
-
-  @doc "Group rows by module name, sorted by build_id within each group."
-  @spec group_by_module(list(map())) :: list({String.t(), list(map())})
-  def group_by_module([]), do: []
-
-  def group_by_module(rows) do
-    rows
-    |> Enum.group_by(& &1["name"])
-    |> Enum.map(fn {name, builds} ->
-      {name, Enum.sort_by(builds, & &1["build_id"])}
-    end)
-  end
-
-  @doc "Detect modules with monotonically increasing complexity across builds."
-  @spec detect_complexity_drift(String.t(), integer()) :: list(map())
-  def detect_complexity_drift(project, _build_id) do
-    case Client.complexity_history(project) do
-      {:ok, rows} when is_list(rows) and rows != [] ->
-        rows
-        |> group_by_module()
-        |> Enum.filter(fn {_name, builds} ->
-          scores = Enum.map(builds, & &1["complexity_score"])
-          length(scores) >= 3 and monotonically_increasing?(scores)
-        end)
-        |> Enum.map(fn {name, builds} ->
-          scores = Enum.map(builds, & &1["complexity_score"])
-
-          %{
-            module: name,
-            trend: scores,
-            severity: classify_complexity_severity(List.last(scores))
-          }
-        end)
-
-      _ ->
-        []
-    end
-  end
-
-  @doc "Detect modules with monotonically increasing coupling across builds."
-  @spec detect_coupling_drift(String.t(), integer()) :: list(map())
-  def detect_coupling_drift(project, _build_id) do
-    case Client.coupling_history(project) do
-      {:ok, rows} when is_list(rows) and rows != [] ->
-        rows
-        |> group_by_module()
-        |> Enum.filter(fn {_name, builds} ->
-          fan_in = Enum.map(builds, & &1["dep_in"])
-          fan_out = Enum.map(builds, & &1["dep_out"])
-
-          (length(fan_in) >= 3 and monotonically_increasing?(fan_in)) or
-            (length(fan_out) >= 3 and monotonically_increasing?(fan_out))
-        end)
-        |> Enum.map(fn {name, builds} ->
-          fan_in = Enum.map(builds, & &1["dep_in"])
-          %{module: name, trend: fan_in, severity: classify_coupling_severity(List.last(fan_in))}
-        end)
-
-      _ ->
-        []
-    end
-  end
-
-  @doc "Detect hotspot modules in the current build (high complexity + high coupling)."
-  @spec detect_hotspots(String.t(), integer()) :: list(map())
-  def detect_hotspots(project, build_id) do
-    case Client.hotspots(project, build_id, 20) do
-      {:ok, rows} when is_list(rows) ->
-        Enum.map(rows, fn row ->
-          score = row["hotspot_score"] || 0
-          %{module: row["name"], score: score, severity: classify_hotspot_severity(score)}
-        end)
-
-      _ ->
-        []
-    end
-  end
-
-  # ---------------------------------------------------------------------------
   # Consolidation logic
   # ---------------------------------------------------------------------------
 
@@ -266,8 +139,7 @@ defmodule Giulia.Storage.Arcade.Consolidator do
   `build_id` is older than the most recent `retention` builds.
 
   Behavior:
-    * `retention` < 3 is rejected (caller's responsibility — drift
-      detection needs at least 3 builds of history).
+    * `retention` < 3 is rejected: at least 3 builds are always kept.
     * If the project has fewer builds than the retention window,
       nothing is pruned.
     * The cutoff is `keep_from = Nth-newest build_id`; the SQL

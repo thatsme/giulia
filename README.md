@@ -34,7 +34,7 @@ Connect to any running BEAM node via distributed Erlang. Inspect memory, top pro
 ### Persistent Intelligence
 
 - **CubDB warm starts (L2)**: AST entries, property graph, metric caches, and embeddings survive restarts. Files changed since they were cached (modification time, then content hash) are re-scanned incrementally; a Merkle tree over the cache backs integrity verification.
-- **ArcadeDB (L3)**: Multi-model graph database for cross-build history, consolidation queries, complexity drift detection, and coupling trend analysis.
+- **ArcadeDB (L3)**: Multi-model graph database holding a snapshot of the graph per daemon build, pruned to a retention window.
 
 ### External Tool Enrichment
 
@@ -131,9 +131,7 @@ LLM client / scripts
          | (L3)      |
          | :2480     |
          | History,  |
-         | trends,   |
-         | cross-    |
-         | build     |
+         | per build |
          +-----------+
 ```
 
