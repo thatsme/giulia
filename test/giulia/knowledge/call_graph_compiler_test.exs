@@ -20,19 +20,22 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   #     pairs are counted, not compared
   #   - Plug.Router compiles route bodies into `do_match/4`; in the graph their
   #     caller is the router module, labelled :route_body
-  #   - a compiler pair whose caller or callee has no graph vertex is listed
-  #     separately: a missing vertex is a bug of its own
+  #   - a function that a library's macro generated (`use Plug.Router` makes
+  #     match/2) is not in the source and has no graph vertex. The .beam names
+  #     the macro's module in each definition's `context`. A pair is counted,
+  #     not compared, when its callee and any end without a vertex came from a
+  #     library that way
+  #   - any other pair with an end that has no graph vertex is a difference:
+  #     the graph misses a function, or the caller of one
   #
-  # Differences that are right are listed as exact pairs with a reason. An
-  # entry that no longer matches a difference fails the test.
+  # Differences that are right, and known gaps of the graph, are listed as
+  # exact pairs with a reason. An entry that no longer matches a difference
+  # fails the test.
   use ExUnit.Case, async: false
 
   alias Giulia.AST.Processor
   alias Giulia.Knowledge.Builder
 
-  # Excluded by default (test_helper.exs) until every difference is fixed or
-  # listed; run with `--include call_graph_compiler`.
-  @moduletag :call_graph_compiler
   @moduletag timeout: 600_000
 
   @fixture_dir Path.expand("../../fixtures/call_graph", __DIR__)
@@ -50,9 +53,36 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
                          "behaviour_info/1"
                        ])
 
-  # {:compiler_only | :giulia_only, caller, callee, reason}
+  @mfa_tuple "the MFA tuple of a child spec: a reference, not a call in the code"
+  @function_plug "known gap: `plug :name` calls the module's own name/2"
+  @injected_def "known gap: a def in the quote of a project's __using__ (SkillRouter)"
+
+  # {:compiler_only | :giulia_only | :no_vertex, caller, callee, reason}
   @fixture_exceptions []
-  @lib_exceptions []
+  @lib_exceptions [
+    {:giulia_only, "Giulia.Intelligence.EmbeddingServing.child_spec/1",
+     "Giulia.Intelligence.EmbeddingServing.start_link/1", @mfa_tuple},
+    {:no_vertex, "Giulia.Daemon.Endpoint.plug_builder_call/2",
+     "Giulia.Daemon.Endpoint.index_freshness_header/2", @function_plug},
+    {:no_vertex, "Giulia.Daemon.Endpoint.plug_builder_call/2",
+     "Giulia.Daemon.Endpoint.maybe_parse_body/2", @function_plug},
+    {:no_vertex, "Giulia.MonitorWeb.Endpoint.plug_builder_call/2",
+     "Giulia.MonitorWeb.Endpoint.dispatch/2", @function_plug},
+    {:no_vertex, "Giulia.Daemon.Routers.Discovery.call/2", "Giulia.Daemon.Consistency.call/2",
+     @injected_def},
+    {:no_vertex, "Giulia.Daemon.Routers.Index.call/2", "Giulia.Daemon.Consistency.call/2",
+     @injected_def},
+    {:no_vertex, "Giulia.Daemon.Routers.Intelligence.call/2", "Giulia.Daemon.Consistency.call/2",
+     @injected_def},
+    {:no_vertex, "Giulia.Daemon.Routers.Knowledge.call/2", "Giulia.Daemon.Consistency.call/2",
+     @injected_def},
+    {:no_vertex, "Giulia.Daemon.Routers.Monitor.call/2", "Giulia.Daemon.Consistency.call/2",
+     @injected_def},
+    {:no_vertex, "Giulia.Daemon.Routers.Runtime.call/2", "Giulia.Daemon.Consistency.call/2",
+     @injected_def},
+    {:no_vertex, "Giulia.Daemon.Routers.Search.call/2", "Giulia.Daemon.Consistency.call/2",
+     @injected_def}
+  ]
 
   @tag :tmp_dir
   test "corpus B: the fixtures' call edges match the compiled fixtures", %{tmp_dir: dir} do
@@ -140,12 +170,25 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
     do: function_vertex?(graph, vertex) or :module in Graph.vertex_labels(graph, vertex)
 
   defp compiler_edges(ebin, modules, graph) do
-    {set, dropped, no_vertex} =
-      ebin
-      |> project_calls(modules)
-      |> Enum.reduce({MapSet.new(), %{}, []}, &sort_pair(&1, &2, graph))
+    from_library = library_functions(ebin, modules)
 
-    {set, dropped, no_vertex |> Enum.uniq() |> Enum.sort()}
+    ebin
+    |> project_calls(modules)
+    |> Enum.reduce({MapSet.new(), %{}, MapSet.new()}, &sort_pair(&1, &2, graph, from_library))
+  end
+
+  # The functions that only a library's macros defined, as `{module, name,
+  # arity}`. A clause can carry the context when the definition does not.
+  defp library_functions(ebin, modules) do
+    for beam <- Path.wildcard(Path.join(ebin, "*.beam")),
+        {:ok, {module, [debug_info: {:debug_info_v1, _, {:elixir_v1, info, _}}]}} <-
+          [:beam_lib.chunks(String.to_charlist(beam), [:debug_info])],
+        {{name, arity}, _kind, meta, clauses} <- info.definitions,
+        contexts = for(m <- [meta | Enum.map(clauses, &elem(&1, 0))], c = m[:context], do: c),
+        contexts != [],
+        Enum.all?(contexts, &(inspect(&1) not in modules)),
+        into: MapSet.new(),
+        do: {module, name, arity}
   end
 
   defp project_calls(ebin, modules) do
@@ -153,19 +196,38 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
         {:ok, from_mod, from_fun} <- [split_mfa(from)],
         {:ok, to_mod, to_fun} <- [split_mfa(to)],
         from_mod in modules and (to_mod in modules or dynamic?(to_mod)),
-        do: {caller(from_mod, from_fun), "#{to_mod}.#{to_fun}", {to_mod, from_fun, to_fun}}
+        do:
+          {caller(from_mod, from_fun), "#{to_mod}.#{to_fun}", {to_mod, from_fun, to_fun},
+           {from, to}}
   end
 
   defp caller(router, "do_match/4"), do: router
   defp caller(module, fun), do: "#{module}.#{fun}"
 
-  defp sort_pair({from, to, names}, {set, dropped, no_vertex}, graph) do
+  defp sort_pair({from, to, names, mfas}, {set, dropped, no_vertex}, graph, from_library) do
     case classify(from, to, names, graph) do
-      :compare -> {MapSet.put(set, {from, to}), dropped, no_vertex}
-      {:no_vertex, side} -> {set, dropped, [{side, from, to} | no_vertex]}
-      reason -> {set, Map.update(dropped, reason, 1, &(&1 + 1)), no_vertex}
+      :compare ->
+        {MapSet.put(set, {from, to}), dropped, no_vertex}
+
+      {:no_vertex, side} ->
+        if library_pair?(side, mfas, from_library),
+          do: {set, count(dropped, :library_function), no_vertex},
+          else: {set, dropped, MapSet.put(no_vertex, {from, to})}
+
+      reason ->
+        {set, count(dropped, reason), no_vertex}
     end
   end
+
+  defp count(dropped, reason), do: Map.update(dropped, reason, 1, &(&1 + 1))
+
+  # Generated code that calls a function of the source is not explained by its
+  # caller being generated: that function is called, and the graph misses it.
+  defp library_pair?(:caller, _mfas, _from_library), do: false
+  defp library_pair?(:callee, {_from, to}, from_library), do: to in from_library
+
+  defp library_pair?(:both, {from, to}, from_library),
+    do: from in from_library and to in from_library
 
   defp classify(from, to, _names, _graph) when from == to, do: :self_edge
 
@@ -227,17 +289,16 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
     expected = MapSet.new(exceptions, fn {side, from, to, _reason} -> {side, from, to} end)
 
     actual =
-      MapSet.union(
-        MapSet.new(report.compiler_only, fn {f, t} -> {:compiler_only, f, t} end),
-        MapSet.new(report.giulia_only, fn {f, t} -> {:giulia_only, f, t} end)
-      )
+      for side <- [:compiler_only, :giulia_only, :no_vertex],
+          {from, to} <- Map.fetch!(report, side),
+          into: MapSet.new(),
+          do: {side, from, to}
 
     unexplained = MapSet.difference(actual, expected)
     stale = MapSet.difference(expected, actual)
 
-    if MapSet.size(unexplained) > 0 or MapSet.size(stale) > 0 or report.no_vertex != [] do
-      flunk(render(report, corpus, unexplained, stale))
-    end
+    if MapSet.size(unexplained) > 0 or MapSet.size(stale) > 0,
+      do: flunk(render(report, corpus, unexplained, stale))
   end
 
   defp render(report, corpus, unexplained, stale) do
@@ -247,19 +308,16 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
         "  #{side} #{from} -> #{to}#{if labels != [], do: " #{inspect(labels)}", else: ""}"
       end
 
-    no_vertex = for {side, f, t} <- report.no_vertex, do: "  #{side} missing: #{f} -> #{t}"
     only = MapSet.size(report.compiler_only)
 
     """
     #{corpus}
       compared: compiler #{MapSet.size(report.compiler)}, giulia #{MapSet.size(report.giulia)}
-      compiler_only #{only}, giulia_only #{MapSet.size(report.giulia_only)}, no_vertex #{length(no_vertex)}
+      compiler_only #{only}, giulia_only #{MapSet.size(report.giulia_only)}, no_vertex #{MapSet.size(report.no_vertex)}
       not compared: #{inspect(report.dropped)}
     stale exceptions (#{MapSet.size(stale)}): #{inspect(Enum.sort(stale))}
     unexplained differences (#{length(lines)}):
     #{Enum.join(lines, "\n")}
-    endpoints without a graph vertex (#{length(no_vertex)}):
-    #{Enum.join(no_vertex, "\n")}
     """
   end
 end

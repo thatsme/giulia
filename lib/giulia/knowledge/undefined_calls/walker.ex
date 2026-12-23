@@ -108,7 +108,7 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
 
         true ->
           acc = walk(stmt, sc, ctx, acc)
-          {nested_module_alias(stmt, sc), acc}
+          {LexicalScope.alias_nested_module(stmt, sc), acc}
       end
     end)
   end
@@ -448,16 +448,6 @@ defmodule Giulia.Knowledge.UndefinedCalls.Walker do
   end
 
   defp note_uses(st, _before, _after, _ctx), do: st
-
-  # `defmodule Inner` nested in `Outer` makes `Inner` an alias of
-  # `Outer.Inner` in the enclosing scope (first segment for dotted names).
-  defp nested_module_alias({:defmodule, _, [{:__aliases__, _, [first | _]} | _]}, scope)
-       when is_atom(first) and is_binary(scope.module) do
-    short = Atom.to_string(first)
-    put_in(scope, [:aliases, short], "#{scope.module}.#{short}")
-  end
-
-  defp nested_module_alias(_stmt, scope), do: scope
 
   defp update_module(st, nil, _fun), do: st
 

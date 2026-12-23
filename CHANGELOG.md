@@ -6,6 +6,25 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — `raise Mod` and calls to nested modules had no call edge; the compiler comparison runs by default (build 281)
+
+`raise Mod`, `raise Mod, args` and `reraise Mod, ...` call
+`Mod.exception/1`, but the graph had no edge for it when `Mod` is a project
+exception. They now get a call edge from the raising function.
+
+`defmodule Inner` inside `Outer` lets `Outer` write `Inner.f(x)`. The graph
+did not know that alias, so such calls, captures and `raise`s had no edge
+unless they spelled out the full name. They now resolve as the compiler
+does, also for dotted names and from later nested modules.
+
+The test that compares the call graph with the compiled code now runs with
+the default suite. Functions that a library's macros generate are recognised
+by the macro context recorded in the `.beam` debug info and are counted, not
+compared. The remaining differences on `lib/` are listed one by one: a
+child-spec MFA tuple, and ten calls the graph does not have yet (three
+function plugs, `plug :name`, and the `call/2` that `SkillRouter`'s
+`__using__` defines in seven routers).
+
 ### Fixed — calls in Plug route bodies were missing (build 280)
 
 `Plug.Router` compiles `get "/x" do ... end` into a generated function, so

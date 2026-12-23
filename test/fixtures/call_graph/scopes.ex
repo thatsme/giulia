@@ -21,3 +21,19 @@ defmodule CG.Outer do
   def after_inner(x), do: o_after(x)
   defp o_after(x), do: x
 end
+
+defmodule CG.Nesting do
+  defmodule Short do
+    def called(x), do: x
+    def piped(x), do: x
+    def captured(x), do: x
+  end
+
+  defmodule Deep.Leaf do
+    def leaf(x), do: Short.piped(x)
+  end
+
+  def run(x), do: Short.called(x)
+  def capture, do: &Short.captured/1
+  def deep(x), do: Deep.Leaf.leaf(x)
+end

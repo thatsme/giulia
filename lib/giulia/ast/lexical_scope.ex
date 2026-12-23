@@ -74,6 +74,20 @@ defmodule Giulia.AST.LexicalScope do
   end
 
   @doc """
+  The scope after `node`, when `node` is a `defmodule` nested in the scope's
+  module; otherwise `scope`. `defmodule Inner` in `Outer` makes `Inner` an
+  alias of `Outer.Inner` (the first segment, for a dotted name).
+  """
+  @spec alias_nested_module(Macro.t(), t()) :: t()
+  def alias_nested_module({:defmodule, _, [{:__aliases__, _, [first | _]} | _]}, scope)
+      when is_atom(first) and is_binary(scope.module) do
+    short = Atom.to_string(first)
+    put_in(scope, [:aliases, short], "#{scope.module}.#{short}")
+  end
+
+  def alias_nested_module(_node, scope), do: scope
+
+  @doc """
   Full module name for `name` as written in `scope`: `__MODULE__`-relative
   names expand against the enclosing module, and the first segment is
   resolved through the scope's aliases.

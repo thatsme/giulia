@@ -584,7 +584,8 @@ defmodule Giulia.Knowledge.Builder do
   # Each def is attributed to its enclosing `defmodule` (not the file's first
   # module). As in Elixir, a directive at module level — outside function
   # bodies and `quote` blocks — applies to the rest of that module and to
-  # modules nested after it. `fun.(acc, %{module, name, arity, body, scope})`
+  # modules nested after it, and a nested module is an alias from there on.
+  # `fun.(acc, %{module, name, arity, body, scope})`
   # folds over the defs; `scope` is `%{module, aliases, imports, uses}`.
   defp reduce_defs_with_scope(ast, fallback_module, acc, fun),
     do: reduce_with_scope(ast, fallback_module, acc, fn node, _scope -> def_visits(node) end, fun)
@@ -608,11 +609,14 @@ defmodule Giulia.Knowledge.Builder do
   defp scope_pre({:quote, _, _} = node, {acc, frames, fn_depth, quote_depth}, _, _, _),
     do: {node, {acc, frames, fn_depth, quote_depth + 1}}
 
-  defp scope_pre(node, {acc, [frame | _] = frames, fn_depth, quote_depth}, fallback, visits, fun) do
+  defp scope_pre(node, {acc, frames, fn_depth, quote_depth}, fallback, visits, fun) do
+    [frame | rest] = frames
+
     case def_module_local_name(node) do
       {:ok, local_name} ->
         name = if frame.module, do: "#{frame.module}.#{local_name}", else: local_name
-        {node, {acc, [%{frame | module: name} | frames], fn_depth, quote_depth}}
+        outer = LexicalScope.alias_nested_module(node, frame)
+        {node, {acc, [%{outer | module: name}, outer | rest], fn_depth, quote_depth}}
 
       :skip ->
         acc =
@@ -633,7 +637,6 @@ defmodule Giulia.Knowledge.Builder do
             {node, {acc, frames, fn_depth + 1, quote_depth}}
 
           fn_depth == 0 and quote_depth == 0 and LexicalScope.directive?(node) ->
-            [_ | rest] = frames
             {node, {acc, [LexicalScope.apply_directive(node, frame) | rest], fn_depth, quote_depth}}
 
           true ->
@@ -843,16 +846,11 @@ defmodule Giulia.Knowledge.Builder do
         # the FIRST segment through the alias map and prepend to the rest.
         {{:., _, [{:__aliases__, _meta, parts}, func_name]}, _call_meta, args} = node, acc
         when is_atom(func_name) and is_list(args) ->
-          raw_mod = resolve_module_parts(parts, caller_module)
-          mod = LexicalScope.resolve_alias_prefix(raw_mod, scope.aliases)
+          target = "#{func_name}/#{length(args)}"
+          {node, put_remote(acc, parts, target, caller_module, scope, all_modules)}
 
-          if MapSet.member?(all_modules, mod) do
-            target_mfa = "#{mod}.#{func_name}/#{length(args)}"
-            via = if mod == raw_mod, do: :direct, else: :alias_resolved
-            {node, Map.put_new(acc, target_mfa, via)}
-          else
-            {node, acc}
-          end
+        {kind, _, [raised | _]} = node, acc when kind in [:raise, :reraise] ->
+          {node, put_raised(acc, raised, caller_module, scope, all_modules)}
 
         # Remote call with atom module: :erlang.func(args)
         {{:., _, [mod_atom, func_name]}, _meta, args} = node, acc
@@ -997,6 +995,28 @@ defmodule Giulia.Knowledge.Builder do
 
     if MapSet.member?(all_modules, module),
       do: Map.put_new(acc, "#{module}.#{name}/1", via),
+      else: acc
+  end
+
+  # `raise Mod`, `raise Mod, args` and `reraise Mod, ...` call
+  # Mod.exception/1. A message, a variable or a struct calls nothing.
+  defp put_raised(acc, {:__aliases__, _, parts}, caller_module, scope, all_modules),
+    do: put_remote(acc, parts, "exception/1", caller_module, scope, all_modules)
+
+  defp put_raised(acc, {:__MODULE__, _, ctx}, caller_module, _scope, _all_modules)
+       when is_atom(ctx),
+       do: Map.put_new(acc, "#{caller_module}.exception/1", :direct)
+
+  defp put_raised(acc, _raised, _caller_module, _scope, _all_modules), do: acc
+
+  # A call to `target` ("name/arity") of the module written as `parts`.
+  defp put_remote(acc, parts, target, caller_module, scope, all_modules) do
+    raw_mod = resolve_module_parts(parts, caller_module)
+    mod = LexicalScope.resolve_alias_prefix(raw_mod, scope.aliases)
+    via = if mod == raw_mod, do: :direct, else: :alias_resolved
+
+    if MapSet.member?(all_modules, mod),
+      do: Map.put_new(acc, "#{mod}.#{target}", via),
       else: acc
   end
 
