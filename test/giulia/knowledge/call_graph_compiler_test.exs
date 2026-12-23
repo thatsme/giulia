@@ -28,6 +28,9 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   #     the macro's module in each definition's `context`. A pair is counted,
   #     not compared, when its callee and any end without a vertex came from a
   #     library that way
+  #   - a function that a project's `__using__` generated has no vertex either.
+  #     Its caller in the graph is the module that uses it, labelled
+  #     :injected_def
   #   - any other pair with an end that has no graph vertex is a difference:
   #     the graph misses a function, or the caller of one
   #
@@ -40,6 +43,9 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   alias Giulia.Knowledge.Builder
 
   @moduletag timeout: 600_000
+
+  # Labels of the calls whose caller in the graph is a module.
+  @module_callers [:route_body, :function_plug, :module_plug, :injected_def]
 
   @fixture_dir Path.expand("../../fixtures/call_graph", __DIR__)
 
@@ -59,7 +65,6 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   @forward "`forward` hands the plug to Plug.forward/4 as a value: no call in the .beam"
   @plug_init "Plug.Builder runs init/1 at compile time: the .beam holds its result"
   @mfa_tuple "the MFA tuple of a child spec: a reference, not a call in the code"
-  @injected_def "known gap: a def in the quote of a project's __using__ (SkillRouter)"
 
   # {:compiler_only | :giulia_only | :no_vertex, caller, callee, reason}
   @fixture_exceptions [
@@ -72,21 +77,7 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
     {:giulia_only, "Giulia.Intelligence.EmbeddingServing.child_spec/1",
      "Giulia.Intelligence.EmbeddingServing.start_link/1", @mfa_tuple},
     {:giulia_only, "Giulia.Daemon.Endpoint", "Giulia.Daemon.Plugs.McpForward.init/1", @plug_init},
-    {:giulia_only, "Giulia.Daemon.Endpoint", "Giulia.Daemon.Plugs.McpForward.call/2", @forward},
-    {:no_vertex, "Giulia.Daemon.Routers.Discovery.call/2", "Giulia.Daemon.Consistency.call/2",
-     @injected_def},
-    {:no_vertex, "Giulia.Daemon.Routers.Index.call/2", "Giulia.Daemon.Consistency.call/2",
-     @injected_def},
-    {:no_vertex, "Giulia.Daemon.Routers.Intelligence.call/2", "Giulia.Daemon.Consistency.call/2",
-     @injected_def},
-    {:no_vertex, "Giulia.Daemon.Routers.Knowledge.call/2", "Giulia.Daemon.Consistency.call/2",
-     @injected_def},
-    {:no_vertex, "Giulia.Daemon.Routers.Monitor.call/2", "Giulia.Daemon.Consistency.call/2",
-     @injected_def},
-    {:no_vertex, "Giulia.Daemon.Routers.Runtime.call/2", "Giulia.Daemon.Consistency.call/2",
-     @injected_def},
-    {:no_vertex, "Giulia.Daemon.Routers.Search.call/2", "Giulia.Daemon.Consistency.call/2",
-     @injected_def}
+    {:giulia_only, "Giulia.Daemon.Endpoint", "Giulia.Daemon.Plugs.McpForward.call/2", @forward}
   ]
 
   @tag :tmp_dir
@@ -158,7 +149,7 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
       for %{v1: from, v2: to, label: {:calls, via}} <- Graph.edges(graph),
           via != :xref,
           from != to,
-          function_vertex?(graph, from) or via in [:route_body, :function_plug, :module_plug],
+          function_vertex?(graph, from) or via in @module_callers,
           function_vertex?(graph, to),
           do: {{from, to}, via}
 
@@ -177,40 +168,64 @@ defmodule Giulia.Knowledge.CallGraphCompilerTest do
   defp compiler_edges(ebin, modules, graph) do
     from_library = library_functions(ebin, modules)
 
+    injected = injected_functions(ebin, modules, graph)
+
     ebin
-    |> project_calls(modules)
+    |> project_calls(modules, injected)
     |> Enum.reduce({MapSet.new(), %{}, MapSet.new()}, &sort_pair(&1, &2, graph, from_library))
   end
 
   # The functions that only a library's macros defined, as `{module, name,
   # arity}`. A clause can carry the context when the definition does not.
   defp library_functions(ebin, modules) do
+    for {mfa, contexts} <- macro_functions(ebin),
+        Enum.all?(contexts, &(inspect(&1) not in modules)),
+        into: MapSet.new(),
+        do: mfa
+  end
+
+  # The functions a project's macro defined and the source does not, as
+  # "Mod.fun/N".
+  defp injected_functions(ebin, modules, graph) do
+    for {{module, name, arity}, contexts} <- macro_functions(ebin),
+        Enum.any?(contexts, &(inspect(&1) in modules)),
+        vertex = "#{inspect(module)}.#{name}/#{arity}",
+        not function_vertex?(graph, vertex),
+        into: MapSet.new(),
+        do: vertex
+  end
+
+  # `{{module, name, arity}, contexts}` of the definitions a macro made.
+  defp macro_functions(ebin) do
     for beam <- Path.wildcard(Path.join(ebin, "*.beam")),
         {:ok, {module, [debug_info: {:debug_info_v1, _, {:elixir_v1, info, _}}]}} <-
           [:beam_lib.chunks(String.to_charlist(beam), [:debug_info])],
         {{name, arity}, _kind, meta, clauses} <- info.definitions,
         contexts = for(m <- [meta | Enum.map(clauses, &elem(&1, 0))], c = m[:context], do: c),
         contexts != [],
-        Enum.all?(contexts, &(inspect(&1) not in modules)),
-        into: MapSet.new(),
-        do: {module, name, arity}
+        do: {{module, name, arity}, contexts}
   end
 
-  defp project_calls(ebin, modules) do
+  defp project_calls(ebin, modules, injected) do
     for {from, to} <- xref_calls(ebin),
         {:ok, from_mod, from_fun} <- [split_mfa(from)],
         {:ok, to_mod, to_fun} <- [split_mfa(to)],
         from_mod in modules and (to_mod in modules or dynamic?(to_mod)),
         do:
-          {caller(from_mod, from_fun), "#{to_mod}.#{to_fun}", {to_mod, from_fun, to_fun},
-           {from, to}}
+          {caller(from_mod, from_fun, injected), "#{to_mod}.#{to_fun}",
+           {to_mod, from_fun, to_fun}, {from, to}}
   end
 
-  defp caller(module, generated) when generated in ["do_match/4", "plug_builder_call/2"],
-    do: module
+  defp caller(module, generated, _injected)
+       when generated in ["do_match/4", "plug_builder_call/2"],
+       do: module
 
-  defp caller(module, "plug_router_to_" <> _), do: module
-  defp caller(module, fun), do: "#{module}.#{fun}"
+  defp caller(module, "plug_router_to_" <> _, _injected), do: module
+
+  defp caller(module, fun, injected) do
+    vertex = "#{module}.#{fun}"
+    if vertex in injected, do: module, else: vertex
+  end
 
   defp sort_pair({from, to, names, mfas}, {set, dropped, no_vertex}, graph, from_library) do
     case classify(from, to, names, graph) do

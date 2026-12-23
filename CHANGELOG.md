@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — functions injected by `use` had no call edges (build 287)
+
+A `def` in the quote of a project's `defmacro __using__` is compiled into
+every module that uses it, and what it calls had no caller. The using module
+is now the caller, with the edge label `{:calls, :injected_def}`. Names
+resolve as in the compiled code: aliases and imports of the template, local
+calls in the using module. A function the module defines itself replaces the
+injected one, and templates that use other templates are followed. Functions
+defined by `__before_compile__` are not read.
+On `lib/` the compiler comparison has no known gaps left.
+
 ### Fixed — plugs named in routes had no call edge (build 286)
 
 `get "/x", to: MyPlug` and `forward "/x", to: MyPlug` in a `Plug.Router`, and

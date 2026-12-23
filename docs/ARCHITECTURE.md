@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 286 · v0.4.0 · 2026-12-23
+> **Document version**: Build 287 · v0.4.0 · 2026-12-23
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -776,9 +776,9 @@ coordinator, but the actual logic is split across purpose-built modules:
 
 #### Builder Passes
 
-The graph is built in 13 sequential passes over the file-keyed AST data
+The graph is built in 14 sequential passes over the file-keyed AST data
 map. Each pass is a pure function that takes a graph and returns a graph;
-all intermediate state lives in the function arguments. Passes 7-11 and 13
+all intermediate state lives in the function arguments. Passes 7-11, 13 and 14
 synthesize edges for runtime-dispatched call sites that the static AST
 walker cannot resolve directly.
 
@@ -797,6 +797,7 @@ walker cannot resolve directly.
 | 11. Use-injected import edges | Detects modules whose `defmacro __using__/1` injects `import N` directives (credited to the module that defines `__using__`), then resolves unqualified calls in each consumer module against the imports injected by the `use` directives in its lexical scope, counting a piped value as the first argument as pass 4 does | `{:calls, :use_import_ref}` |
 | 12. Supervision topology | Parses `Supervisor.start_link/2`, `Supervisor.init/2` and `DynamicSupervisor.start_link/1,2` into the supervision tree. Every endpoint is keyed `name_option \|\| module`, because supervision identity is not module identity — a root supervisor is typically a registered name with no `defmodule`, several children are external modules, and two `{DynamicSupervisor, name: X}` declarations share one module | `{:supervises, %{restart, order, strategy, conditional}}` |
 | 13. Route-body and plug edges | A `Plug.Router` route body (`get "/x" do ... end`) compiles into a generated function that is no vertex, so the router module is the caller of what the body calls or references. Names resolve as in passes 4, 10 and 11. A module is a router through `use Plug.Router`, directly or in the `__using__` of a project module it uses. `plug :name` at module level or in a `pipeline` block, with or without options or a `when` guard, is a call to `name/2` whose caller is the module; `plug Mod`, and in a `Plug.Router` a route or `forward` with `to: Mod`, is a call to `Mod.init/1` and `Mod.call/2` where the source defines them | `{:calls, :route_body \| :function_plug \| :module_plug}` |
+| 14. Injected-def edges | A `def` in the quote of a project's `__using__` is compiled into each module that uses it and is no vertex there, so the using module is the caller of what the body calls or references. Names of the quote resolve in the scope of the module that defines the macro, local calls in the using module. Functions the using module defines itself are skipped; `__before_compile__` is not read | `{:calls, :injected_def}` |
 
 Pass 12 only ever *adds*. It never re-labels an existing vertex, because
 `Topology.stats/1`, `Topology.blast_radius/3` and `Insights` filter with exact
@@ -1462,6 +1463,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 287 (unreleased after v0.4.0) | 2026-12-23 | Pass 14: functions injected by a project `__using__` get their call edges from the using module (`:injected_def`). |
 | Build 286 (unreleased after v0.4.0) | 2026-12-23 | Passes 9 and 13: plugs named in routes (`to: Mod`, `forward`) get edges from the router. |
 | Build 285 (unreleased after v0.4.0) | 2026-12-23 | Cognitive complexity counts nested blocks and all clauses of a function; cache schema version 12. |
 | Build 284 (unreleased after v0.4.0) | 2026-12-23 | Section 4, L3: snapshots store the metrics of modules and functions, which were 0 in every row. |
