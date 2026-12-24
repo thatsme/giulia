@@ -9,9 +9,16 @@ defmodule Giulia.MonitorWeb.Endpoint do
   signing salt (`:session_signing_salt`) and the LiveView signing salt are
   drawn at each boot and passed as start options: a restart invalidates
   open pages, which reconnect.
+
+  The interface changes configuration, projects and tokens without a login, so
+  the pages and the socket answer only to a known host
+  (`Giulia.Daemon.KnownHost`), and the socket only to a page of the same host
+  (`check_origin: :conn`).
   """
 
   use Phoenix.Endpoint, otp_app: :giulia
+
+  alias Giulia.Daemon.KnownHost
 
   socket("/live", Phoenix.LiveView.Socket,
     websocket: [connect_info: [session: {__MODULE__, :session_options, []}]],
@@ -35,6 +42,19 @@ defmodule Giulia.MonitorWeb.Endpoint do
   )
 
   plug(:dispatch)
+
+  # Not a plug: the socket is answered before the first plug of this module.
+  @impl Plug
+  def call(%Plug.Conn{path_info: [part | _]} = conn, opts) when part in ["ui", "live"] do
+    if KnownHost.known?(conn.host),
+      do: super(conn, opts),
+      else:
+        conn
+        |> Plug.Conn.put_resp_content_type("text/plain")
+        |> Plug.Conn.send_resp(403, KnownHost.refusal())
+  end
+
+  def call(conn, opts), do: super(conn, opts)
 
   defp dispatch(%Plug.Conn{path_info: ["ui" | _]} = conn, _opts) do
     # No Plug.Parsers in this endpoint: request bodies are left for the

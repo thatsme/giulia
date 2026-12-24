@@ -67,6 +67,7 @@ All external credentials are resolved through environment variables:
 |--------|----------|----------|
 | Erlang cookie | `GIULIA_COOKIE` | For distributed Erlang auth |
 | ArcadeDB password | `ARCADEDB_PASSWORD` | Giulia's HTTP auth to ArcadeDB. Must match `rootPassword` in ArcadeDB's `JAVA_OPTS`. |
+| GitHub tokens | none: stored through the projects page or the API in `git_credentials.json` (mode `0600`) | For private repositories only. The code of an analysed project runs as the same user and can read them. |
 | MCP key | `GIULIA_MCP_KEY` | For MCP bearer token auth. If unset or empty, MCP is disabled. `docker-compose.yml` sets no default, so MCP is off until a key is set. |
 
 The Erlang distribution cookie authenticates inter-node communication.
@@ -80,7 +81,9 @@ change this in production or multi-user environments.
 Giulia calls no language model and sends no project code to any external
 service. The only outbound connections are ArcadeDB (L3, configured by
 `ARCADEDB_URL`), the embedding model download from Hugging Face at first
-start, and `mix deps.get` in the xref compile of an analysed project. There
+start, `mix deps.get` in the xref compile of an analysed project, and, with
+`GIULIA_MANAGED_PROJECTS=true`, Git fetches of the listed repositories from
+GitHub. There
 is no background telemetry or analytics.
 
 ---
@@ -89,6 +92,27 @@ is no background telemetry or analytics.
 
 The REST API (Bandit on port 4000) has no authentication. It is designed for
 localhost access only.
+
+### Requests from web pages
+
+A page open in a browser that reaches Giulia can send requests to it. The monitor
+interface, and the endpoints that manage projects and tokens
+(`/api/projects/sources`, `/api/projects/credentials`), defend against this:
+
+- a change is accepted only as JSON or without a body, and never with the `Origin`
+  of another host;
+- the `Host` must be `localhost`, an IP address or a name in `GIULIA_ALLOWED_HOSTS`.
+  This stops DNS rebinding, where a page's own domain name is made to resolve to
+  Giulia's address and `Origin` and `Host` agree. The attack needs a domain name, so
+  IP addresses are accepted.
+
+**Known limit:** the other endpoints check neither. A page using DNS rebinding can
+read the analysis of indexed projects and send their other requests: start a scan of
+a project already present, compact a cache, ingest tool findings, or connect the
+runtime inspector to a node. These endpoints do not add a repository, change the
+configuration files or return a token.
+
+### Input
 
 Defenses against malicious input:
 

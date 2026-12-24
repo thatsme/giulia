@@ -80,8 +80,8 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
         <p>
           This worker analyses the folders it is given and changes none of them.
           To let it clone and update projects itself, set
-          <code>GIULIA_MANAGED_PROJECTS=true</code> on a server. Leave it off on a
-          workstation, where the projects folder is the developer's own source tree.
+          <code>GIULIA_MANAGED_PROJECTS=true</code> in its environment. Leave it off
+          where the projects folder is a developer's own source tree.
         </p>
       </section>
       <p :if={@message} id="projects-message" class={elem(@message, 0)}>{elem(@message, 1)}</p>

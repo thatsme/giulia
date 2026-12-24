@@ -83,6 +83,7 @@ docker compose logs -f giulia-monitor
 | `GIULIA_HOST_HOME` | (empty) | Host home folder, used to report the host path of `REPORT_RULES.md` |
 | `GIULIA_COOKIE` | `giulia_dev` | Erlang distribution cookie for node authentication. **Change this before connecting to non-trivial nodes or exposing over a network.** |
 | `GIULIA_MCP_KEY` | (empty) | Bearer token for `/mcp`. The MCP server starts only when it is set to a non-empty value, so MCP is off until a key is set (for example `openssl rand -hex 24`, in `.env` or the environment) |
+| `GIULIA_ALLOWED_HOSTS` | (empty) | Host names, separated by commas, by which the monitor interface and the project endpoints may be opened, for example `giulia.internal`. `localhost` and IP addresses are always accepted, any other name is refused with 403 |
 | `GIULIA_ROLE` | `worker` or `monitor` | Container role. Determines which OTP children start |
 | `GIULIA_PORT` | `4000` (worker), `4001` (monitor) | HTTP API port |
 | `GIULIA_CONNECT_NODE` | `worker@giulia-worker.local` | Target node for auto-connect (monitor only) |
@@ -113,6 +114,8 @@ developer's own source tree. Give the clones an empty folder of their own
 2. Remove any timer or script that updates the same folders.
 3. Set `GIULIA_MANAGED_PROJECTS=true` in `.env` and recreate the worker with
    `docker compose up -d giulia-worker`.
+   A server or proxy opened by a host name also needs that name in
+   `GIULIA_ALLOWED_HOSTS`.
 4. Add projects on the monitor's *Projects* page (`/ui/projects`) or with
    `PUT /api/projects/sources/:name` ([API.md](API.md#project-sources)).
 

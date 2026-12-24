@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Security — unknown host names are refused (build 308)
+
+The monitor interface (`/ui` and its live connection) and the endpoints under
+`/api/projects/sources` and `/api/projects/credentials` answer **403** to a request
+whose `Host` is neither `localhost`, an IP address, nor a name in the new
+`GIULIA_ALLOWED_HOSTS`. Before, a web page using DNS rebinding could pass the
+`Origin` check and change configuration or add a repository. An installation opened
+by a host name has to list it; one opened by address or `localhost` needs no change.
+
 ### Added — private repositories, read with stored tokens (build 307)
 
 Access tokens are stored by name on the projects page or through

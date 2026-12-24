@@ -4502,7 +4502,9 @@ Off by default: every endpoint answers **403** unless the worker runs with
 
 A request that changes something needs `Content-Type: application/json` or no
 body (**415** otherwise), and is refused with **403** when it carries the
-`Origin` of another host.
+`Origin` of another host. Every request, reading included, must name the daemon by
+`localhost`, an IP address or a name in `GIULIA_ALLOWED_HOSTS`; any other `Host`
+answers **403**.
 
 Every answer about a source has this form:
 

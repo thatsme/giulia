@@ -29,6 +29,9 @@ x-common-env: &common-env
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   LM_STUDIO_URL: ${LM_STUDIO_URL:-http://host.docker.internal:1234/v1/chat/completions}
   GIULIA_MCP_KEY: ${GIULIA_MCP_KEY:-}
+  # Host names (besides localhost and IP addresses) that may open /ui and
+  # manage projects, separated by commas. Others are refused.
+  GIULIA_ALLOWED_HOSTS: ${GIULIA_ALLOWED_HOSTS:-}
   # Local overrides of priv/config/*.json (mounted below; edited from /ui/config)
   GIULIA_CONFIG_DIR: /config.local
 

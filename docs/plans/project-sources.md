@@ -198,7 +198,9 @@ owner, so repositories of two owners need two.
 - **Requests from a web page.** A site open in a browser on a trusted machine
   could send requests to the API. State-changing requests are accepted only
   with `Content-Type: application/json` or without a body, and are refused
-  when they carry an `Origin` header of another host.
+  when they carry an `Origin` header of another host. With DNS rebinding a page
+  makes `Origin` and `Host` agree, so an unknown `Host` is refused too (build
+  308).
 - **Plain HTTP.** A token crosses the network unencrypted when it is entered,
   unless a TLS proxy or an SSH tunnel is in front.
 - **A second updater.** A timer or script updating the same clones conflicts

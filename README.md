@@ -1,10 +1,10 @@
 # Giulia
 
-> **Build 249** · v0.4.0 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-17 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
+> **Build 308** · v0.4.0 and later unreleased builds (see `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-24 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
 ![Giulia monitor interface: page menu, project status with the recent scans opened, dependency graph with edge-kind and fan-in/fan-out filters, and module details with the index details opened](docs/screenshot/new_monitor_04.png)
 
-> **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM, never edits your source, never runs autonomously. In your project folders it writes only its own cache (`.giulia/cache/`); the `mix deps.get` of its xref compile can rewrite `mix.lock`, and the lock is put back as it was once the compile is done.
+> **Giulia is the eyes, not the brain.** It analyzes your codebase and serves structured data over REST and MCP. Your LLM client — anything that speaks REST or MCP — is the reasoner. Giulia never calls an LLM and never edits your source. It acts on its own in one case, only when enabled: the GitHub clones it manages, which it creates, updates, resets to the pushed commit and scans on a schedule. In every other project folder it writes only its own cache (`.giulia/cache/`); the `mix deps.get` of its xref compile can rewrite `mix.lock`, and the lock is put back as it was once the compile is done.
 
 Giulia is a persistent, local-first code intelligence daemon built in Elixir/OTP. It runs as a long-lived background process with multi-project awareness, providing AST-level code intelligence, a Property Graph, runtime BEAM introspection, and semantic search -- via both a REST API and native MCP (Model Context Protocol) integration.
 
@@ -60,7 +60,7 @@ way, stay supported for compatibility with existing installations:
 | What is analysed | The newest commit pushed to the chosen branch | The files on disk, uncommitted edits included |
 | Kept up to date | Every 5 minutes, or with *Update now* | On request, and automatically for projects in use |
 | Private repositories | Read with a stored access token | Not applicable |
-| Suits | A server, a team, trying Giulia on a repository | One developer who wants answers about work not pushed yet |
+| Suits | A server, or trying Giulia on a repository | One developer who wants answers about work not pushed yet |
 
 **In both cases a project is named by its path, not by its GitHub address.** This is
 for compatibility: every endpoint, MCP tool and existing client identifies a project by
@@ -78,17 +78,28 @@ that is not pushed is not in the answers.
 
 ### Build and Start
 
+> **Not for everyone: adding a repository runs its code, and Giulia has no login.**
+> Analysing a project compiles it, inside the worker container. Add only trusted
+> repositories, and keep both ports limited to trusted machines; the compose file
+> publishes them on `127.0.0.1` only. For an installation that clones nothing, see
+> [Local Folders](#local-folders-compatibility).
+
 ```bash
 git clone https://github.com/thatsme/giulia.git
 cd giulia
 
-# An empty folder for the clones, not one that holds working copies.
-mkdir -p /srv/giulia-projects
-cat >> .env <<'EOF'
-GIULIA_PROJECTS_PATH=/srv/giulia-projects
-GIULIA_MANAGED_PROJECTS=true
-EOF
+# An empty folder for the clones, beside this checkout
+mkdir ../giulia-projects
+```
 
+Create a file named `.env` in the checkout with these two lines:
+
+```
+GIULIA_PROJECTS_PATH=../giulia-projects
+GIULIA_MANAGED_PROJECTS=true
+```
+
+```bash
 # Build the image, start worker (port 4000) + monitor (port 4001)
 docker compose build
 docker compose up -d
@@ -96,10 +107,6 @@ docker compose up -d
 # Verify
 curl http://localhost:4000/health
 ```
-
-Analysing a project compiles it, which runs its code in the worker container, and
-Giulia has no login. Add only trusted repositories, and keep both ports limited to
-trusted machines; the compose file publishes them on `127.0.0.1` only.
 
 ### Add a Project
 

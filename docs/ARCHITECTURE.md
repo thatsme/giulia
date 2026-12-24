@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 307 · v0.4.0 · 2026-12-24
+> **Document version**: Build 308 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1134,7 +1134,7 @@ Sub-routers and their domains:
 | /api/monitor        | Routers.Monitor        | 5      | SSE stream, history, observe start/stop/status |
 | /api/discovery      | Routers.Discovery      | 5      | Skill introspection, search, report rules, client documentation |
 | /api/projects/credentials | Routers.Credentials | 3 | Access tokens by name: list, store, delete (in neither discovery nor MCP) |
-| /api/projects/sources | Routers.Projects     | 4      | Project sources: list, add or change, update, remove (not offered over MCP). Both routers share `Daemon.ProjectRequests`: error statuses, and the refusal of requests a web page could send |
+| /api/projects/sources | Routers.Projects     | 4      | Project sources: list, add or change, update, remove (not offered over MCP). Both routers share `Daemon.ProjectRequests`: error statuses, and the refusal of requests a web page could send: another `Origin`, or a `Host` unknown to `Daemon.KnownHost` |
 | *(core endpoint)*   | Endpoint               | 7      | health, ping, status, projects, init, debug, favicon |
 
 Note: `/api/briefing`, `/api/brief`, and `/api/plan` all forward to
@@ -1317,7 +1317,10 @@ When the worker manages no projects the page says so and offers no action.
 On the monitor node, `Giulia.MonitorWeb.Endpoint` (Phoenix, Bandit adapter)
 takes the place of the plain Bandit endpoint: it serves `/ui`, the LiveView
 socket (`/live`) and the page assets, and passes every other path to
-`Giulia.Daemon.Endpoint`, so the monitor's REST API is unchanged. Its secrets
+`Giulia.Daemon.Endpoint`, so the monitor's REST API is unchanged. Pages and socket
+answer only to a known host (`Daemon.KnownHost`, Build 308): `localhost`, an IP
+address or a name in `GIULIA_ALLOWED_HOSTS`. The socket's own check compares
+`Origin` with `Host`, which DNS rebinding makes agree. Its secrets
 (`secret_key_base`, session and LiveView signing salts) are drawn at each
 boot; open pages reconnect after a restart. There is no asset build: the
 Phoenix and LiveView browser scripts are served from their packages, and
@@ -1561,6 +1564,7 @@ returning after a few releases.
 | Build 305 (unreleased after v0.4.0) | 2026-12-24 | Project sources: `Projects.Sources` clones, updates and scans listed GitHub repositories (Sections 3, 6, 13); off unless `GIULIA_MANAGED_PROJECTS=true`. |
 | Build 306 (unreleased after v0.4.0) | 2026-12-24 | Monitor interface: projects page `/ui/projects` (`ProjectsLive`), following the worker's `:sources_changed` notices (Section 16). |
 | Build 307 (unreleased after v0.4.0) | 2026-12-24 | Private repositories: token file `git_credentials.json` (`Projects.Credentials`), `/api/projects/credentials`, state `access_refused`, token part of the projects page (Sections 6, 13, 16). |
+| Build 308 (unreleased after v0.4.0) | 2026-12-24 | `Daemon.KnownHost`: the monitor interface and the project and token endpoints refuse unknown host names (Sections 13, 16). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |

@@ -14,7 +14,7 @@ defmodule Giulia.Daemon.Routers.Projects do
   alias Giulia.Projects.Sources
 
   @name_param %{required: true, in: "path", doc: "Folder name under the projects root"}
-  @refusals "403 when GIULIA_MANAGED_PROJECTS is not true, or for a foreign Origin; " <>
+  @refusals "403 when GIULIA_MANAGED_PROJECTS is not true, or for a foreign Origin or an unknown Host; " <>
               "415 for a body that is not JSON."
 
   @skill %{

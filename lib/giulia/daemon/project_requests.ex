@@ -5,17 +5,22 @@ defmodule Giulia.Daemon.ProjectRequests do
 
   The API has no login, so a page open in a browser that reaches the daemon
   could send requests to it. A request that changes something is accepted only
-  as JSON or without a body, and never with the `Origin` of another host.
+  as JSON or without a body, and never with the `Origin` of another host. Every
+  request must name the daemon by a known host (`Giulia.Daemon.KnownHost`).
   """
 
   import Giulia.Daemon.Helpers, only: [send_json: 3]
   import Plug.Conn, only: [get_req_header: 2]
 
+  alias Giulia.Daemon.KnownHost
+
   @doc "Send the answer of `fun`: a connection it answered on, or an error."
   @spec answer(Plug.Conn.t(), (Plug.Conn.t() -> Plug.Conn.t() | {:error, {atom(), String.t()}})) ::
           Plug.Conn.t()
   def answer(conn, fun) do
-    case fun.(conn) do
+    result = if KnownHost.known?(conn.host), do: fun.(conn), else: unknown_host()
+
+    case result do
       %Plug.Conn{} = conn -> conn
       {:error, {kind, message}} -> send_json(conn, status(kind), %{error: message})
     end
@@ -34,6 +39,8 @@ defmodule Giulia.Daemon.ProjectRequests do
       end
     end)
   end
+
+  defp unknown_host, do: {:error, {:forbidden, KnownHost.refusal()}}
 
   defp foreign_origin?(conn) do
     case get_req_header(conn, "origin") do
