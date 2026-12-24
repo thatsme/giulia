@@ -549,7 +549,8 @@ defmodule Giulia.Knowledge.Store.Reader do
   module. The plain `all_dependencies/1` only surfaces edges whose
   endpoints are both module vertices, which silently drops the synthetic
   edges from Builder Passes 7-11 (protocol_impl, behaviour_impl,
-  router_dispatch, mfa_ref, capture_ref, apply_ref, use_import_ref), 13
+  router_dispatch, mfa_ref, capture_ref, apply_ref, logger_handler,
+  use_import_ref), 13
   (route_body, function_plug, module_plug, on_mount, live_dashboard), 14 (injected_def)
   and 15 (view_render) —
   those go module→function or function→function, so module-level

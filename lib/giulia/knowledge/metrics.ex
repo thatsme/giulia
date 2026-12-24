@@ -676,6 +676,7 @@ defmodule Giulia.Knowledge.Metrics do
                  :capture_ref,
                  :apply_ref,
                  :mfa_arg_ref,
+                 :logger_handler,
                  :use_import_ref,
                  :function_plug,
                  :module_plug,

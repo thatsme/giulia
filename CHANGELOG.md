@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — callbacks of a logger handler are in use (build 297)
+
+`:logger.add_handler(id, MyApp.Handler, config)` makes Erlang's logger call
+`log/2`, `adding_handler/1` and the other handler callbacks of the module, but
+they were reported as dead code and `pre_impact_check` found no caller. The
+function that adds the handler now has an edge to those the module defines.
+Handlers added in `config/*.exs` are not read.
+
 ### Fixed — functions run by a release script are in use (build 296)
 
 `bin/my_app eval "MyApp.Release.migrate()"` in an `entrypoint.sh` runs the

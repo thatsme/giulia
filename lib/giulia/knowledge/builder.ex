@@ -140,7 +140,7 @@ defmodule Giulia.Knowledge.Builder do
     # variable arg list or computed module name is skipped — static
     # analysis cannot reach a definite vertex without false positives.
     # Edges are labeled `{:calls, :mfa_ref | :capture_ref | :apply_ref |
-    # :mfa_arg_ref}` so downstream queries can filter by mechanism.
+    # :mfa_arg_ref | :logger_handler}` so downstream queries can filter by mechanism.
     graph = add_function_reference_edges(graph, ast_data)
 
     # Pass 11: Use-injected import edges. Universal across Elixir.
@@ -1779,6 +1779,8 @@ defmodule Giulia.Knowledge.Builder do
   # Pass 10: Function-reference edges
   # ============================================================================
 
+  @logger_callbacks ~w(log/2 adding_handler/1 removing_handler/1 changing_config/3 filter_config/1)
+
   defp add_function_reference_edges(graph, ast_data) do
     Enum.reduce(ast_data, graph, fn {path, data}, g ->
       case SourceTree.tree(path, data) do
@@ -1816,14 +1818,18 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   # Walk a function body and collect every literal MFA / capture / apply
-  # reference. Returns a map of `target_mfa => edge_label`. First-writer
+  # reference; a logger handler names several targets.
+  # Returns a map of `target_mfa => edge_label`. First-writer
   # wins on duplicates (multiple references to the same target collapse).
   defp extract_references_from_body(body, caller_module, alias_map) do
     {_body, refs} =
       Macro.prewalk(body, %{}, fn node, acc ->
         case classify_reference(node, caller_module, alias_map) do
-          {:ok, target, label} -> {node, Map.put_new(acc, target, label)}
-          :skip -> {node, acc}
+          {:ok, target, label} ->
+            {node, target |> List.wrap() |> Enum.reduce(acc, &Map.put_new(&2, &1, label))}
+
+          :skip ->
+            {node, acc}
         end
       end)
 
@@ -1873,6 +1879,18 @@ defmodule Giulia.Knowledge.Builder do
          alias_map
        ) do
     build_reference(mod_term, fn_atom, args_term, caller_module, alias_map, :apply_ref)
+  end
+
+  # `:logger.add_handler(id, Mod, config)`: Erlang's logger calls the handler
+  # callbacks of Mod.
+  defp classify_reference(
+         {{:., _, [{:__block__, _, [:logger]}, :add_handler]}, _, [_id, mod_term, _config]},
+         caller_module,
+         alias_map
+       ) do
+    with {:ok, mod} <- resolve_module_term(mod_term, caller_module, alias_map) do
+      {:ok, Enum.map(@logger_callbacks, &"#{mod}.#{&1}"), {:calls, :logger_handler}}
+    end
   end
 
   # Generic 3-arg call carrying MFA-shape positional arguments. Catches the
