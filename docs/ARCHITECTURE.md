@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 303 · v0.4.0 · 2026-12-24
+> **Document version**: Build 304 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -457,9 +457,11 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
   1. Flush pending AST writes to L2.
   2. Compile the project for xref with `MIX_ENV=test` (so `test/support` has
      BEAMs), in folders of its own per project and per node:
-     `/tmp/giulia_build/targets/<hash>-test-<role>` (`MIX_BUILD_PATH`) and
+     `/tmp/giulia_build/targets/<hash>-<role>/test` (`MIX_BUILD_PATH`) and
      `/tmp/giulia_build/deps/<hash>-<role>` (`MIX_DEPS_PATH`); the role suffix
-     is absent on a standalone daemon. Skipped for a project without `mix.exs`
+     is absent on a standalone daemon. No other project builds beside that
+     folder: `mix deps.get` clears the build marks of what it fetches in every
+     folder next to its own. Skipped for a project without `mix.exs`
      and for the source tree the daemon itself runs from. `mix deps.get` can
      rewrite the project's `mix.lock` (a dependency not locked yet, or the
      daemon's Hex writing entries differently): the lock is put back, or
@@ -1488,6 +1490,7 @@ returning after a few releases.
 | Build 301 (unreleased after v0.4.0) | 2026-12-24 | `Compiled.Edges` and `Compiled.Comparison`: temporary comparison of the graph with the one the call records give (Section 6). |
 | Build 302 (unreleased after v0.4.0) | 2026-12-24 | `Compiled.Comparison` counts edges without a resolved call as inferred and compares dev by default (Section 6). |
 | Build 303 (unreleased after v0.4.0) | 2026-12-24 | `Compiled.Comparison` counts modules nothing starts and names that occur only as an atom apart; `Compiled.CallbackCheck` checks callback edges against the loaded modules (Section 6). |
+| Build 304 (unreleased after v0.4.0) | 2026-12-24 | The build folder of each analysed project has a parent folder of its own, so compiles of different projects no longer disturb each other (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |

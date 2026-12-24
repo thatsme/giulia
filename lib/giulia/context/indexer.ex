@@ -1490,9 +1490,12 @@ defmodule Giulia.Context.Indexer do
   @doc false
   @spec giulia_build_path(String.t(), String.t()) :: String.t()
   def giulia_build_path(project_path, env \\ "test") do
-    # One build per MIX_ENV; the analyses read the one for test.
-    target = project_key(project_path) <> "-" <> env <> role_suffix()
-    Path.join(["/tmp/giulia_build", "targets", target])
+    # One build per MIX_ENV; the analyses read the one for test. The parent
+    # folder belongs to this project alone: `mix deps.get` clears the build
+    # marks of what it fetches in every folder beside MIX_BUILD_PATH, which
+    # breaks a compile running there.
+    target = project_key(project_path) <> role_suffix()
+    Path.join(["/tmp/giulia_build", "targets", target, env])
   end
 
   @doc false

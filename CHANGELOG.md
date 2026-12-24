@@ -6,6 +6,16 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — compiles of different projects no longer break each other (build 304)
+
+`mix deps.get` clears the build marks of the dependencies it fetches in every
+folder beside its build folder. The build folders of all analysed projects were
+side by side, so fetching for one project could make another project's running
+compile fail with "the dependency build is outdated". Each project now has a
+parent folder of its own under `/tmp/giulia_build/targets`. Every project is
+compiled in full once after the update; the former folders
+(`<hash>-test-<role>`) are not used any more and are not deleted.
+
 ### Changed — the graph comparison reports what it cannot decide (build 303)
 
 In `GET /api/index/call_records/comparison`:

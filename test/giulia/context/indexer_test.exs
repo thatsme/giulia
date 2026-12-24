@@ -307,6 +307,19 @@ defmodule Giulia.Context.IndexerTest do
       refute Indexer.giulia_deps_path(a) == Indexer.giulia_build_path(a)
     end
 
+    # Protects: `mix deps.get` clears the build marks of what it fetches in
+    # every folder beside its build folder, so a build folder beside another
+    # project's breaks a compile running there.
+    test "the build folders of different projects are not beside each other" do
+      parents =
+        for project <- ["/projects/folder_a", "/projects/folder_b"], env <- ["test", "dev"] do
+          {project, Path.dirname(Indexer.giulia_build_path(project, env))}
+        end
+
+      assert [{_, a}, {_, b}] = Enum.uniq(parents)
+      refute a == b
+    end
+
     # Protects: worker and monitor share the build volume and compile the
     # same project at the same moment; each role needs its own folders.
     test "worker and monitor get different folders for the same project" do
