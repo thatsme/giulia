@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 306 · v0.4.0 · 2026-12-24
+> **Document version**: Build 307 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -578,7 +578,7 @@ index meanwhile.
 ### Project Sources
 
 On a shared server the projects are not a developer's source tree: the daemon
-clones them itself. `Projects.Sources` owns a list of public GitHub
+clones them itself. `Projects.Sources` owns a list of GitHub
 repositories, kept in `project_sources.json` in the data folder (`GIULIA_HOME`)
 and managed through `/api/projects/sources`. The process exists only with
 `GIULIA_MANAGED_PROJECTS=true` and never on the monitor; without it no Git
@@ -601,13 +601,29 @@ the endpoints (403) or by the monitor's projects page (Section 16).
   a name whose folder exists is refused.
 - **Git** (`Projects.Git`) runs through `timeout` with an argument list, without
   prompts, over HTTPS only, without submodules.
+- **Tokens** of private repositories are in `git_credentials.json` in the data
+  folder (`Projects.Credentials`, mode `0600`, replaced by rename). The list and
+  the process hold token names only. The task that fetches reads the token from the
+  file and passes it in the environment of that one `git fetch`, where
+  `priv/git_askpass.sh` answers Git's password question with it, for the GitHub
+  host only. Git's credential helpers and traces are off and its output is filtered
+  for the token. Elsewhere it travels as a `Projects.Token`, which inspects without
+  its value, so crash reports do not show it; Phoenix leaves the field out of its
+  logs, and the request feed (`Monitor.Telemetry`) records neither query string nor
+  answer of `/api/projects/credentials`.
+- **Access.** A refusal by GitHub is a state of its own (`access_refused`), with or
+  without a token. Replacing a token makes its projects due at once; one in use
+  cannot be deleted.
 - **Removal** with files first drops the project from the Indexer, the AST and
   graph stores and CubDB, then deletes the folder with the L2 cache inside it.
   Its ArcadeDB history is left to the normal retention.
 
 Analysis compiles a project, which runs its `mix.exs` and macros in the worker
 container, and the API has no login: only trusted repositories may be added, and
-the port must be reachable from trusted machines only.
+the port must be reachable from trusted machines only. That code runs as the
+daemon's user and can read the token file. The token serves the project's own
+repository only: private Git dependencies are not fetched, and a project that has
+them does not compile.
 
 ### Toolchain Alignment
 
@@ -1117,7 +1133,8 @@ Sub-routers and their domains:
 | /api/search         | Routers.Search         | 3      | Text search, semantic search, semantic status |
 | /api/monitor        | Routers.Monitor        | 5      | SSE stream, history, observe start/stop/status |
 | /api/discovery      | Routers.Discovery      | 5      | Skill introspection, search, report rules, client documentation |
-| /api/projects/sources | Routers.Projects     | 4      | Project sources: list, add or change, update, remove (not offered over MCP) |
+| /api/projects/credentials | Routers.Credentials | 3 | Access tokens by name: list, store, delete (in neither discovery nor MCP) |
+| /api/projects/sources | Routers.Projects     | 4      | Project sources: list, add or change, update, remove (not offered over MCP). Both routers share `Daemon.ProjectRequests`: error statuses, and the refusal of requests a web page could send |
 | *(core endpoint)*   | Endpoint               | 7      | health, ping, status, projects, init, debug, favicon |
 
 Note: `/api/briefing`, `/api/brief`, and `/api/plan` all forward to
@@ -1286,7 +1303,9 @@ node and shows the worker's index. Two modules on the worker side serve it:
 ### Projects page (`/ui/projects`, Build 306)
 
 `MonitorWeb.ProjectsLive` lists the worker's project sources (Section 6) and adds,
-updates and removes them. It holds no rule of its own: it calls `Projects.Sources`
+updates and removes them; since Build 307 it also stores and deletes access
+tokens and chooses the one of each project. A typed token is wrapped on arrival,
+passed on, and never part of the page's state. The page holds no rule of its own: it calls `Projects.Sources`
 on the worker through `MonitorWeb.Remote`, in the background, and shows the answer.
 The worker publishes `:sources_changed` (`Monitor.Notices`, topic
 `project_sources:<node>`) whenever a source or its state changes; the page then
@@ -1541,6 +1560,7 @@ returning after a few releases.
 | Build 304 (unreleased after v0.4.0) | 2026-12-24 | The build folder of each analysed project has a parent folder of its own, so compiles of different projects no longer disturb each other (Section 6). |
 | Build 305 (unreleased after v0.4.0) | 2026-12-24 | Project sources: `Projects.Sources` clones, updates and scans listed GitHub repositories (Sections 3, 6, 13); off unless `GIULIA_MANAGED_PROJECTS=true`. |
 | Build 306 (unreleased after v0.4.0) | 2026-12-24 | Monitor interface: projects page `/ui/projects` (`ProjectsLive`), following the worker's `:sources_changed` notices (Section 16). |
+| Build 307 (unreleased after v0.4.0) | 2026-12-24 | Private repositories: token file `git_credentials.json` (`Projects.Credentials`), `/api/projects/credentials`, state `access_refused`, token part of the projects page (Sections 6, 13, 16). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |

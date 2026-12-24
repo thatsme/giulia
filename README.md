@@ -48,38 +48,103 @@ Giulia ingests output from existing Elixir tools — **Credo, Dialyzer, Sobelow 
 - Git
 - ~7 GB RAM available for containers (worker 4 GB + monitor 2 GB + ArcadeDB ~512 MB). Actual peak depends on codebase size — a 50 k-LOC project comfortably fits; larger codebases may push the worker limit and warrant raising it in `docker-compose.yml`.
 
+### How projects reach Giulia
+
+Giulia reads projects from one folder, `/projects` inside its containers. There are
+two ways to fill it. GitHub clones are the way to start; local folders, the original
+way, stay supported for compatibility with existing installations:
+
+| | GitHub clones (recommended) | Local folders |
+|---|---|---|
+| Where the code comes from | Giulia clones each repository itself | A folder of the host, mounted into the containers |
+| What is analysed | The newest commit pushed to the chosen branch | The files on disk, uncommitted edits included |
+| Kept up to date | Every 5 minutes, or with *Update now* | On request, and automatically for projects in use |
+| Private repositories | Read with a stored access token | Not applicable |
+| Suits | A server, a team, trying Giulia on a repository | One developer who wants answers about work not pushed yet |
+
+**In both cases a project is named by its path, not by its GitHub address.** This is
+for compatibility: every endpoint, MCP tool and existing client identifies a project by
+`path`, and keeps working unchanged with a clone. The address is given once, when the
+project is added:
+
+```
+https://github.com/example/app  --added as "app"-->  /projects/app
+                                                      ?path=/projects/app
+```
+
+A clone belongs to Giulia: it lives where Giulia runs, has no link to a working copy on
+a developer's machine, and local changes in it are discarded by the next update. Work
+that is not pushed is not in the answers.
+
 ### Build and Start
 
 ```bash
 git clone https://github.com/thatsme/giulia.git
 cd giulia
 
-# Build the Docker image
-docker compose build
+# An empty folder for the clones, not one that holds working copies.
+mkdir -p /srv/giulia-projects
+cat >> .env <<'EOF'
+GIULIA_PROJECTS_PATH=/srv/giulia-projects
+GIULIA_MANAGED_PROJECTS=true
+EOF
 
-# Start worker (port 4000) + monitor (port 4001).
-# GIULIA_PROJECTS_PATH is the host folder mounted at /projects (default: the
-# parent of this checkout). GIULIA_HOST_PROJECTS_PATH is the same folder as
-# clients write it, so host paths in requests are translated to /projects.
-GIULIA_PROJECTS_PATH="$(dirname "$(pwd)")" GIULIA_HOST_PROJECTS_PATH="$(dirname "$(pwd)")" docker compose up -d
+# Build the image, start worker (port 4000) + monitor (port 4001)
+docker compose build
+docker compose up -d
 
 # Verify
 curl http://localhost:4000/health
 ```
 
-If a scan answers 422 "Path does not exist or is not a directory", the host-to-container translation is wrong — see [docs/INSTALLATION.md](docs/INSTALLATION.md) for `GIULIA_PROJECTS_PATH` and `GIULIA_HOST_PROJECTS_PATH`.
+Analysing a project compiles it, which runs its code in the worker container, and
+Giulia has no login. Add only trusted repositories, and keep both ports limited to
+trusted machines; the compose file publishes them on `127.0.0.1` only.
 
-### First Scan
+### Add a Project
+
+On the projects page, `http://localhost:4001/ui/projects`: enter the repository address
+and a folder name. Or with the API:
 
 ```bash
+curl -X PUT http://localhost:4000/api/projects/sources/app \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://github.com/example/app"}'
+
+# "state" goes from cloning to scanning to up_to_date
+curl http://localhost:4000/api/projects/sources
+
+# Get the architect brief (full project awareness in one call)
+curl "http://localhost:4000/api/brief/architect?path=/projects/app"
+```
+
+A private repository needs an access token, stored by name on the same page and chosen
+for the project. See
+[Managed projects](docs/INSTALLATION.md#managed-projects) for tokens and their limits.
+
+Clients that send the path of their own working copy, such as `/home/me/code/app`, work
+too: set `GIULIA_HOST_PROJECTS_PATH=/home/me/code` and it is translated to
+`/projects/app`. The folder name must then be the same, letter case included. The
+answers still describe the clone.
+
+### Local Folders (compatibility)
+
+To analyse working copies on the same machine, uncommitted edits included, leave
+`GIULIA_MANAGED_PROJECTS` unset and mount their parent folder:
+
+```bash
+# GIULIA_PROJECTS_PATH is the host folder mounted at /projects (default: the
+# parent of this checkout). GIULIA_HOST_PROJECTS_PATH is the same folder as
+# clients write it, so host paths in requests are translated to /projects.
+GIULIA_PROJECTS_PATH="$(dirname "$(pwd)")" GIULIA_HOST_PROJECTS_PATH="$(dirname "$(pwd)")" docker compose up -d
+
 # Scan a project (host path, translated to the container path, or /projects/<name>)
 curl -X POST http://localhost:4000/api/index/scan \
   -H "Content-Type: application/json" \
   -d '{"path":"/path/to/your/project"}'
-
-# Get the architect brief (full project awareness in one call)
-curl "http://localhost:4000/api/brief/architect?path=/path/to/your/project"
 ```
+
+If a scan answers 422 "Path does not exist or is not a directory", the host-to-container translation is wrong — see [docs/INSTALLATION.md](docs/INSTALLATION.md) for `GIULIA_PROJECTS_PATH` and `GIULIA_HOST_PROJECTS_PATH`.
 
 ### Wire to your LLM client (MCP)
 
@@ -183,7 +248,7 @@ Every panel folds to its title on a click of the title.
 
 ![Storage page: L2 cache check, L1 against L2 and L3, and L2 compaction](docs/screenshot/storage_monitor_01.png)
 
-**Projects page** (`/ui/projects`): on a server, the GitHub repositories the worker clones, updates and scans itself, with their state; add, update now and remove. Off unless `GIULIA_MANAGED_PROJECTS=true` (see [docs/INSTALLATION.md](docs/INSTALLATION.md#managed-projects)).
+**Projects page** (`/ui/projects`): the GitHub repositories the worker clones, updates and scans itself, with their state; add, update now and remove, and the access tokens for private repositories. Off unless `GIULIA_MANAGED_PROJECTS=true` (see [docs/INSTALLATION.md](docs/INSTALLATION.md#managed-projects)).
 
 **Config page** (`/ui/config`): the `priv/config/*.json` files, each marked as the shipped default or a local version, with what a change affects. A file is edited as a form built from it (groups with their descriptions, one field per value, lists one item per line) or as JSON text. *Validate* checks the edit against the shape of the shipped default and the file's own loader; *Save locally* writes it to the override folder (`config.local/` by default) and applies it on both containers without a restart: metrics are recomputed in the background where they depend on the file, and for the files that shape the index the page offers to rescan projects. A form save changes only the text of the edited values, so the local file differs from the default by those values alone. *Back to default* removes the local version.
 

@@ -2,10 +2,10 @@ defmodule Giulia.Projects.SourceRules do
   @moduledoc """
   What a project source may contain: its name (a folder directly under the
   projects root), the address of its GitHub repository and, optionally, the
-  branch to follow. Everything is checked before Git is given any of it.
+  branch to follow and the name of the token to read it with. Everything is checked before Git is given any of it.
   """
 
-  alias Giulia.Projects.Git
+  alias Giulia.Projects.{Credentials, Git}
 
   @host "https://github.com/"
   @address ~r{\Ahttps://github\.com/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+?)(?:\.git)?\z}
@@ -13,7 +13,12 @@ defmodule Giulia.Projects.SourceRules do
   @max_branch_bytes 200
   @fields ~w(url branch credential adopt)
 
-  @type source :: %{name: String.t(), url: String.t(), branch: String.t() | nil}
+  @type source :: %{
+          name: String.t(),
+          url: String.t(),
+          branch: String.t() | nil,
+          credential: String.t() | nil
+        }
   @type invalid :: {:error, {:invalid, String.t()}}
 
   @doc "The address every repository address starts with."
@@ -29,8 +34,9 @@ defmodule Giulia.Projects.SourceRules do
     with :ok <- check_name(name),
          :ok <- check_fields(fields),
          {:ok, url} <- address(fields["url"]),
-         :ok <- check_branch(fields["branch"]) do
-      {:ok, %{name: name, url: url, branch: fields["branch"]}}
+         :ok <- check_branch(fields["branch"]),
+         :ok <- check_credential(fields["credential"]) do
+      {:ok, %{name: name, url: url, branch: fields["branch"], credential: fields["credential"]}}
     end
   end
 
@@ -50,16 +56,13 @@ defmodule Giulia.Projects.SourceRules do
         )
   end
 
-  defp check_fields(%{"credential" => value}) when value != nil,
-    do: invalid("credential is not supported: only public repositories can be added")
-
   defp check_fields(%{"adopt" => value}) when value not in [nil, false],
     do: invalid("adopt is not supported: the project folder must not exist yet")
 
   defp check_fields(fields) do
     case Map.keys(fields) -- @fields do
       [] -> :ok
-      _unknown -> invalid("unknown field; accepted: url, branch")
+      _unknown -> invalid("unknown field; accepted: url, branch, credential")
     end
   end
 
@@ -85,6 +88,9 @@ defmodule Giulia.Projects.SourceRules do
   end
 
   defp check_branch(_branch), do: invalid("branch must be a string")
+
+  defp check_credential(nil), do: :ok
+  defp check_credential(name), do: Credentials.check_name(name)
 
   defp invalid(message), do: {:error, {:invalid, message}}
 end

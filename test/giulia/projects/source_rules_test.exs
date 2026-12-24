@@ -10,7 +10,7 @@ defmodule Giulia.Projects.SourceRulesTest do
   @url "https://github.com/acme/app"
 
   test "an address is stored in one form, with or without .git" do
-    expected = {:ok, %{name: "app", url: @url <> ".git", branch: nil}}
+    expected = {:ok, %{name: "app", url: @url <> ".git", branch: nil, credential: nil}}
     assert SourceRules.parse("app", %{"url" => @url}) == expected
     assert SourceRules.parse("app", %{"url" => @url <> ".git"}) == expected
 
@@ -74,7 +74,7 @@ defmodule Giulia.Projects.SourceRulesTest do
   # Protects: PUT replaces the whole entry, so a misspelt or unsupported field
   # must not silently mean its default.
   test "fields that are unknown or not supported are refused" do
-    for extra <- [%{"brnach" => "x"}, %{"credential" => "team"}, %{"adopt" => true}] do
+    for extra <- [%{"brnach" => "x"}, %{"credential" => "Not A Name"}, %{"adopt" => true}] do
       assert {:error, {:invalid, _}} = SourceRules.parse("app", Map.put(extra, "url", @url))
     end
 

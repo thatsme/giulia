@@ -26,7 +26,7 @@ Complete reference for all REST API endpoints exposed by the Giulia daemon on po
 6. [Search](#search) (3 endpoints)
 7. [Monitor](#monitor) (5 endpoints, and the monitor interface pages)
 8. [Discovery](#discovery) (5 endpoints)
-9. [Project sources](#project-sources) (4 endpoints)
+9. [Project sources](#project-sources) (4 endpoints, and 3 for [access tokens](#access-tokens))
 10. [MCP](#mcp) (Model Context Protocol)
 
 ---
@@ -4063,7 +4063,10 @@ For files that shape the index the page offers to rescan projects. See
 The projects page of the monitor interface: the project sources of the worker
 (see [Project sources](#project-sources)) with their repository, branch, commit,
 last and next update, state and error; a form to add one, and *Update now* and
-*Remove* for each. Removal asks first and keeps the files unless told otherwise.
+*Remove* for each, and a choice of the token it is read with. Removal asks first and
+keeps the files unless told otherwise. A second part lists the
+[access tokens](#access-tokens) by name, stores or replaces one, and deletes an
+unused one; a stored token is never shown.
 Says so, and offers no action, when the worker runs without
 `GIULIA_MANAGED_PROJECTS=true`.
 
@@ -4490,7 +4493,7 @@ curl "http://localhost:4000/api/discovery/docs?name=skill&sha256=$(sha256sum SKI
 
 ## Project sources
 
-Public GitHub repositories that the worker clones, updates every 5 minutes and
+GitHub repositories, public or private, that the worker clones, updates every 5 minutes and
 scans itself. Managed by `Giulia.Daemon.Routers.Projects`.
 
 Off by default: every endpoint answers **403** unless the worker runs with
@@ -4508,6 +4511,7 @@ Every answer about a source has this form:
   "name": "app",
   "url": "https://github.com/example/app.git",
   "branch": null,
+  "credential": null,
   "path": "/projects/app",
   "state": "up_to_date",
   "commit": "0f3c1e0b6a4d2c9e8f7a6b5c4d3e2f1a0b9c8d7e",
@@ -4521,8 +4525,9 @@ Every answer about a source has this form:
 | Field | Meaning |
 |---|---|
 | `branch` | The branch followed; `null` follows the repository's default branch |
+| `credential` | Name of the [token](#access-tokens) it is read with; `null` for a public repository |
 | `path` | The project path for the other endpoints |
-| `state` | `waiting`, `cloning`, `updating`, `scanning`, `up_to_date` or `failed` |
+| `state` | `waiting`, `cloning`, `updating`, `scanning`, `up_to_date`, `access_refused` or `failed`. `access_refused`: the address is wrong, or the repository is private and its token is missing, not valid or not permitted to read it; GitHub does not tell these apart |
 | `analysable` | `false` when the repository has no project marker; `accepted_markers` then lists them. `null` before the first clone |
 | `next_update` | After a failure the wait doubles, up to one hour |
 | `error` | Why the last clone or update failed |
@@ -4533,7 +4538,7 @@ Every source with its state: `{"sources": [...], "count": 1}`.
 
 ### PUT /api/projects/sources/:name
 
-Add a source, or replace its address and branch. `:name` is the folder under
+Add a source, or replace its address, branch and token: a field left out is cleared. `:name` is the folder under
 `/projects`: letters, digits, `.`, `_` and `-`, starting with a letter or digit,
 at most 100 characters.
 
@@ -4541,6 +4546,7 @@ at most 100 characters.
 |---|---|---|
 | `url` | yes | `https://github.com/<owner>/<repository>`, with or without `.git` |
 | `branch` | no | The default branch when absent |
+| `credential` | no | Name of a stored token, for a private repository |
 
 ```bash
 curl -X PUT http://localhost:4000/api/projects/sources/app \
@@ -4555,7 +4561,7 @@ Repeating the same request changes nothing.
 | Status | When |
 |---|---|
 | 409 | A folder or source of that name exists (letter case ignored), or the name holds a clone of another repository |
-| 422 | The name, address or branch is not accepted, or the body has an unknown field |
+| 422 | The name, address or branch is not accepted, no token of that name is stored, or the body has an unknown field |
 
 ### POST /api/projects/sources/:name/update
 
@@ -4575,6 +4581,44 @@ before its name can be added again.
 |---|---|
 | 404 | Unknown source |
 | 409 | The source is being updated; or, with `delete_files=true`, it is being scanned or its folder is not a clone made by the daemon |
+
+### Access tokens
+
+Tokens for private repositories, stored by name. The endpoints follow the rules
+above (**403** when the feature is off, JSON bodies only). They are left out of
+endpoint discovery and of MCP, no answer contains a token, and the request feed
+keeps neither their query string nor their answer. The API has no encryption of its
+own: see [Private repositories](INSTALLATION.md#private-repositories).
+
+| Endpoint | Answer |
+|---|---|
+| `GET /api/projects/credentials` | **200** with the names |
+| `PUT /api/projects/credentials/:name` | Store or replace a token: **204**. The projects using it are updated at once |
+| `DELETE /api/projects/credentials/:name` | **204**; **404** for an unknown name; **409** while a project uses it |
+
+A name holds lower-case letters, digits, `_` and `-`, starts with a letter or digit,
+and has at most 40 characters. The body of the `PUT` is `{"token": "..."}`, 20 to 1000
+characters without spaces; anything else answers **422**.
+
+```bash
+# Reads the token without showing it or leaving it in the shell history.
+read -rs TOKEN
+printf '{"token": "%s"}' "$TOKEN" | curl -X PUT --data-binary @- \
+  -H "Content-Type: application/json" http://localhost:4000/api/projects/credentials/team
+```
+
+```json
+{
+  "credentials": [
+    {"name": "team", "projects": ["app"],
+     "last_use": {"at": "2026-12-24T14:05:12.345678Z", "result": "ok"}}
+  ],
+  "count": 1
+}
+```
+
+`last_use` is the last answer to this token since the worker started: `ok`, `refused`,
+or `null` before the first.
 
 ---
 
@@ -4728,7 +4772,7 @@ Five resource templates are available via the `giulia://` URI scheme:
 
 ### Excluded Endpoints
 
-The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model. The project source endpoints (`/api/projects/sources`) are excluded because they add code that the worker compiles and runs.
+The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model. The project source endpoints (`/api/projects/sources`) are excluded because they add code that the worker compiles and runs, and the token endpoints (`/api/projects/credentials`) because they handle secrets.
 
 The gap between the 86 REST endpoints and the 75 MCP tools is the 6 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint and the 4 project source endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
 

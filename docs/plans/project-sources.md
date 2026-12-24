@@ -1,7 +1,6 @@
 # Project sources: GitHub clones managed from the monitor and the REST API
 
-**Status:** steps 1 and 2 implemented in builds 305 and 306; steps 3 and 4
-proposed.
+**Status:** steps 1 to 3 implemented in builds 305 to 307; step 4 proposed.
 
 **Baseline:** build 303.
 

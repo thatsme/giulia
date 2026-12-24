@@ -11,16 +11,34 @@ defmodule Giulia.Projects.Git do
   A clone made here carries the address it was made from in its own
   configuration (`giulia.source`). A folder without that mark is somebody
   else's and is never updated or deleted.
+
+  ## Tokens
+
+  Only `fetch` is given a token, through the environment of that one process;
+  `priv/git_askpass.sh` answers Git's question for a password with it, for the
+  host of the remote base address only. The token is never in an argument, the
+  remote address or the clone's configuration. Git's credential helpers, which
+  would store it, and its traces, which would print it, are off, and the output
+  is filtered for it.
   """
 
-  alias Giulia.Projects.SourceRules
+  alias Giulia.Projects.{Credentials, SourceRules, Token}
 
-  @type config :: %{root: String.t(), remote_base: String.t(), time_limit_s: pos_integer()}
+  @type config :: %{
+          root: String.t(),
+          remote_base: String.t(),
+          time_limit_s: pos_integer(),
+          credentials: String.t()
+        }
+  @typedoc "`:refused`: no access to the repository, with or without a token."
+  @type failure :: {:error, String.t() | {:refused, String.t()}}
   @type outcome :: {:cloned | :updated | :unchanged, commit :: String.t()}
 
   @mark "giulia.source"
   @kill_after_s 10
   @max_message 500
+  @traces ~w(GIT_TRACE GIT_TRACE_CURL GIT_TRACE_PACKET GIT_TRACE_SETUP GIT_CURL_VERBOSE
+             GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF)
 
   @doc "True when `branch` can be a branch name."
   @spec valid_branch?(String.t()) :: boolean()
@@ -75,7 +93,7 @@ defmodule Giulia.Projects.Git do
   Clone `source` into its temporary folder and rename that into place, so an
   interrupted clone leaves nothing under the project's name.
   """
-  @spec clone(config(), SourceRules.source()) :: {:ok, outcome()} | {:error, String.t()}
+  @spec clone(config(), SourceRules.source()) :: {:ok, outcome()} | failure()
   def clone(config, source) do
     temporary = temporary_folder(config, source.name)
     branch = source.branch || "main"
@@ -108,7 +126,7 @@ defmodule Giulia.Projects.Git do
   true nothing is changed and the answer is `:busy`.
   """
   @spec update(config(), SourceRules.source(), (-> boolean())) ::
-          {:ok, outcome()} | :busy | {:error, String.t()}
+          {:ok, outcome()} | :busy | failure()
   def update(config, source, busy?) do
     path = folder(config, source.name)
     remove_stale_locks(config, path)
@@ -134,9 +152,13 @@ defmodule Giulia.Projects.Git do
     remote = String.replace_prefix(source.url, SourceRules.host(), config.remote_base)
     options = ["--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules"]
 
-    with {:ok, _} <- git(config, path, ["fetch"] ++ options ++ ["--", remote, ref]),
+    with {:ok, token} <- token(config, source),
+         {:ok, _} <- git(config, path, ["fetch"] ++ options ++ ["--", remote, ref], token),
          do: git(config, path, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"])
   end
+
+  defp token(_config, %{credential: nil}), do: {:ok, nil}
+  defp token(config, %{credential: name}), do: Credentials.fetch(config.credentials, name)
 
   defp reset(config, path, commit) do
     with {:ok, _} <- git(config, path, ["reset", "--quiet", "--hard", commit]), do: :ok
@@ -158,20 +180,31 @@ defmodule Giulia.Projects.Git do
     match?({:ok, %{mtime: mtime}} when mtime < time, File.stat(file, time: :posix))
   end
 
-  defp git(config, path, args) do
+  defp git(config, path, args, token \\ nil) do
     # Without the detach settings, `fetch` can leave a clean-up of the
     # repository running behind it, outside the time limit.
-    settings = ["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"]
+    # An empty credential.helper clears the configured ones.
+    settings =
+      Enum.flat_map(
+        ["gc.autoDetach=false", "maintenance.autoDetach=false", "credential.helper="],
+        &["-c", &1]
+      )
+
     limit = ["-k", "#{@kill_after_s}", "#{config.time_limit_s}"]
 
     case System.cmd("timeout", limit ++ ["git", "-C", path] ++ settings ++ args,
            stderr_to_stdout: true,
-           env: environment(config)
+           env: environment(config) ++ password(config, token)
          ) do
-      {output, 0} -> {:ok, String.trim(output)}
+      {output, 0} -> {:ok, output |> hide(token) |> String.trim()}
       {_, code} when code in [124, 137] -> {:error, "stopped after #{config.time_limit_s} s"}
-      {output, _} -> {:error, explain(output)}
+      {output, _} -> {:error, output |> hide(token) |> explain(token)}
     end
+  rescue
+    # When the process cannot be started, the stack trace holds its
+    # environment, the token included: it must not reach a crash report.
+    error in [ErlangError, ArgumentError] ->
+      {:error, "Git cannot be started: #{Exception.message(error)}"}
   end
 
   # GIT_CEILING_DIRECTORIES: a folder that is no repository must not lead Git
@@ -182,16 +215,43 @@ defmodule Giulia.Projects.Git do
       {"GIT_ALLOW_PROTOCOL", URI.parse(config.remote_base).scheme},
       {"GIT_CEILING_DIRECTORIES", config.root},
       {"LC_ALL", "C"}
+      | Enum.map(@traces, &{&1, nil})
     ]
   end
 
-  # GitHub does not tell a missing repository from a private one.
-  defp explain(output) do
-    if output =~ ~r/could not read Username|Authentication failed|repository .* not found/i,
-      do: "no access: the address is wrong, or the repository is private",
-      else: output |> String.replace_invalid() |> String.trim() |> String.slice(-@max_message..-1)
+  # Without a token Git has nobody to ask, and fails instead of waiting.
+  defp password(_config, nil), do: [{"GIT_ASKPASS", nil}, {"SSH_ASKPASS", nil}]
+
+  defp password(config, %Token{value: value}) do
+    remote = URI.parse(config.remote_base)
+
+    [
+      {"GIT_ASKPASS", Application.app_dir(:giulia, "priv/git_askpass.sh")},
+      {"GIULIA_GIT_SCHEME", remote.scheme},
+      {"GIULIA_GIT_HOST", remote.authority},
+      {"GIULIA_GIT_TOKEN", value}
+    ]
   end
 
+  defp hide(output, nil), do: output
+  defp hide(output, %Token{value: value}), do: String.replace(output, value, "[token]")
+
+  # GitHub does not tell a missing repository from a private one.
+  defp explain(output, token) do
+    if output =~
+         ~r/could not read (Username|Password)|Authentication failed|repository .* not found|returned error: 40[13]/i,
+       do: {:refused, refusal(token)},
+       else:
+         output |> String.replace_invalid() |> String.trim() |> String.slice(-@max_message..-1)
+  end
+
+  defp refusal(nil),
+    do: "no access: the address is wrong, or the repository is private and needs a token"
+
+  defp refusal(_token),
+    do: "no access: the address is wrong, or the token is not valid or not permitted to read it"
+
+  defp message({:refused, _message} = refused), do: refused
   defp message(reason) when is_binary(reason), do: reason
   defp message(reason) when is_atom(reason), do: List.to_string(:file.format_error(reason))
 end

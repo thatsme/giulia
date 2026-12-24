@@ -423,7 +423,8 @@ An environment variable of the worker, read when the container is created. The l
 is `project_sources.json` in the data folder (`GIULIA_HOME`, the `giulia_data`
 volume). It is not in `priv/config/` or the override folder, because the files there
 take part in the code digest and a new project must not invalidate the cached
-graphs of the others. See [Managed projects](INSTALLATION.md#managed-projects).
+graphs of the others. The tokens of private repositories are in
+`git_credentials.json` beside it, readable by its owner only (mode `0600`). See [Managed projects](INSTALLATION.md#managed-projects).
 
 ---
 

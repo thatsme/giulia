@@ -42,7 +42,8 @@ defmodule Giulia.MonitorWeb.ProjectsLiveTest do
 
   defp open(conn) do
     {:ok, view, _html} = live(conn, "/ui/projects")
-    render_async(view, 5_000)
+    # A notice of the worker restarts the page's read, so one is not enough.
+    GitHubStandIn.wait_until(fn -> not (render(view) =~ "Reading") end)
     view
   end
 

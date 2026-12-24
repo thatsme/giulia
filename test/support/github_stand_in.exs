@@ -13,7 +13,13 @@ defmodule Giulia.Test.GitHubStandIn do
     dir = Path.join(System.tmp_dir!(), "giulia_github_#{System.unique_integer([:positive])}")
     root = Path.join(dir, "projects")
     File.mkdir_p!(root)
-    %{dir: dir, root: root, file: Path.join(dir, "data/project_sources.json")}
+
+    %{
+      dir: dir,
+      root: root,
+      file: Path.join(dir, "data/project_sources.json"),
+      credentials: Path.join(dir, "data/git_credentials.json")
+    }
   end
 
   @doc """
@@ -27,7 +33,13 @@ defmodule Giulia.Test.GitHubStandIn do
   @spec options(map(), keyword()) :: keyword()
   def options(hub, extra \\ []) do
     Keyword.merge(
-      [root: hub.root, file: hub.file, remote_base: "file://#{hub.dir}/remote/", busy_ms: 100],
+      [
+        root: hub.root,
+        file: hub.file,
+        credentials: hub.credentials,
+        remote_base: "file://#{hub.dir}/remote/",
+        busy_ms: 100
+      ],
       extra
     )
   end

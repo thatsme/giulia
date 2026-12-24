@@ -5,13 +5,11 @@ defmodule Giulia.Daemon.Routers.Projects do
 
   Forwarded from `/api/projects/sources` — paths here are relative to that
   prefix. Every route answers 403 unless `GIULIA_MANAGED_PROJECTS=true`.
-
-  The API has no login, so a page open in a browser that reaches the daemon
-  could send requests to it. A request that changes something is accepted only
-  as JSON or without a body, and never with the `Origin` of another host.
   """
 
   use Giulia.Daemon.SkillRouter
+
+  import Giulia.Daemon.ProjectRequests
 
   alias Giulia.Projects.Sources
 
@@ -24,9 +22,9 @@ defmodule Giulia.Daemon.Routers.Projects do
     endpoint: "GET /api/projects/sources",
     params: %{},
     returns:
-      "JSON {sources: [{name, url, branch, path, state, commit, analysable, last_update, " <>
+      "JSON {sources: [{name, url, branch, credential, path, state, commit, analysable, last_update, " <>
         "next_update, error}], count}. state: waiting, cloning, updating, scanning, " <>
-        "up_to_date or failed.",
+        "up_to_date, access_refused or failed.",
     notes: "403 when GIULIA_MANAGED_PROJECTS is not true.",
     category: "projects"
   }
@@ -38,12 +36,17 @@ defmodule Giulia.Daemon.Routers.Projects do
   end
 
   @skill %{
-    intent: "Add a public GitHub repository as a project, or change its address or branch",
+    intent: "Add a GitHub repository as a project, or change its address, branch or token",
     endpoint: "PUT /api/projects/sources/:name",
     params: %{
       name: @name_param,
       url: %{required: true, in: "body", doc: "https://github.com/<owner>/<repository>"},
-      branch: %{required: false, in: "body", doc: "Branch; the default branch when absent"}
+      branch: %{required: false, in: "body", doc: "Branch; the default branch when absent"},
+      credential: %{
+        required: false,
+        in: "body",
+        doc: "Name of a stored token, for a private repository"
+      }
     },
     returns: "JSON {source}. 202: the clone, update and scan go on in the background.",
     notes:
@@ -101,50 +104,7 @@ defmodule Giulia.Daemon.Routers.Projects do
     send_json(conn, 404, %{error: "not found"})
   end
 
-  defp answer(conn, fun) do
-    case fun.(conn) do
-      %Plug.Conn{} = conn -> conn
-      {:error, {kind, message}} -> send_json(conn, status(kind), %{error: message})
-    end
-  end
-
-  defp changing(conn, fun) do
-    answer(conn, fn conn ->
-      cond do
-        foreign_origin?(conn) -> {:error, {:forbidden, "refused: request from another site"}}
-        untyped_body?(conn) -> {:error, {:media_type, "the body must be application/json"}}
-        true -> fun.(conn)
-      end
-    end)
-  end
-
-  defp foreign_origin?(conn) do
-    case get_req_header(conn, "origin") do
-      [] -> false
-      [origin] -> String.replace(origin, ~r{\Ahttps?://}, "") != host(conn)
-      _ -> true
-    end
-  end
-
-  defp host(conn), do: List.first(get_req_header(conn, "host"), conn.host)
-
-  # A body of another type never gets here: the parser of the router answers
-  # 415. One without a type passes it unread.
-  defp untyped_body?(conn) do
-    get_req_header(conn, "content-type") == [] and
-      (get_req_header(conn, "content-length") not in [[], ["0"]] or
-         get_req_header(conn, "transfer-encoding") != [])
-  end
-
   defp flag(value) when value in [nil, "false"], do: {:ok, false}
   defp flag("true"), do: {:ok, true}
   defp flag(_value), do: {:error, {:invalid, "delete_files must be true or false"}}
-
-  defp status(:invalid), do: 422
-  defp status(:not_found), do: 404
-  defp status(:conflict), do: 409
-  defp status(:forbidden), do: 403
-  defp status(:disabled), do: 403
-  defp status(:media_type), do: 415
-  defp status(:io), do: 500
 end

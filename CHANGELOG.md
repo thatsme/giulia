@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — private repositories, read with stored tokens (build 307)
+
+Access tokens are stored by name on the projects page or through
+`/api/projects/credentials`, and a project source names the one to use
+(`credential`). A stored token is never returned or shown, and Git receives it
+outside its command line and configuration. A repository that cannot be read has
+the new state `access_refused` (before: `failed`); replacing a token tries its
+projects again at once. The request feed records neither the query string nor the
+answer of a request to `/api/projects/credentials`. See
+[API.md](docs/API.md#access-tokens) and
+[INSTALLATION.md](docs/INSTALLATION.md#private-repositories).
+
 ### Added — a page for the projects cloned from GitHub (build 306)
 
 `/ui/projects` on the monitor lists the project sources with their state and adds,

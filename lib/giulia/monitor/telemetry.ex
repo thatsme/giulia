@@ -4,7 +4,8 @@ defmodule Giulia.Monitor.Telemetry do
   `[:giulia, :http, :start | :stop]` from `Plug.Telemetry`: every REST call
   crossing the HTTP boundary is recorded in `Giulia.Monitor.Store` with its
   method, path, query params, status, duration and response body
-  (truncated at 5 KB).
+  (truncated at 5 KB). Of a request about access tokens neither the query
+  string nor the answer is recorded.
   """
 
   @max_response_size 5_000
@@ -52,9 +53,9 @@ defmodule Giulia.Monitor.Telemetry do
       metadata: %{
         method: conn.method,
         path: conn.request_path,
-        query_string: conn.query_string,
+        query_string: if(private?(conn), do: "", else: conn.query_string),
         status: conn.status,
-        resp_body: resp_body,
+        resp_body: if(private?(conn), do: nil, else: resp_body),
         project: project
       },
       timestamp: DateTime.utc_now()
@@ -66,6 +67,12 @@ defmodule Giulia.Monitor.Telemetry do
   # ============================================================================
   # Helpers
   # ============================================================================
+
+  # A forwarded route has moved the start of its path to script_name.
+  defp private?(%{script_name: script_name, path_info: path_info}),
+    do: match?(["api", "projects", "credentials" | _], script_name ++ path_info)
+
+  defp private?(_conn), do: false
 
   defp extract_project_param(conn) do
     case conn.query_string do

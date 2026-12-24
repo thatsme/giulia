@@ -27,6 +27,9 @@ config :giulia, Giulia.MonitorWeb.Endpoint,
 
 config :phoenix, :json_library, Jason
 
+# Form values never written to a log: the projects page takes access tokens.
+config :phoenix, :filter_parameters, ["password", "token"]
+
 # =============================================================================
 # Logging
 # =============================================================================

@@ -3,7 +3,12 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   The projects page of the monitor interface (`/ui/projects`): the GitHub
   repositories the worker clones, updates and scans itself
   (`Giulia.Projects.Sources`), with their state, and the actions add, update
-  now and remove.
+  now, change token and remove; and the names of the access tokens for private
+  repositories, which can be stored, replaced and deleted.
+
+  A token typed into the page is wrapped (`Giulia.Projects.Token`) as soon as
+  it arrives, passed to the worker and forgotten: it is never part of the
+  page's state, and the field is replaced by an empty one.
 
   Every rule is the worker's: the page calls the functions behind the REST
   API (`Giulia.MonitorWeb.Remote`) and shows their answer. When the worker
@@ -16,11 +21,12 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
 
   alias Giulia.Monitor.{Notices, Panels}
   alias Giulia.MonitorWeb.{PanelComponents, Remote}
-  alias Giulia.Projects.Sources
+  alias Giulia.MonitorWeb.ProjectsComponents
+  alias Giulia.Projects.{Sources, Token}
 
   @refresh_ms 10_000
   @action_timeout 150_000
-  @empty_draft %{"name" => "", "url" => "", "branch" => ""}
+  @empty_draft %{"name" => "", "url" => "", "branch" => "", "credential" => ""}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -34,6 +40,8 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
         error: nil,
         off: nil,
         sources: nil,
+        credentials: [],
+        token_field: 0,
         draft: @empty_draft,
         removing: nil,
         message: nil
@@ -66,7 +74,7 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
       error={@error}
     />
     <main class="single">
-      <p :if={!@sources and !@off and !@error} class="muted">Reading…</p>
+      <p :if={!@sources and !@off and !@error and !@message} class="muted">Reading…</p>
       <section :if={@off} id="projects-off" class="panel plain">
         <h2>Projects from GitHub are off</h2>
         <p>
@@ -77,110 +85,19 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
         </p>
       </section>
       <p :if={@message} id="projects-message" class={elem(@message, 0)}>{elem(@message, 1)}</p>
-      <.add_form :if={@sources} draft={@draft} />
-      <.source_table :if={@sources} sources={@sources} removing={@removing} />
+      <ProjectsComponents.add_form :if={@sources} draft={@draft} credentials={@credentials} />
+      <ProjectsComponents.source_table
+        :if={@sources}
+        sources={@sources}
+        credentials={@credentials}
+        removing={@removing}
+      />
+      <ProjectsComponents.token_panel
+        :if={@sources}
+        credentials={@credentials}
+        field={@token_field}
+      />
     </main>
-    """
-  end
-
-  attr(:draft, :map, required: true)
-
-  defp add_form(assigns) do
-    ~H"""
-    <section id="panel-add" class="panel plain">
-      <h2>Add a project</h2>
-      <p class="warn">
-        Adding a repository runs its code: the worker compiles it. Add only
-        repositories you trust.
-      </p>
-      <p class="warn">
-        Giulia has no login: whoever can open this page can add and remove projects
-        and read their analysis.
-      </p>
-      <form id="add-form" phx-change="draft" phx-submit="add" class="row" autocomplete="off">
-        <label>
-          Repository
-          <input
-            type="text"
-            name="url"
-            value={@draft["url"]}
-            size="44"
-            required
-            placeholder="https://github.com/owner/repository"
-          />
-        </label>
-        <label>
-          Folder name <input type="text" name="name" value={@draft["name"]} required />
-        </label>
-        <label>
-          Branch
-          <input type="text" name="branch" value={@draft["branch"]} placeholder="default branch" />
-        </label>
-        <button type="submit">Add</button>
-      </form>
-      <p class="muted">
-        Clients name a project by its path, so the folder name must match the one used
-        on the workstations, letter case included.
-      </p>
-    </section>
-    """
-  end
-
-  attr(:sources, :list, required: true)
-  attr(:removing, :string, default: nil)
-
-  defp source_table(assigns) do
-    ~H"""
-    <section id="panel-projects" class="panel plain projects">
-      <h2>Projects</h2>
-      <p :if={@sources == []} class="muted">No project yet.</p>
-      <table :if={@sources != []} class="table">
-        <tr>
-          <th>Name</th>
-          <th>Repository</th>
-          <th>Branch</th>
-          <th>Commit</th>
-          <th>Last update</th>
-          <th>Next update</th>
-          <th>State</th>
-          <th></th>
-        </tr>
-        <tr :for={s <- @sources} id={"source-" <> s.name}>
-          <td>
-            <.link navigate={"/ui?" <> URI.encode_query(%{"project" => s.path})}>{s.name}</.link>
-          </td>
-          <td><a href={s.url} target="_blank" rel="noreferrer">{repository(s.url)}</a></td>
-          <td>{s.branch || "default"}</td>
-          <td title={s.commit}>{short(s.commit)}</td>
-          <td>{time(s.last_update) || "never"}</td>
-          <td>{time(s.next_update)}</td>
-          <td class="state">
-            <span class={state_class(s.state)}>{state_text(s.state)}</span>
-            <div :if={s.error} class="error">{s.error}</div>
-            <div :if={s.analysable == false} class="warn">
-              Cloned, but cannot be analysed: it has none of {Enum.join(s.accepted_markers, ", ")}
-            </div>
-          </td>
-          <td>
-            <div :if={@removing != s.name} class="row">
-              <button type="button" phx-click="update" phx-value-name={s.name}>Update now</button>
-              <button type="button" phx-click="ask_remove" phx-value-name={s.name}>Remove</button>
-            </div>
-            <form :if={@removing == s.name} id="remove-form" phx-submit="remove">
-              <p>Stop updating {s.name}?</p>
-              <label>
-                <input type="checkbox" name="delete_files" value="true" />
-                also delete its files and its index
-              </label>
-              <div class="row">
-                <button type="submit">Remove</button>
-                <button type="button" phx-click="cancel_remove">Cancel</button>
-              </div>
-            </form>
-          </td>
-        </tr>
-      </table>
-    </section>
     """
   end
 
@@ -199,11 +116,11 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   def handle_event("add", params, socket) do
     draft = draft(params)
     name = String.trim(draft["name"])
-    branch = String.trim(draft["branch"])
 
     fields = %{
       "url" => String.trim(draft["url"]),
-      "branch" => if(branch == "", do: nil, else: branch)
+      "branch" => optional(draft["branch"]),
+      "credential" => optional(draft["credential"])
     }
 
     # The API replaces the entry of a name already listed. A form that says
@@ -215,6 +132,36 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
 
   def handle_event("update", %{"name" => name}, socket),
     do: {:noreply, act(socket, :update, name, :update, [name])}
+
+  # The entry is replaced whole, so it is sent as listed but for the token.
+  def handle_event("credential", %{"name" => name, "credential" => credential}, socket) do
+    case Enum.find(socket.assigns.sources || [], &(&1.name == name)) do
+      nil ->
+        {:noreply, socket}
+
+      source ->
+        fields = %{
+          "url" => source.url,
+          "branch" => source.branch,
+          "credential" => optional(credential)
+        }
+
+        {:noreply, act(socket, :credential, name, :put, [name, fields])}
+    end
+  end
+
+  def handle_event("store_token", params, socket) do
+    socket = assign(socket, token_field: socket.assigns.token_field + 1)
+    name = params["name"]
+
+    case Token.new(params["token"]) do
+      {:ok, token} -> {:noreply, act(socket, :token, name, :put_credential, [name, token])}
+      {:error, {_, message}} -> {:noreply, assign(socket, message: {"error", message})}
+    end
+  end
+
+  def handle_event("delete_token", %{"name" => name}, socket),
+    do: {:noreply, act(socket, :delete_token, name, :delete_credential, [name])}
 
   def handle_event("ask_remove", %{"name" => name}, socket),
     do: {:noreply, assign(socket, removing: name)}
@@ -231,6 +178,13 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
 
     {:noreply,
      socket |> assign(removing: nil) |> act(:remove, name, :remove, [name, delete_files?])}
+  end
+
+  defp optional(text) do
+    case String.trim(text) do
+      "" -> nil
+      text -> text
+    end
   end
 
   defp draft(params), do: Map.merge(@empty_draft, Map.take(params, Map.keys(@empty_draft)))
@@ -253,7 +207,8 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
     worker = socket.assigns.worker
 
     start_async(socket, :read, fn ->
-      {Remote.call(worker, Sources, :list, []), Remote.call(worker, Panels, :projects, [])}
+      {Remote.call(worker, Sources, :list, []), Remote.call(worker, Sources, :credentials, []),
+       Remote.call(worker, Panels, :projects, [])}
     end)
   end
 
@@ -269,9 +224,9 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   def handle_info({:graph_ready, _project}, socket), do: {:noreply, read(socket)}
 
   @impl true
-  def handle_async(:read, {:ok, {sources, projects}}, socket) do
+  def handle_async(:read, {:ok, {sources, credentials, projects}}, socket) do
     socket = if is_list(projects), do: assign(socket, projects: projects), else: socket
-    {:noreply, show(socket, sources)}
+    {:noreply, socket |> show(sources) |> show_credentials(credentials)}
   end
 
   def handle_async(:read, {:exit, reason}, socket),
@@ -295,6 +250,14 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   defp show(socket, {:error, {_kind, message}}),
     do: assign(socket, sources: nil, off: nil, message: {"error", message})
 
+  defp show_credentials(socket, {:ok, credentials}), do: assign(socket, credentials: credentials)
+
+  # The token file cannot be read. The other errors are those of the list.
+  defp show_credentials(socket, {:error, {:io, message}}),
+    do: assign(socket, message: {"error", message})
+
+  defp show_credentials(socket, _error), do: socket
+
   defp report(socket, _action, name, {:error, {:worker_unreachable, _}}),
     do: assign(socket, message: {"error", "#{name}: the worker did not answer"})
 
@@ -307,27 +270,15 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   defp report(socket, :update, name, _ok),
     do: assign(socket, message: {"ok", "#{name}: update started"})
 
+  defp report(socket, :credential, name, _ok),
+    do: assign(socket, message: {"ok", "#{name}: token changed"})
+
+  defp report(socket, :token, name, _ok),
+    do: assign(socket, message: {"ok", "token #{name} stored"})
+
+  defp report(socket, :delete_token, name, _ok),
+    do: assign(socket, message: {"ok", "token #{name} deleted"})
+
   defp report(socket, :remove, name, _ok),
     do: assign(socket, message: {"ok", "#{name} removed"})
-
-  # ---------------------------------------------------------------------------
-  # Text
-  # ---------------------------------------------------------------------------
-
-  defp repository(url),
-    do:
-      url |> String.replace_prefix("https://github.com/", "") |> String.replace_suffix(".git", "")
-
-  defp short(nil), do: "–"
-  defp short(commit), do: String.slice(commit, 0, 8)
-
-  defp time(nil), do: nil
-  defp time(at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
-
-  defp state_text("up_to_date"), do: "up to date"
-  defp state_text(state), do: state
-
-  defp state_class("up_to_date"), do: "ok"
-  defp state_class("failed"), do: "error"
-  defp state_class(_state), do: "warn"
 end

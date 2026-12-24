@@ -16,13 +16,17 @@ defmodule Giulia.Projects.Sources do
 
   Only the folders of listed sources are touched, and of those only clones
   made here (`Giulia.Projects.Git.ownership/2`).
+
+  It also owns the changes of the token file (`Giulia.Projects.Credentials`),
+  since a token in use must not be deleted. It holds token names only, never a
+  token: the task that needs one reads it from the file.
   """
   use GenServer
 
   require Logger
 
   alias Giulia.Context.Indexer
-  alias Giulia.Projects.{Git, SourceFile, SourceRules}
+  alias Giulia.Projects.{Credentials, Git, SourceFile, SourceRules, Token}
 
   @interval_ms :timer.minutes(5)
   @max_interval_ms :timer.hours(1)
@@ -51,7 +55,7 @@ defmodule Giulia.Projects.Sources do
 
   @doc """
   Start the process. Options, all with a default: `:root` (projects root),
-  `:file` (the list), `:remote_base` (what stands in for
+  `:file` (the list), `:credentials` (the token file), `:remote_base` (what stands in for
   `https://github.com/`), `:interval_ms`, `:busy_ms` and `:time_limit_s` (of
   one Git command).
   """
@@ -87,6 +91,25 @@ defmodule Giulia.Projects.Sources do
   @spec remove(String.t(), boolean()) :: :ok | {:error, reason()}
   def remove(name, delete_files?), do: request({:remove, name, delete_files?})
 
+  @doc """
+  The stored tokens by name, never their value: the projects using each and
+  the result of its last use since the daemon started (`ok` or `refused`).
+  """
+  @spec credentials() :: {:ok, [map()]} | {:error, reason()}
+  def credentials, do: request(:credentials)
+
+  @doc "Store `token` as `name`, or replace it; the projects using it are updated now."
+  @spec put_credential(term(), Token.t()) :: :ok | {:error, reason()}
+  def put_credential(name, %Token{} = token) do
+    with :ok <- managed(),
+         :ok <- Credentials.check_name(name),
+         do: request({:put_credential, name, token})
+  end
+
+  @doc "Delete the token `name`, unless a project uses it."
+  @spec delete_credential(String.t()) :: :ok | {:error, reason()}
+  def delete_credential(name), do: request({:delete_credential, name})
+
   defp request(message),
     do: with(:ok <- managed(), do: GenServer.call(__MODULE__, message, @call_timeout_ms))
 
@@ -113,12 +136,15 @@ defmodule Giulia.Projects.Sources do
       git: %{
         root: Keyword.get_lazy(opts, :root, &Giulia.Core.PathMapper.projects_root/0),
         remote_base: Keyword.get(opts, :remote_base, SourceRules.host()),
-        time_limit_s: Keyword.get(opts, :time_limit_s, 600)
+        time_limit_s: Keyword.get(opts, :time_limit_s, 600),
+        credentials: Keyword.get_lazy(opts, :credentials, &Credentials.default_path/0)
       },
       file: Keyword.get_lazy(opts, :file, &SourceFile.default_path/0),
       interval_ms: Keyword.get(opts, :interval_ms, @interval_ms),
       busy_ms: Keyword.get(opts, :busy_ms, @busy_ms),
       entries: %{},
+      # The last use of each token: %{name => %{at: time, result: "ok" | "refused"}}.
+      uses: %{},
       timer: nil,
       file_error: nil
     }
@@ -152,7 +178,8 @@ defmodule Giulia.Projects.Sources do
   def handle_call({:put, source}, _from, state) do
     entry = state.entries[source.name]
 
-    with :ok <- may_put(entry, source, state),
+    with :ok <- known_credential(source.credential, state),
+         :ok <- may_put(entry, source, state),
          {:ok, state} <- store(source, entry, state) do
       state = start_due(state)
       {:reply, {:ok, view(state.entries[source.name], state)}, state}
@@ -185,6 +212,52 @@ defmodule Giulia.Projects.Sources do
     end
   end
 
+  def handle_call(:credentials, _from, state) do
+    case credential_names(state) do
+      {:ok, names} -> {:reply, {:ok, Enum.map(names, &credential_view(&1, state))}, state}
+      {:error, _} = error -> {:reply, error, state}
+    end
+  end
+
+  def handle_call({:put_credential, name, token}, _from, state) do
+    case Credentials.put(state.git.credentials, name, token) do
+      :ok ->
+        state = %{state | uses: Map.delete(state.uses, name)}
+
+        state =
+          name
+          |> users(state)
+          |> Enum.reduce(state, &put_entry(&2, due_now(&2.entries[&1])))
+          |> start_due()
+
+        {:reply, :ok, state}
+
+      {:error, message} ->
+        {:reply, {:error, {:io, message}}, state}
+    end
+  end
+
+  def handle_call({:delete_credential, name}, _from, state) do
+    with {:ok, names} <- credential_names(state),
+         {:stored, true} <- {:stored, name in names},
+         {:users, []} <- {:users, users(name, state)},
+         :ok <- Credentials.delete(state.git.credentials, name) do
+      {:reply, :ok, start_due(%{state | uses: Map.delete(state.uses, name)})}
+    else
+      {:stored, false} ->
+        {:reply, {:error, {:not_found, "no token named #{name}"}}, state}
+
+      {:users, users} ->
+        {:reply, conflict("the token #{name} is used by #{Enum.join(users, ", ")}"), state}
+
+      {:error, message} when is_binary(message) ->
+        {:reply, {:error, {:io, message}}, state}
+
+      {:error, _} = error ->
+        {:reply, error, state}
+    end
+  end
+
   @impl true
   def handle_info(:work, state), do: {:noreply, start_due(state)}
 
@@ -199,6 +272,38 @@ defmodule Giulia.Projects.Sources do
   end
 
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  # ---------------------------------------------------------------------------
+  # Tokens
+  # ---------------------------------------------------------------------------
+
+  defp credential_names(state) do
+    with {:error, message} <- Credentials.names(state.git.credentials),
+         do: {:error, {:io, message}}
+  end
+
+  defp known_credential(nil, _state), do: :ok
+
+  defp known_credential(name, state) do
+    with {:ok, names} <- credential_names(state) do
+      if name in names, do: :ok, else: {:error, {:invalid, "no token named #{name} is stored"}}
+    end
+  end
+
+  defp users(credential, state) do
+    for {name, %{source: %{credential: ^credential}}} <- Enum.sort(state.entries), do: name
+  end
+
+  defp credential_view(name, state),
+    do: %{name: name, projects: users(name, state), last_use: state.uses[name]}
+
+  defp record_use(state, %{using: name}, {:error, {:refused, _}}) when name != nil,
+    do: put_in(state.uses[name], %{at: DateTime.utc_now(), result: "refused"})
+
+  defp record_use(state, %{using: name}, {:ok, _}) when name != nil,
+    do: put_in(state.uses[name], %{at: DateTime.utc_now(), result: "ok"})
+
+  defp record_use(state, _entry, _result), do: state
 
   # ---------------------------------------------------------------------------
   # List
@@ -291,13 +396,16 @@ defmodule Giulia.Projects.Sources do
 
   # due: monotonic milliseconds of the next Git task. scan?: the files are
   # newer than the index, so a scan is owed even if the commit does not
-  # change. again?: asked for while a task was running.
+  # change. again?: asked for while a task was running. using: the token the
+  # last task was started with.
   defp new_entry(source) do
     %{
       source: source,
       commit: nil,
       last_update: nil,
       error: nil,
+      refused?: false,
+      using: nil,
       analysable: nil,
       failures: 0,
       due: now(),
@@ -359,7 +467,7 @@ defmodule Giulia.Projects.Sources do
     task =
       Task.Supervisor.async(Giulia.TaskSupervisor, fn -> bring_up_to_date(git, source, scan?) end)
 
-    %{entry | task: task.ref, again?: false}
+    %{entry | task: task.ref, using: source.credential, again?: false}
   end
 
   defp finish(state, ref, result) do
@@ -370,14 +478,14 @@ defmodule Giulia.Projects.Sources do
       {_name, entry} ->
         entry = finished(%{entry | task: nil}, result, state)
         entry = if entry.again?, do: %{due_now(entry) | again?: false}, else: entry
-        start_due(put_entry(state, entry))
+        start_due(put_entry(record_use(state, entry, result), entry))
     end
   end
 
   defp finished(entry, {:ok, result}, state) do
     wait = if result.scan?, do: state.busy_ms, else: state.interval_ms
 
-    Map.merge(%{entry | error: nil, failures: 0, due: now() + wait}, %{
+    Map.merge(%{entry | error: nil, refused?: false, failures: 0, due: now() + wait}, %{
       commit: result.commit,
       analysable: result.analysable,
       scan?: result.scan?,
@@ -387,11 +495,14 @@ defmodule Giulia.Projects.Sources do
 
   defp finished(entry, :busy, state), do: %{entry | due: now() + state.busy_ms}
 
+  defp finished(entry, {:error, {:refused, message}}, state),
+    do: %{finished(entry, {:error, message}, state) | refused?: true}
+
   defp finished(entry, {:error, message}, state) do
     failures = entry.failures + 1
     wait = min(state.interval_ms * Integer.pow(2, min(failures, 20)), @max_interval_ms)
     Logger.warning("Project source #{entry.source.name}: #{message}")
-    %{entry | error: message, failures: failures, due: now() + wait}
+    %{entry | error: message, refused?: false, failures: failures, due: now() + wait}
   end
 
   defp put_entry(state, entry), do: put_in(state.entries[entry.source.name], entry)
@@ -439,6 +550,7 @@ defmodule Giulia.Projects.Sources do
       name: entry.source.name,
       url: entry.source.url,
       branch: entry.source.branch,
+      credential: entry.source.credential,
       path: Git.folder(state.git, entry.source.name),
       state: state_of(entry),
       commit: entry.commit,
@@ -455,6 +567,7 @@ defmodule Giulia.Projects.Sources do
 
   defp state_of(%{task: nil, error: nil, last_update: nil}), do: "waiting"
   defp state_of(%{task: nil, error: nil}), do: "up_to_date"
+  defp state_of(%{task: nil, refused?: true}), do: "access_refused"
   defp state_of(%{task: nil}), do: "failed"
   defp state_of(%{commit: nil}), do: "cloning"
   defp state_of(_entry), do: "updating"

@@ -100,9 +100,12 @@ docker compose logs -f giulia-monitor
 
 ## Managed projects
 
-On a shared server the projects can be cloned from GitHub by Giulia itself, updated
-every 5 minutes and scanned. The feature is off by default and is not meant for a
-workstation, where `/projects` is the developer's own source tree.
+The recommended way to give Giulia its projects: it clones them from GitHub itself,
+updates them every 5 minutes and scans them. The answers describe the newest pushed
+commit; the [README](../README.md#how-projects-reach-giulia) compares this with
+mounted local folders. The feature is off by default, because `/projects` may be a
+developer's own source tree. Give the clones an empty folder of their own
+(`GIULIA_PROJECTS_PATH`).
 
 1. Limit access to ports 4000 and 4001 to trusted machines. The API has no login,
    and analysing a project compiles it, which runs its code in the worker container.
@@ -113,7 +116,28 @@ workstation, where `/projects` is the developer's own source tree.
 4. Add projects on the monitor's *Projects* page (`/ui/projects`) or with
    `PUT /api/projects/sources/:name` ([API.md](API.md#project-sources)).
 
-Only public repositories are supported. Folders that already exist under `/projects`
+### Private repositories
+
+A private repository is read with an access token, stored on the *Projects* page or
+with `PUT /api/projects/credentials/:name` ([API.md](API.md#access-tokens)) and then
+chosen for the project.
+
+- **Token.** A fine-grained GitHub token limited to the needed repositories, with the
+  single permission *Contents: Read-only*. Such a token covers the repositories of one
+  owner; projects of two owners need two tokens.
+- **Entering it.** Ports 4000 and 4001 speak plain HTTP, so a token entered over the
+  network can be read on the way. An SSH tunnel avoids that:
+  `ssh -L 4001:localhost:4001 <server>`, then `http://localhost:4001/ui/projects`.
+- **Storage.** `git_credentials.json` in the `giulia_data` volume, readable by the
+  daemon's user only. The volume is mounted in both containers, and the code of an
+  analysed project runs as that user: any added project could read the stored tokens.
+- **Expiry.** An expired or revoked token shows as *access refused* on its projects.
+  Storing a new one under the same name tries them again at once.
+- **Private dependencies.** The token is used for the project's repository only. A
+  project whose own Git dependencies are private cannot be compiled, so the answers
+  that need compiled modules are missing for it.
+
+Folders that already exist under `/projects`
 are never changed and cannot be added.
 
 ## Node Configuration (Distributed Erlang)

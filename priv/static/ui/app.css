@@ -187,6 +187,7 @@ textarea.json { min-height: 60vh; }
 .panel.plain h2::before { content: none; }
 .projects th, .projects td { vertical-align: top; white-space: nowrap; padding-right: 16px; }
 .projects td.state { white-space: normal; width: 100%; }
-.projects form { white-space: normal; min-width: 220px; }
+.projects td #remove-form { white-space: normal; min-width: 220px; }
+.projects td .row { flex-wrap: nowrap; }
 .storage .action { border-top: 1px solid #2a2d33; padding: 6px 0; }
 .storage .action:first-of-type { border-top: 0; }
