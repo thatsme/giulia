@@ -1,8 +1,8 @@
 defmodule Giulia.Monitor.Notices do
   @moduledoc """
   Notices published over `Phoenix.PubSub` (`Giulia.PubSub`) for the monitor
-  interface: a project's knowledge graph published, and each telemetry
-  event recorded by `Giulia.Monitor.Store`.
+  interface: a project's knowledge graph published, each telemetry event
+  recorded by `Giulia.Monitor.Store`, and a change of the project sources.
 
   Both nodes start `Giulia.PubSub`, and its process groups span the
   connected nodes, so a process on the monitor receives what the worker
@@ -17,6 +17,9 @@ defmodule Giulia.Monitor.Notices do
       restore).
     * `{:monitor_event, event}` on `events_topic(node)`: `event` as stored
       by `Giulia.Monitor.Store`.
+    * `:sources_changed` on `sources_topic(node)`: a project source of
+      `node` was added or removed, or its state changed
+      (`Giulia.Projects.Sources`).
   """
 
   @pubsub Giulia.PubSub
@@ -28,6 +31,19 @@ defmodule Giulia.Monitor.Notices do
   @doc "Topic of the telemetry events recorded on `node`."
   @spec events_topic(node()) :: String.t()
   def events_topic(node), do: "monitor_events:" <> Atom.to_string(node)
+
+  @doc "Topic of the project source notices published on `node`."
+  @spec sources_topic(node()) :: String.t()
+  def sources_topic(node), do: "project_sources:" <> Atom.to_string(node)
+
+  @doc "Publish that the project sources of this node changed."
+  @spec sources_changed() :: :ok | {:error, term()}
+  def sources_changed,
+    do: Phoenix.PubSub.broadcast(@pubsub, sources_topic(node()), :sources_changed)
+
+  @doc "Subscribe the calling process to the project source notices of `node`."
+  @spec subscribe_sources(node()) :: :ok | {:error, term()}
+  def subscribe_sources(node), do: Phoenix.PubSub.subscribe(@pubsub, sources_topic(node))
 
   @doc "Publish that the graph of `project_path` was published on this node."
   @spec graph_ready(String.t()) :: :ok | {:error, term()}

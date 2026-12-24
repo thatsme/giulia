@@ -4058,6 +4058,21 @@ For files that shape the index the page offers to rescan projects. See
 
 ---
 
+### GET /ui/projects (monitor node, port 4001)
+
+The projects page of the monitor interface: the project sources of the worker
+(see [Project sources](#project-sources)) with their repository, branch, commit,
+last and next update, state and error; a form to add one, and *Update now* and
+*Remove* for each. Removal asks first and keeps the files unless told otherwise.
+Says so, and offers no action, when the worker runs without
+`GIULIA_MANAGED_PROJECTS=true`.
+
+**Parameters (query):** `project` (optional, kept for the other pages).
+
+**Response:** HTML page (LiveView).
+
+---
+
 ### GET /ui/requests (monitor node, port 4001)
 
 The request feed of the monitor interface: the worker's recorded HTTP

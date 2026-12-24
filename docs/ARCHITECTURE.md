@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 305 · v0.4.0 · 2026-12-24
+> **Document version**: Build 306 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -582,7 +582,8 @@ clones them itself. `Projects.Sources` owns a list of public GitHub
 repositories, kept in `project_sources.json` in the data folder (`GIULIA_HOME`)
 and managed through `/api/projects/sources`. The process exists only with
 `GIULIA_MANAGED_PROJECTS=true` and never on the monitor; without it no Git
-command runs and the endpoints answer 403.
+command runs, and every function of `Projects.Sources` refuses, whether called by
+the endpoints (403) or by the monitor's projects page (Section 16).
 
 - **Schedule.** Every source is updated every 5 minutes, in tasks linked to the
   process, at most two at a time and one per project. Each failure in a row
@@ -1282,6 +1283,16 @@ node and shows the worker's index. Two modules on the worker side serve it:
   module not found, depth out of range, unknown analysis), never raised
   across `:erpc`.
 
+### Projects page (`/ui/projects`, Build 306)
+
+`MonitorWeb.ProjectsLive` lists the worker's project sources (Section 6) and adds,
+updates and removes them. It holds no rule of its own: it calls `Projects.Sources`
+on the worker through `MonitorWeb.Remote`, in the background, and shows the answer.
+The worker publishes `:sources_changed` (`Monitor.Notices`, topic
+`project_sources:<node>`) whenever a source or its state changes; the page then
+reads the list again, as it does after a graph-ready notice and every 10 seconds.
+When the worker manages no projects the page says so and offers no action.
+
 ### Monitor interface (`/ui`, Build 223)
 
 On the monitor node, `Giulia.MonitorWeb.Endpoint` (Phoenix, Bandit adapter)
@@ -1295,7 +1306,7 @@ Cytoscape.js is vendored under `priv/static/ui/vendor/`. Every asset
 address carries the build number (`?v=<build>`), so an upgraded monitor is
 not shown with a browser's cached copies of the previous build's files.
 
-Five pages share a header with a menu, the project choice and, on the
+Six pages share a header with a menu, the project choice and, on the
 right, the daemon's version and build: `MonitorWeb.MonitorLive` (`/ui`,
 the graph page), `MonitorWeb.RequestsLive` (`/ui/requests`, the
 worker's request feed, filtered by project and path prefixes),
@@ -1529,6 +1540,7 @@ returning after a few releases.
 | Build 303 (unreleased after v0.4.0) | 2026-12-24 | `Compiled.Comparison` counts modules nothing starts and names that occur only as an atom apart; `Compiled.CallbackCheck` checks callback edges against the loaded modules (Section 6). |
 | Build 304 (unreleased after v0.4.0) | 2026-12-24 | The build folder of each analysed project has a parent folder of its own, so compiles of different projects no longer disturb each other (Section 6). |
 | Build 305 (unreleased after v0.4.0) | 2026-12-24 | Project sources: `Projects.Sources` clones, updates and scans listed GitHub repositories (Sections 3, 6, 13); off unless `GIULIA_MANAGED_PROJECTS=true`. |
+| Build 306 (unreleased after v0.4.0) | 2026-12-24 | Monitor interface: projects page `/ui/projects` (`ProjectsLive`), following the worker's `:sources_changed` notices (Section 16). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |

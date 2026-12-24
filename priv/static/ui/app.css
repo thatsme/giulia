@@ -181,5 +181,12 @@ textarea.json { min-height: 60vh; }
 .table { border-collapse: collapse; width: 100%; }
 .table th, .table td { text-align: left; padding: 2px 8px 2px 0; overflow-wrap: anywhere; }
 .profile { margin: 4px 0 8px 12px; }
+/* Projects page: panels that do not fold; only the state column wraps. */
+.panel.plain { margin-bottom: 12px; }
+.panel.plain h2 { cursor: default; }
+.panel.plain h2::before { content: none; }
+.projects th, .projects td { vertical-align: top; white-space: nowrap; padding-right: 16px; }
+.projects td.state { white-space: normal; width: 100%; }
+.projects form { white-space: normal; min-width: 220px; }
 .storage .action { border-top: 1px solid #2a2d33; padding: 6px 0; }
 .storage .action:first-of-type { border-top: 0; }

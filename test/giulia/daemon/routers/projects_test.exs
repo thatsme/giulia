@@ -24,18 +24,9 @@ defmodule Giulia.Daemon.Routers.ProjectsTest do
   end
 
   defp managed(%{hub: hub}) do
-    set_env("GIULIA_MANAGED_PROJECTS", "true")
+    GitHubStandIn.enable()
     start_supervised!({Sources, GitHubStandIn.options(hub)})
     :ok
-  end
-
-  defp set_env(name, value) do
-    previous = System.get_env(name)
-    System.put_env(name, value)
-
-    on_exit(fn ->
-      if previous, do: System.put_env(name, previous), else: System.delete_env(name)
-    end)
   end
 
   defp request(method, path, body \\ nil, headers \\ []) do
@@ -72,13 +63,13 @@ defmodule Giulia.Daemon.Routers.ProjectsTest do
 
     test "only the exact value true enables it" do
       for value <- ["", "false", "1", "TRUE"] do
-        set_env("GIULIA_MANAGED_PROJECTS", value)
+        GitHubStandIn.set_env("GIULIA_MANAGED_PROJECTS", value)
         refute Sources.enabled?()
       end
     end
 
     test "the monitor never manages projects" do
-      set_env("GIULIA_MANAGED_PROJECTS", "true")
+      GitHubStandIn.enable()
       assert Sources.enabled?()
       previous = System.get_env("GIULIA_ROLE")
       System.put_env("GIULIA_ROLE", "monitor")

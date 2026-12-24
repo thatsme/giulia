@@ -6,6 +6,12 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — a page for the projects cloned from GitHub (build 306)
+
+`/ui/projects` on the monitor lists the project sources with their state and adds,
+updates and removes them, by the same rules as `/api/projects/sources`. Without
+`GIULIA_MANAGED_PROJECTS=true` on the worker it says so and offers no action.
+
 ### Added — projects cloned and kept up to date from GitHub (build 305)
 
 With `GIULIA_MANAGED_PROJECTS=true` the worker clones the public GitHub

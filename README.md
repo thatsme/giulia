@@ -155,7 +155,7 @@ LLM client / scripts
 
 A Phoenix LiveView interface served by the monitor container. It reads the
 worker's index over Erlang distribution and updates itself after every scan,
-without a page reload. A header menu switches between five pages, keeping
+without a page reload. A header menu switches between six pages, keeping
 the selected project.
 
 **Graph page** (`/ui?project=/projects/<name>&focus=<Module>`):
@@ -182,6 +182,8 @@ Every panel folds to its title on a click of the title.
 **Storage page** (`/ui/storage`): for the selected project, on demand, the L2 cache check (Merkle tree), L1 against L2, L1 against L3 (ArcadeDB), and the compaction of the L2 cache (confirmed first, optionally pruning old ArcadeDB builds), each with its verdict and full report.
 
 ![Storage page: L2 cache check, L1 against L2 and L3, and L2 compaction](docs/screenshot/storage_monitor_01.png)
+
+**Projects page** (`/ui/projects`): on a server, the GitHub repositories the worker clones, updates and scans itself, with their state; add, update now and remove. Off unless `GIULIA_MANAGED_PROJECTS=true` (see [docs/INSTALLATION.md](docs/INSTALLATION.md#managed-projects)).
 
 **Config page** (`/ui/config`): the `priv/config/*.json` files, each marked as the shipped default or a local version, with what a change affects. A file is edited as a form built from it (groups with their descriptions, one field per value, lists one item per line) or as JSON text. *Validate* checks the edit against the shape of the shipped default and the file's own loader; *Save locally* writes it to the override folder (`config.local/` by default) and applies it on both containers without a restart: metrics are recomputed in the background where they depend on the file, and for the files that shape the index the page offers to rescan projects. A form save changes only the text of the edited values, so the local file differs from the default by those values alone. *Back to default* removes the local version.
 

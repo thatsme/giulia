@@ -3,7 +3,10 @@ defmodule Giulia.Projects.Sources do
   The projects Giulia clones from GitHub itself, keeps up to date and scans.
 
   Off unless `GIULIA_MANAGED_PROJECTS=true`, and never on the monitor. When
-  off this process is not started and no Git command runs.
+  off this process is not started, no Git command runs, and every function
+  answers `{:error, {:disabled, message}}`. The REST API
+  (`Giulia.Daemon.Routers.Projects`) and the monitor's projects page call the
+  same functions.
 
   The process owns the list (`Giulia.Projects.SourceFile`) and the schedule.
   Git work runs in tasks linked to it, at most two at a time and one per
@@ -33,6 +36,7 @@ defmodule Giulia.Projects.Sources do
           | {:not_found, String.t()}
           | {:conflict, String.t()}
           | {:io, String.t()}
+          | {:disabled, String.t()}
   @type view :: map()
 
   # ---------------------------------------------------------------------------
@@ -57,7 +61,7 @@ defmodule Giulia.Projects.Sources do
   @doc "Every source with its state, sorted by name."
   @spec list() :: {:ok, [view()]} | {:error, reason()}
   def list do
-    with {:ok, views} <- GenServer.call(__MODULE__, :list, @call_timeout_ms),
+    with {:ok, views} <- request(:list),
          do: {:ok, Enum.map(views, &with_scan/1)}
   end
 
@@ -67,21 +71,33 @@ defmodule Giulia.Projects.Sources do
   """
   @spec put(term(), term()) :: {:ok, view()} | {:error, reason()}
   def put(name, fields) do
-    with {:ok, source} <- SourceRules.parse(name, fields),
-         do: GenServer.call(__MODULE__, {:put, source}, @call_timeout_ms)
+    with :ok <- managed(),
+         {:ok, source} <- SourceRules.parse(name, fields),
+         do: request({:put, source})
   end
 
   @doc "Update the source `name` now."
   @spec update(String.t()) :: {:ok, view()} | {:error, reason()}
-  def update(name), do: GenServer.call(__MODULE__, {:update, name}, @call_timeout_ms)
+  def update(name), do: request({:update, name})
 
   @doc """
   Take the source `name` off the list. With `delete_files?` its clone, the
   cache inside it and its index in memory go too.
   """
   @spec remove(String.t(), boolean()) :: :ok | {:error, reason()}
-  def remove(name, delete_files?),
-    do: GenServer.call(__MODULE__, {:remove, name, delete_files?}, @call_timeout_ms)
+  def remove(name, delete_files?), do: request({:remove, name, delete_files?})
+
+  defp request(message),
+    do: with(:ok <- managed(), do: GenServer.call(__MODULE__, message, @call_timeout_ms))
+
+  defp managed do
+    if enabled?(),
+      do: :ok,
+      else:
+        {:error,
+         {:disabled,
+          "project sources are off on this node; GIULIA_MANAGED_PROJECTS=true turns them on"}}
+  end
 
   # ---------------------------------------------------------------------------
   # Server
@@ -321,8 +337,10 @@ defmodule Giulia.Projects.Sources do
     |> schedule(later)
   end
 
+  # Every change of an entry ends here, so the notice goes out here too.
   # Sources due but waiting for a free task start when one ends.
   defp schedule(state, later) do
+    Giulia.Monitor.Notices.sources_changed()
     if state.timer, do: Process.cancel_timer(state.timer)
 
     timer =

@@ -12,7 +12,11 @@ defmodule Giulia.MonitorWeb.PanelComponents do
   Page header: page menu, project choice, the node the data comes from and,
   on the right, the monitor's version and build.
   """
-  attr(:page, :atom, required: true, values: [:graph, :requests, :runtime, :storage, :config])
+  attr(:page, :atom,
+    required: true,
+    values: [:graph, :requests, :runtime, :storage, :config, :projects]
+  )
+
   attr(:projects, :list, required: true)
   attr(:project, :string, default: nil)
   attr(:worker, :atom, required: true)
@@ -47,6 +51,12 @@ defmodule Giulia.MonitorWeb.PanelComponents do
         </.link>
         <.link navigate={page_path("/ui/config", @project)} class={@page == :config && "current"}>
           Config
+        </.link>
+        <.link
+          navigate={page_path("/ui/projects", @project)}
+          class={@page == :projects && "current"}
+        >
+          Projects
         </.link>
       </nav>
       <form id="project-form" phx-change="project">

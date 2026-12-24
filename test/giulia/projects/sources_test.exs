@@ -18,6 +18,7 @@ defmodule Giulia.Projects.SourcesTest do
   @files %{"GIULIA.md" => "# fixture\n", "lib/a.ex" => "defmodule Src.A do\nend\n"}
 
   setup do
+    enable()
     hub = GitHubStandIn.new()
 
     on_exit(fn ->

@@ -110,8 +110,8 @@ workstation, where `/projects` is the developer's own source tree.
 2. Remove any timer or script that updates the same folders.
 3. Set `GIULIA_MANAGED_PROJECTS=true` in `.env` and recreate the worker with
    `docker compose up -d giulia-worker`.
-4. Add projects with `PUT /api/projects/sources/:name`
-   ([API.md](API.md#project-sources)).
+4. Add projects on the monitor's *Projects* page (`/ui/projects`) or with
+   `PUT /api/projects/sources/:name` ([API.md](API.md#project-sources)).
 
 Only public repositories are supported. Folders that already exist under `/projects`
 are never changed and cannot be added.

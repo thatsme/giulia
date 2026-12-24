@@ -31,7 +31,7 @@ defmodule Giulia.Daemon.Routers.Projects do
     category: "projects"
   }
   get "/" do
-    managed(conn, fn conn ->
+    answer(conn, fn conn ->
       with {:ok, sources} <- Sources.list(),
            do: send_json(conn, 200, %{sources: sources, count: length(sources)})
     end)
@@ -101,21 +101,15 @@ defmodule Giulia.Daemon.Routers.Projects do
     send_json(conn, 404, %{error: "not found"})
   end
 
-  defp managed(conn, fun) do
-    if Sources.enabled?() do
-      case fun.(conn) do
-        %Plug.Conn{} = conn -> conn
-        {:error, {kind, message}} -> send_json(conn, status(kind), %{error: message})
-      end
-    else
-      send_json(conn, 403, %{
-        error: "project sources are off on this node; GIULIA_MANAGED_PROJECTS=true turns them on"
-      })
+  defp answer(conn, fun) do
+    case fun.(conn) do
+      %Plug.Conn{} = conn -> conn
+      {:error, {kind, message}} -> send_json(conn, status(kind), %{error: message})
     end
   end
 
   defp changing(conn, fun) do
-    managed(conn, fn conn ->
+    answer(conn, fn conn ->
       cond do
         foreign_origin?(conn) -> {:error, {:forbidden, "refused: request from another site"}}
         untyped_body?(conn) -> {:error, {:media_type, "the body must be application/json"}}
@@ -150,6 +144,7 @@ defmodule Giulia.Daemon.Routers.Projects do
   defp status(:not_found), do: 404
   defp status(:conflict), do: 409
   defp status(:forbidden), do: 403
+  defp status(:disabled), do: 403
   defp status(:media_type), do: 415
   defp status(:io), do: 500
 end

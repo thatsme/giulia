@@ -27,5 +27,6 @@ defmodule Giulia.MonitorWeb.Router do
     live("/runtime", RuntimeLive)
     live("/storage", StorageLive)
     live("/config", ConfigLive)
+    live("/projects", ProjectsLive)
   end
 end

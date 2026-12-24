@@ -32,6 +32,21 @@ defmodule Giulia.Test.GitHubStandIn do
     )
   end
 
+  @doc "Turn managed projects on until the end of the test."
+  @spec enable() :: :ok
+  def enable, do: set_env("GIULIA_MANAGED_PROJECTS", "true")
+
+  @doc "Set an environment variable until the end of the test."
+  @spec set_env(String.t(), String.t()) :: :ok
+  def set_env(name, value) do
+    previous = System.get_env(name)
+    System.put_env(name, value)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      if previous, do: System.put_env(name, previous), else: System.delete_env(name)
+    end)
+  end
+
   @doc "Commit `files` to acme/`name`, which is created on its first commit."
   @spec commit(map(), String.t(), %{String.t() => String.t()}, keyword()) :: String.t()
   def commit(hub, name, files, opts \\ []) do
