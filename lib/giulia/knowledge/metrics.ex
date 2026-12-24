@@ -719,6 +719,8 @@ defmodule Giulia.Knowledge.Metrics do
       end)
       |> with_imported_template_locals(imports_by_module)
 
+    template_qualified = with_aliased_template_names(template_refs, module_index, all_asts)
+
     # Reached without a direct call: generated, ignored, protocol
     # implementation, router action, dispatch pattern, implicit function,
     # behaviour callback (declared, or marked `@impl` in source), function
@@ -734,7 +736,7 @@ defmodule Giulia.Knowledge.Metrics do
         MapSet.member?(Giulia.Config.DispatchInvariants.implicit_functions(), name_arity) or
         MapSet.member?(impl_callbacks, {func.module, to_string(func.name), func.arity}) or
         MapSet.member?(reference_targets, "#{func.module}.#{func.name}/#{func.arity}") or
-        MapSet.member?(template_refs.qualified, "#{func.module}.#{func.name}") or
+        MapSet.member?(template_qualified, "#{func.module}.#{func.name}") or
         template_local_match?(template_locals_per_module, func)
     end
 
@@ -1761,6 +1763,29 @@ defmodule Giulia.Knowledge.Metrics do
         acc -> Map.update(acc, provider, MapSet.new([name]), &MapSet.put(&1, name))
       end
     end)
+  end
+
+  # The qualified names in templates, as written and resolved through the
+  # aliases the template sees.
+  defp with_aliased_template_names(template_refs, module_index, all_asts) do
+    directives =
+      Map.new(module_index, fn {path, module} -> {module, all_asts[path][:imports] || []} end)
+
+    for {path, names} <- template_refs.qualified_per_file,
+        module = Giulia.Knowledge.TemplateReferences.conventional_view_module(path, module_index),
+        aliases = template_aliases(module, directives),
+        name <- names,
+        reduce: template_refs.qualified do
+      acc -> MapSet.put(acc, Giulia.AST.LexicalScope.resolve_alias_prefix(name, aliases))
+    end
+  end
+
+  # The aliases in the file of the module the template is bound to, over those
+  # of the project modules it `use`s, which may inject them.
+  defp template_aliases(module, directives) do
+    own = Map.get(directives, module, [])
+    used = for %{type: :use, module: name} <- own, d <- Map.get(directives, name, []), do: d
+    (used ++ own) |> Enum.flat_map(&alias_entry/1) |> Map.new()
   end
 
   defp template_local_match?(template_locals_per_module, func) do

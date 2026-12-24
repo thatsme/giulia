@@ -20,7 +20,9 @@ defmodule Giulia.Knowledge.TemplateReferences do
     * **Qualified** — the template explicitly names the receiving
       module (`{Module.Sub.fn(args)}`, `&Module.Sub.fn/N`,
       `<Module.Sub.fn args />`). Resolve to `"Module.Sub.fn"`
-      directly.
+      directly. The module is given as written: the consumer resolves
+      an aliased name (`<Panel.show>`) in the module the template is
+      bound to, found as for a local name.
 
     * **Local** — the template invokes a function without a module
       prefix (`{plausible_url()}`, `<.flash_group flash={@flash} />`).
@@ -44,6 +46,7 @@ defmodule Giulia.Knowledge.TemplateReferences do
 
       %{
         qualified: MapSet.t(),                  # "Mod.Sub.fn" strings (no arity)
+        qualified_per_file: %{file_path => MapSet.t("Mod.Sub.fn")},
         local_per_file: %{file_path => MapSet.t(fn_name)}
       }
 
@@ -58,6 +61,7 @@ defmodule Giulia.Knowledge.TemplateReferences do
 
   @type result :: %{
           qualified: MapSet.t(),
+          qualified_per_file: %{String.t() => MapSet.t()},
           local_per_file: %{String.t() => MapSet.t()}
         }
 
@@ -80,7 +84,9 @@ defmodule Giulia.Knowledge.TemplateReferences do
       |> Enum.flat_map(&template_files_under/1)
       |> Enum.uniq()
 
-    Enum.reduce(files, %{qualified: MapSet.new(), local_per_file: %{}}, fn path, acc ->
+    empty = %{qualified: MapSet.new(), qualified_per_file: %{}, local_per_file: %{}}
+
+    Enum.reduce(files, empty, fn path, acc ->
       case File.read(path) do
         {:ok, source} -> ingest_file(acc, path, source)
         _ -> acc
@@ -108,13 +114,13 @@ defmodule Giulia.Knowledge.TemplateReferences do
 
     %{
       qualified: MapSet.union(acc.qualified, qualified),
-      local_per_file:
-        if(MapSet.size(locals) == 0,
-          do: acc.local_per_file,
-          else: Map.put(acc.local_per_file, path, locals)
-        )
+      qualified_per_file: put_refs(acc.qualified_per_file, path, qualified),
+      local_per_file: put_refs(acc.local_per_file, path, locals)
     }
   end
+
+  defp put_refs(per_file, path, refs),
+    do: if(MapSet.size(refs) == 0, do: per_file, else: Map.put(per_file, path, refs))
 
   # ============================================================================
   # Per-file extraction

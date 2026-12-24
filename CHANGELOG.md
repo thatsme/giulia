@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — functions a template names through an alias are in use (build 299)
+
+With `alias MyAppWeb.Config.Panel` in a LiveView, `<Panel.show>` or
+`{Panel.title(@x)}` in its `.heex` file calls the function, but only names
+written in full were recognised and the function was reported as dead code.
+Names now resolve through the aliases of the module the template belongs to,
+including those a `use MyAppWeb, :html` injects (`<Layouts.app>`).
+
 ### Fixed — the body reader of a plug is in use (build 298)
 
 `plug Plug.Parsers, body_reader: {MyAppWeb.BodyReader, :read_body, []}` calls

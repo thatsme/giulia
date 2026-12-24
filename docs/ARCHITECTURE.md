@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 298 · v0.4.0 · 2026-12-24
+> **Document version**: Build 299 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -857,6 +857,9 @@ which also counts what reaches a function without a call-shaped node:
   `quote` of each project module the file `use`s (`use MyAppWeb, :html`
   importing `CoreComponents`). Local names in a `.heex` template count in the
   imports of the module the template is bound to.
+- **Aliases in `.heex` templates.** `<Panel.show>` and `{Panel.title(@x)}`
+  resolve through the aliases in the file of the module the template is bound
+  to, and those in the files of the project modules it `use`s.
 - **Names given to the compiler or a framework:** `plug :name` (a function
   plug, `name/2`), `use X` (`X.__using__/1`), `@before_compile X`
   (`X.__before_compile__/1`).
@@ -1469,6 +1472,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 299 (unreleased after v0.4.0) | 2026-12-24 | Dead-code detection resolves the module names in `.heex` templates through the aliases of the module the template is bound to. |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |
