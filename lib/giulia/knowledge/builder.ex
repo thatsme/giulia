@@ -210,7 +210,9 @@ defmodule Giulia.Knowledge.Builder do
     # (`on_mount Mod`, `live_session :x, on_mount: Mod`) calls
     # Mod.on_mount/4, `{:calls, :on_mount}`, and
     # `live_dashboard "/x", metrics: Mod` calls Mod.metrics/0,
-    # `{:calls, :live_dashboard}`.
+    # `{:calls, :live_dashboard}`. `plug Plug.Parsers, body_reader:
+    # {Mod, :read, args}` calls Mod.read(conn, opts, ...args),
+    # `{:calls, :body_reader}`.
     #
     # Pass 14: Injected-def edges. A `def` in the quote of a project's
     # `__using__` is compiled into each module that uses it and is no function
@@ -2270,7 +2272,7 @@ defmodule Giulia.Knowledge.Builder do
 
   @route_macros [:get, :post, :put, :patch, :delete, :head, :options, :match, :forward]
 
-  @named_calls [:function_plug, :module_plug, :on_mount, :live_dashboard]
+  @named_calls [:function_plug, :module_plug, :on_mount, :live_dashboard, :body_reader]
 
   @plug_line ~r/^\s*(?:plug|pipe_through|on_mount|live_session|live_dashboard)[ (]/m
 
@@ -2338,8 +2340,9 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   # A plug is visited as the calls it makes: name(conn, opts), or
-  # Mod.init(opts) and Mod.call(conn, opts).
-  defp plug_visits({:plug, _, [plug | _]}, _scope, true, _use_injections), do: plug_call(plug)
+  # Mod.init(opts) and Mod.call(conn, opts), and the `body_reader:` it is given.
+  defp plug_visits({:plug, _, [plug | options]}, _scope, true, _use_injections),
+    do: plug_call(plug) ++ body_reader_call(options)
 
   # `pipe_through` names pipelines and plugs, one or a list. A pipeline is no
   # function of the source, so it gets no edge.
@@ -2385,6 +2388,22 @@ defmodule Giulia.Knowledge.Builder do
   end
 
   defp plug_call(_other), do: []
+
+  # `body_reader: {Mod, :name, args}` is called as Mod.name(conn, opts, ...args).
+  defp body_reader_call(options) do
+    reader =
+      options |> Enum.flat_map(&literal_list/1) |> List.flatten() |> option(:body_reader)
+
+    case reader do
+      {:{}, _, [module, {:__block__, _, [name]}, {:__block__, _, [args]}]}
+      when is_atom(name) and is_list(args) ->
+        call = {{:., [], [module, name]}, [], [:conn, :opts | args]}
+        [{:body_reader, length(args) + 2, call}]
+
+      _ ->
+        []
+    end
+  end
 
   # A hook is `Mod` or `{Mod, arg}`, called as Mod.on_mount(arg, params,
   # session, socket).

@@ -682,6 +682,7 @@ defmodule Giulia.Knowledge.Metrics do
                  :module_plug,
                  :on_mount,
                  :live_dashboard,
+                 :body_reader,
                  :view_render
                ],
           edge.label

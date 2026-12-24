@@ -551,7 +551,8 @@ defmodule Giulia.Knowledge.Store.Reader do
   edges from Builder Passes 7-11 (protocol_impl, behaviour_impl,
   router_dispatch, mfa_ref, capture_ref, apply_ref, logger_handler,
   use_import_ref), 13
-  (route_body, function_plug, module_plug, on_mount, live_dashboard), 14 (injected_def)
+  (route_body, function_plug, module_plug, on_mount, live_dashboard,
+  body_reader), 14 (injected_def)
   and 15 (view_render) —
   those go module→function or function→function, so module-level
   visualizations show defimpls of project protocols, controller actions,

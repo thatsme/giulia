@@ -561,6 +561,81 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
     assert Enum.map(result.affected_callers, & &1.module) == ["Dc.Router"]
   end
 
+  describe "body_reader" do
+    @readers """
+    defmodule Br.Reader do
+      def read(conn, opts), do: {conn, opts}
+      def read(conn, opts, limit), do: {conn, opts, limit}
+      def read, do: nil
+    end
+    """
+
+    defp reader_targets(dir, options) do
+      endpoint = """
+      defmodule Br.Endpoint do
+        use Phoenix.Endpoint, otp_app: :br
+        alias Br.Reader, as: R
+        plug Plug.Parsers, #{options}
+      end
+      """
+
+      targets(graph(dir, [@readers, endpoint]), "Br.Endpoint", :body_reader)
+    end
+
+    test "is called with the conn and the options before its own arguments", ctx do
+      for {options, target} <- [
+            {"parsers: [:json], body_reader: {Br.Reader, :read, []}", "read/2"},
+            {"[body_reader: {R, :read, [100]}, pass: []]", "read/3"}
+          ] do
+        assert reader_targets(ctx.tmp_dir, options) == ["Br.Reader.#{target}"]
+      end
+    end
+
+    test "nil, an unknown function, a variable or other arguments add no edge", ctx do
+      for options <- [
+            "parsers: [:json]",
+            "body_reader: nil",
+            "body_reader: {Br.Reader, :missing, []}",
+            "body_reader: {Br.Reader, :read, @args}",
+            "body_reader: {Br.Reader, :read}",
+            "body_reader: reader",
+            "[]"
+          ] do
+        assert reader_targets(ctx.tmp_dir, options) == []
+      end
+    end
+
+    test "dead_code and pre_impact_check know the reader", %{tmp_dir: dir} do
+      endpoint = """
+      defmodule Br.Endpoint do
+        use Phoenix.Endpoint, otp_app: :br
+        plug Plug.Parsers, body_reader: {Br.Reader, :read, []}
+      end
+      """
+
+      graph = graph(dir, [@readers, endpoint])
+
+      for path <- Path.wildcard(Path.join(dir, "*.ex")) do
+        {:ok, data} = Processor.analyze_file(path)
+        Giulia.Context.Store.put_ast(dir, path, data)
+      end
+
+      on_exit(fn -> Giulia.Context.Store.clear_asts(dir) end)
+
+      {:ok, %{dead: dead}} = Giulia.Knowledge.Metrics.dead_code(graph, dir)
+      assert Enum.sort(Enum.map(dead, & &1.arity)) == [0, 3]
+
+      {:ok, result} =
+        Impact.pre_impact_check(graph, dir, %{
+          "action" => "remove_function",
+          "module" => "Br.Reader",
+          "target" => "read/2"
+        })
+
+      assert Enum.map(result.affected_callers, & &1.module) == ["Br.Endpoint"]
+    end
+  end
+
   describe "live_dashboard" do
     @telemetry """
     defmodule Ld.Telemetry do

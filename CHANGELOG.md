@@ -6,6 +6,13 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — the body reader of a plug is in use (build 298)
+
+`plug Plug.Parsers, body_reader: {MyAppWeb.BodyReader, :read_body, []}` calls
+`read_body/2`: Plug puts the connection and the options before the listed
+arguments. The function was reported as dead code and `pre_impact_check` found
+no caller. The module with the `plug` now has an edge to it.
+
 ### Fixed — callbacks of a logger handler are in use (build 297)
 
 `:logger.add_handler(id, MyApp.Handler, config)` makes Erlang's logger call
