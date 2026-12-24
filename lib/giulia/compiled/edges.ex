@@ -17,6 +17,9 @@ defmodule Giulia.Compiled.Edges do
     * `:mf` - named as `{Mod, :fun}` in a function the source does not contain,
       where a framework wrote it: a route or a component. In a function of the
       source the same pair is as often a storage key, and gives no edge;
+    * `:started` - the start function a generated `child_spec/1` names, from the
+      code that gives the module to a supervisor. That child specification alone
+      is no evidence: every `use GenServer` generates one;
     * `:use_atom`, `:child_spec`, `:view_render`, `:render_errors`,
       `:logger_handler`, `:plug_init` - the conventions of
       `docs/plans/compiled-call-records.md`, which no compiled file states.
@@ -29,7 +32,11 @@ defmodule Giulia.Compiled.Edges do
   alias Giulia.Compiled.BeamReader
 
   @type edge :: {String.t(), String.t(), atom()}
-  @type result :: %{edges: MapSet.t(edge()), unknown_behaviours: [String.t()]}
+  @type result :: %{
+          edges: MapSet.t(edge()),
+          unstarted: MapSet.t(String.t()),
+          unknown_behaviours: [String.t()]
+        }
   @type function_entry :: %{
           required(:module) => String.t(),
           required(:name) => atom() | String.t(),
@@ -48,10 +55,12 @@ defmodule Giulia.Compiled.Edges do
     modules = for {_file, %{modules: modules}} <- records.files, module <- modules, do: module
     ctx = context(modules, functions)
     callbacks = behaviour_callbacks(modules, records.ebin_dirs)
+    {started, unstarted} = start_functions(modules, ctx)
 
     edges =
       Enum.concat([
         reference_edges(modules, ctx),
+        started,
         trace_edges(records, ctx),
         callback_edges(modules, callbacks, ctx),
         convention_edges(modules, ctx),
@@ -62,6 +71,7 @@ defmodule Giulia.Compiled.Edges do
 
     %{
       edges: edges |> MapSet.union(plug_init_edges(edges, ctx)),
+      unstarted: unstarted,
       unknown_behaviours: for({behaviour, :unknown} <- callbacks, do: inspect(behaviour))
     }
   end
@@ -99,10 +109,56 @@ defmodule Giulia.Compiled.Edges do
     for %{refs: refs} <- modules,
         {kind, from, target, _line} <- refs,
         kind in [:call, :mfa, :layout, :route] or (kind == :mf and is_nil(fold(from, ctx))),
+        not (kind == :mfa and generated_child_spec?(from, ctx)),
         {to, evidence} <- targets(kind, target, ctx),
         edge <- edge(from, to, evidence, ctx),
         do: edge
   end
+
+  defp generated_child_spec?({_module, name, arity} = from, ctx),
+    do: {name, arity} == {"child_spec", 1} and is_nil(fold(from, ctx))
+
+  # The functions generated child specifications start: edges from the code that
+  # hands the module over, and the functions of modules nothing hands over.
+  defp start_functions(modules, ctx) do
+    starters = starters(modules)
+
+    started =
+      for %{module: module, refs: refs} <- modules,
+          {:mfa, from, target, _line} <- refs,
+          generated_child_spec?(from, ctx),
+          {to, _evidence} <- targets(:mfa, target, ctx),
+          uniq: true do
+        edges = starters |> Map.get(module, []) |> Enum.flat_map(&edge(&1, to, :started, ctx))
+        {vertex(to), edges}
+      end
+
+    unstarted = for {function, []} <- started, into: MapSet.new(), do: function
+    {Enum.flat_map(started, &elem(&1, 1)), unstarted}
+  end
+
+  # Per module, the functions that give it to a supervisor, as `{Mod, arg}` or,
+  # where another module starts children, as `Mod`; or that call its child_spec/1.
+  defp starters(modules) do
+    pairs =
+      for %{module: owner, refs: refs} <- modules,
+          starts_children? = Enum.any?(refs, &match?({:supervisor, _, _, _}, &1)),
+          {kind, from, target, _line} <- refs,
+          module = handed_over(kind, target, owner, starts_children?),
+          do: {module, from}
+
+    pairs |> Enum.uniq() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp handed_over(:child, module, _owner, _starts_children?), do: module
+
+  defp handed_over(:module, module, owner, true) when module != owner, do: module
+
+  defp handed_over(kind, {module, "child_spec", 1}, owner, _starts_children?)
+       when kind in [:call, :mfa] and module != owner,
+       do: module
+
+  defp handed_over(_kind, _target, _owner, _starts_children?), do: nil
 
   defp targets(:call, target, ctx),
     do: for(to <- List.wrap(fold(target, ctx)), do: {to, :call})

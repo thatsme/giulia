@@ -6,6 +6,19 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Changed — the graph comparison reports what it cannot decide (build 303)
+
+In `GET /api/index/call_records/comparison`:
+
+- a start function named only by the `child_spec/1` its own module generates is
+  counted under `not_started`, "nothing found that starts this module". It counts
+  as used when other code starts the module or gives it to a supervisor;
+- a function whose name occurs only as an atom is counted under `not_determined`,
+  with file and line when `names=true`. It is neither dead nor explained;
+- a macro explains an added edge only when the compiler recorded a macro call on
+  the line of that edge's call;
+- `callback_check` lists the callback edges the loaded modules do not confirm.
+
 ### Changed — the graph comparison no longer explains an inferred edge by itself (build 302)
 
 In `GET /api/index/call_records/comparison`, an added edge derived from a literal,

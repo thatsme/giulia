@@ -17,17 +17,21 @@ defmodule Giulia.Compiled.Comparison do
     * `functions` - edges into a function, after the arities default
       arguments generate are folded into the function written in source;
     * `modules` - pairs of modules with any edge between them;
-    * `dead_code` - the functions either side reports. Those only tests call
-      and those a script or service definition names (`named_in`) are counted
-      apart. `kept_by_inferred` are the functions that would be reported if the
-      inferred edges to them were not there.
+    * `dead_code` - the functions either side reports. Counted apart are those
+      only tests call, those a script or service definition names (`named_in`),
+      the start functions of modules nothing was found to start (`not_started`),
+      and those whose name occurs only as an atom (`not_determined`).
+      `kept_by_inferred` are the functions that only inferred edges keep out of
+      all these.
+    * `callback_check` - the callback edges the loaded modules do not confirm
+      (`Giulia.Compiled.CallbackCheck`).
 
   Only code compiled for the environments of the records is compared. Edges
   out of test files are not: `.exs` files leave no compiled module.
   """
 
   alias Giulia.AST.SourceTree
-  alias Giulia.Compiled.{Edges, Records}
+  alias Giulia.Compiled.{CallbackCheck, Edges, Records}
   alias Giulia.Knowledge.{DispatchPatterns, Metrics, ModuleImports}
 
   @limit_build 320
@@ -37,6 +41,7 @@ defmodule Giulia.Compiled.Comparison do
   @inferred [
     :callback,
     :child_spec,
+    :started,
     :mfa,
     :mfa_prepended,
     :mf,
@@ -62,9 +67,10 @@ defmodule Giulia.Compiled.Comparison do
     generated_module: "Module.create/3: a module made while compiling has no source of its own",
     named_in_source: "Code, compilation tracers: the compiler resolved a call the file names",
     named_in_template: "Phoenix.Component.embed_templates/2: a template is a function",
-    macro_expansion: "Kernel.SpecialForms.quote/2: a macro's code runs in its caller",
+    macro_expansion: "Kernel.SpecialForms.quote/2: the call was made where a macro is expanded",
     callback: "Module, @callback: the behaviour calls the functions it declares",
     child_spec: "Supervisor: a child given as Mod or {Mod, arg} has child_spec/1 called",
+    started: "Supervisor: the child_spec/1 of a child given to a supervisor names its start",
     mfa: "Kernel.apply/3 and Supervisor.child_spec/0: {module, function, args}",
     mfa_prepended: "Plug.Parsers, :body_reader: the holder puts its arguments before args",
     mf: "Phoenix.Router and Phoenix.Component: generated code names {module, function}",
@@ -142,7 +148,8 @@ defmodule Giulia.Compiled.Comparison do
     sections = %{
       functions: compare_functions(graph, derived, ctx),
       modules: compare_modules(graph, derived, ctx),
-      dead_code: compare_dead_code(graph, project_path, derived, ctx)
+      dead_code: compare_dead_code(graph, project_path, derived, ctx),
+      callback_check: check_callbacks(environments, derived, ctx)
     }
 
     %{
@@ -171,6 +178,7 @@ defmodule Giulia.Compiled.Comparison do
 
     modules = for %{files: files} <- records, {_, %{modules: ms}} <- files, m <- ms, do: m
     fold = Edges.context(modules, entries)
+    events = Enum.flat_map(records, fn %{files: files} -> Enum.flat_map(files, &events/1) end)
     templates = templates(project_path)
 
     %{
@@ -182,7 +190,9 @@ defmodule Giulia.Compiled.Comparison do
       modules: Enum.group_by(modules, & &1.module),
       functions: MapSet.new(entries, &Edges.vertex({&1.module, &1.name, &1.arity})),
       file_of: Map.new(entries, &{&1.module, &1.file}) |> Map.merge(module_files(modules)),
-      events: Enum.flat_map(records, fn %{files: files} -> Enum.flat_map(files, &events/1) end),
+      events: events,
+      macro_lines: macro_lines(events),
+      call_lines: call_lines(events, modules, fold),
       names: Map.new(asts, fn {file, data} -> {file, file_names(file, data)} end),
       scripts: scripts(project_path),
       last_segments: Enum.frequencies_by(module_names(asts), &last_segment/1),
@@ -202,6 +212,39 @@ defmodule Giulia.Compiled.Comparison do
   defp events({_file, %{events: events}}), do: events
   defp module_files(modules), do: Map.new(modules, &{&1.module, &1.source})
 
+  @macros [:remote_macro, :imported_macro, :local_macro]
+
+  defp macro_lines(events) do
+    for {kind, _m, _f, _a, caller, _function, line} <- events,
+        kind in @macros,
+        into: MapSet.new(),
+        do: {inspect(caller), line}
+  end
+
+  # The lines of the resolved calls behind an edge, and behind a pair of modules.
+  defp call_lines(events, modules, fold) do
+    traced =
+      for {_kind, m, f, a, caller, function, line} <- events do
+        {name, arity} = function || {"", 0}
+        to = f && Edges.fold({inspect(m), to_string(f), a}, fold)
+        {{inspect(caller), to_string(name), arity}, inspect(m), to, line}
+      end
+
+    compiled =
+      for %{refs: refs} <- modules, {:call, from, {m, _, _} = to, line} <- refs do
+        {from, m, Edges.fold(to, fold), line}
+      end
+
+    (traced ++ compiled)
+    |> Enum.flat_map(fn {{caller, _, _} = from, module, to, line} ->
+      from = if from = Edges.fold(from, fold), do: Edges.vertex(from), else: caller
+      function = if to, do: [{{from, Edges.vertex(to)}, line}], else: []
+      [{{caller, module}, line} | function]
+    end)
+    |> Enum.uniq()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
   defp derive(project_path, asts, environments, ctx) do
     opts = [uses: uses(asts), error_views: error_views(project_path)]
 
@@ -210,6 +253,9 @@ defmodule Giulia.Compiled.Comparison do
 
     %{
       edges: results |> Enum.map(& &1.edges) |> Enum.reduce(MapSet.new(), &MapSet.union/2),
+      per_environment: Enum.map(results, & &1.edges),
+      unstarted:
+        results |> Enum.map(& &1.unstarted) |> Enum.reduce(MapSet.new(), &MapSet.union/2),
       unknown: results |> Enum.flat_map(& &1.unknown_behaviours) |> Enum.uniq()
     }
   end
@@ -361,20 +407,19 @@ defmodule Giulia.Compiled.Comparison do
     cond do
       MapSet.member?(all_names(ctx, ctx.file_of[caller]), name) -> :named_in_source
       not defined_module?(caller, ctx) -> :generated_module
-      name in ["__using__", "__before_compile__"] -> :macro_expansion
       named_in_template?(name, ctx) -> :named_in_template
-      uses_macro?(caller, ctx) -> :macro_expansion
+      at_macro_call?({from, to}, caller, ctx) -> :macro_expansion
       true -> nil
     end
   end
 
   defp named_in_template?(name, ctx), do: MapSet.member?(ctx.template_names, name)
 
-  # A macro of the project, or a `use`, whose expansion can hold the call.
-  defp uses_macro?(caller, ctx) do
-    Enum.any?(ctx.events, fn {kind, _m, _f, _a, module, _function, _line} ->
-      kind in [:remote_macro, :imported_macro] and inspect(module) == caller
-    end)
+  # The tracer recorded a macro call on a line the call was made from.
+  defp at_macro_call?(pair, caller, ctx) do
+    ctx.call_lines
+    |> Map.get(pair, [])
+    |> Enum.any?(&MapSet.member?(ctx.macro_lines, {caller, &1}))
   end
 
   # ---------------------------------------------------------------------------
@@ -505,7 +550,7 @@ defmodule Giulia.Compiled.Comparison do
       String.contains?(source(ctx, ctx.file_of[from]), last) -> :named_in_source
       not defined_module?(from, ctx) -> :generated_module
       Enum.any?(ctx.templates, &(&1 =~ ~r/\b#{last}\b/)) -> :named_in_template
-      uses_macro?(from, ctx) -> :macro_expansion
+      at_macro_call?({from, to}, from, ctx) -> :macro_expansion
       true -> nil
     end
   end
@@ -552,14 +597,25 @@ defmodule Giulia.Compiled.Comparison do
         {function, places}
       end
 
-    records = MapSet.new(unreached -- Map.keys(named_in))
+    unnamed = unreached -- Map.keys(named_in)
+    {not_started, unnamed} = Enum.split_with(unnamed, &MapSet.member?(derived.unstarted, &1))
+
+    not_determined =
+      for function <- unnamed, places = atom_places(function, ctx), places != [], into: %{} do
+        {function, places}
+      end
+
+    records = MapSet.new(unnamed -- Map.keys(not_determined))
+    apart = %{named_in: named_in, not_determined: not_determined, not_started: not_started}
 
     %{
       today: MapSet.size(today),
       records: MapSet.size(records),
       only_uncompiled:
         candidates |> MapSet.difference(reached) |> MapSet.intersection(tested) |> Enum.sort(),
-      named_in: for({function, places} <- named_in, do: %{function: function, places: places}),
+      named_in: with_places(named_in),
+      not_determined: with_places(not_determined),
+      not_started: Enum.sort(not_started),
       kept_by_inferred:
         kept
         |> Enum.reject(&(named_in(&1, ctx) != []))
@@ -570,7 +626,7 @@ defmodule Giulia.Compiled.Comparison do
       no_longer_reported:
         today
         |> MapSet.difference(records)
-        |> Enum.group_by(&gone_reason(&1, tested, named_in, evidence), & &1),
+        |> Enum.group_by(&gone_reason(&1, tested, apart, evidence), & &1),
       newly_reported:
         records
         |> MapSet.difference(today)
@@ -578,9 +634,14 @@ defmodule Giulia.Compiled.Comparison do
     }
   end
 
-  defp gone_reason(function, tested, named_in, evidence) do
+  defp with_places(functions),
+    do: for({function, places} <- functions, do: %{function: function, places: places})
+
+  defp gone_reason(function, tested, apart, evidence) do
     cond do
-      is_map_key(named_in, function) -> :named_in
+      is_map_key(apart.named_in, function) -> :named_in
+      is_map_key(apart.not_determined, function) -> :not_determined
+      function in apart.not_started -> :not_started
       evidence[function] && not inferred?(evidence[function]) -> :call
       evidence[function] -> rule_names(evidence[function])
       MapSet.member?(tested, function) -> :only_uncompiled
@@ -604,16 +665,30 @@ defmodule Giulia.Compiled.Comparison do
         do: "#{file}:#{number}"
   end
 
+  # Where the name stands as an atom, when nothing in the project calls a
+  # function of that name: the atom may reach apply/3 at run time, or not.
+  defp atom_places(function, ctx) do
+    {_module, name, _arity} = split(function)
+    called? = Enum.any?(ctx.names, fn {_file, names} -> MapSet.member?(names.called, name) end)
+
+    if called? or named_in_template?(name, ctx) or
+         MapSet.member?(ctx.entry_points, split(function)) do
+      []
+    else
+      for {file, %{atoms: %{^name => lines}}} <- Enum.sort(ctx.names),
+          line <- lines,
+          do: "#{Path.relative_to(file, ctx.project_path)}:#{line}"
+    end
+  end
+
   # Why the present detector, which matches by name, took it for used.
   defp dead_rule(function, ctx) do
     {module, name, _arity} = split(function)
     called = for {file, %{called: names}} <- ctx.names, MapSet.member?(names, name), do: file
-    atom? = Enum.any?(ctx.names, fn {_file, %{atoms: names}} -> MapSet.member?(names, name) end)
 
     cond do
       MapSet.member?(ctx.entry_points, split(function)) -> nil
       called == [] and named_in_template?(name, ctx) -> nil
-      called == [] and atom? -> nil
       called == [] -> :not_named
       called == [ctx.file_of[module]] and calls_itself?(function, ctx) -> :calls_itself
       Enum.all?(called, &other_function?(&1, function, ctx)) -> :name_of_another
@@ -653,8 +728,7 @@ defmodule Giulia.Compiled.Comparison do
     else
       arities = for {_m, ^name, a} <- calls(Map.take(ctx.asts, [file])), do: a
 
-      defaults =
-        for {{_, _, a} = short, _} <- ctx.fold.wrappers, Edges.fold(short, ctx.fold) == mfa, do: a
+      defaults = default_arities(mfa, ctx)
 
       arities != [] and Enum.all?(arities, &(&1 not in [arity | defaults]))
     end
@@ -684,20 +758,55 @@ defmodule Giulia.Compiled.Comparison do
   end
 
   # ---------------------------------------------------------------------------
+  # Callbacks
+  # ---------------------------------------------------------------------------
+
+  # Each environment's edges against that environment's modules.
+  defp check_callbacks(environments, derived, ctx) do
+    checks =
+      for {{_env, %{ebin_dirs: dirs}}, edges} <- Enum.zip(environments, derived.per_environment) do
+        callbacks = for {behaviour, function, :callback} <- edges, do: {behaviour, function}
+        {callbacks, callbacks |> Enum.map(&callback(&1, ctx)) |> CallbackCheck.failures(dirs)}
+      end
+
+    failed = Enum.uniq(for {_, {:ok, failures}} <- checks, failure <- failures, do: failure)
+
+    %{
+      checked: checks |> Enum.flat_map(&elem(&1, 0)) |> Enum.uniq() |> length(),
+      failed: Enum.group_by(failed, & &1.reason),
+      not_run: Enum.count(checks, &match?({_, {:error, _}}, &1))
+    }
+  end
+
+  defp callback({behaviour, function}, ctx) do
+    {module, name, arity} = mfa = split(function)
+    {behaviour, module, name, [arity | default_arities(mfa, ctx)]}
+  end
+
+  defp default_arities(mfa, ctx) do
+    for {{_, _, arity} = short, _} <- ctx.fold.wrappers,
+        Edges.fold(short, ctx.fold) == mfa,
+        do: arity
+  end
+
+  # ---------------------------------------------------------------------------
   # Source text
   # ---------------------------------------------------------------------------
 
   defp all_names(ctx, file) do
     case ctx.names do
-      %{^file => %{called: called, atoms: atoms}} -> MapSet.union(called, atoms)
-      _no_source -> MapSet.new()
+      %{^file => %{called: called, atoms: atoms}} ->
+        MapSet.union(called, MapSet.new(Map.keys(atoms)))
+
+      _no_source ->
+        MapSet.new()
     end
   end
 
   defp file_names(file, data) do
     case SourceTree.tree(file, data) do
       {:ok, tree} -> source_names(tree)
-      {:error, _reason} -> %{called: MapSet.new(), atoms: MapSet.new()}
+      {:error, _reason} -> %{called: MapSet.new(), atoms: %{}}
     end
   end
 
@@ -713,7 +822,12 @@ defmodule Giulia.Compiled.Comparison do
 
     %{
       called: for({:called, name} <- names, into: MapSet.new(), do: to_string(name)),
-      atoms: for({:atom, name} <- names, into: MapSet.new(), do: to_string(name))
+      atoms:
+        names
+        |> Enum.filter(&match?({:atom, _, _}, &1))
+        |> Enum.uniq()
+        |> Enum.sort()
+        |> Enum.group_by(&to_string(elem(&1, 1)), &elem(&1, 2))
     }
   end
 
@@ -729,10 +843,14 @@ defmodule Giulia.Compiled.Comparison do
 
   defp names({{:., _, [left, name]}, meta, _} = node, names) when is_atom(name) do
     field? = meta[:no_parens] == true and not match?({:__aliases__, _, _}, left)
-    {node, [{if(field?, do: :atom, else: :called), name} | names]}
+    {node, [if(field?, do: {:atom, name, meta[:line]}, else: {:called, name}) | names]}
   end
 
   # The module may be known only at run time: the function is named here.
+  # The parser wraps every literal, which gives it a line.
+  defp names({:__block__, meta, [name]}, names) when is_atom(name),
+    do: {{:__block__, [], []}, [{:atom, name, meta[:line]} | names]}
+
   defp names({:apply, _, args} = node, names) when is_list(args) do
     applied = args |> Macro.prewalker() |> Enum.filter(&is_atom/1)
     {node, Enum.map(applied, &{:called, &1}) ++ names}
@@ -745,8 +863,6 @@ defmodule Giulia.Compiled.Comparison do
   defp names({:/, _, [{name, _, context}, _]} = node, names)
        when is_atom(name) and is_atom(context),
        do: {node, [{:called, name} | names]}
-
-  defp names(name, names) when is_atom(name), do: {name, [{:atom, name} | names]}
 
   defp names(text, names) when is_binary(text),
     do: {text, Enum.map(template_names(text), &{:called, &1}) ++ names}

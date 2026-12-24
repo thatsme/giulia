@@ -703,7 +703,8 @@ The default answer holds counts only: no module, function or path of the project
 | `environments` | Environments whose records were used |
 | `environments_missing` | Those left out, with the reason: `not requested` or `did not compile`. Without `dev`, code only dev compiles looks unused |
 | `functions`, `modules` | Edges into functions, and connected pairs of modules: the number `today` and from `records`, and the `missing` and `added` ones per rule. `inferred`: added edges no resolved call supports, per rule that derived them; they are not explained |
-| `dead_code` | Functions reported `today` and from `records`; `newly_reported` and `no_longer_reported` per rule; `only_uncompiled`: called only in tests or other files that are not compiled; `named_in`: named only in a script, compose or CI file; `kept_by_inferred`: functions that would be reported without the inferred edges, per rule |
+| `dead_code` | Functions reported `today` and from `records`; `newly_reported` and `no_longer_reported` per rule; `only_uncompiled`: called only in tests or other files that are not compiled; `named_in`: named only in a script, compose or CI file; `not_started`: start functions of modules nothing was found to start, whose only mention is the `child_spec/1` generated in the module itself; `not_determined`: functions whose name occurs in the project only as an atom, with file and line when `names=true`; `kept_by_inferred`: functions that only inferred edges keep out of all these, per rule |
+| `callback_check` | Callback edges `checked` against the loaded modules, and those that `failed` per reason: the behaviour is not declared, has no such callback, or the module does not define it. `not_run`: environments the check could not run for |
 | `rules` | The specification behind each rule in the answer. Differences no rule covers are under `unexplained` |
 | `unreadable_modules`, `unknown_behaviours` | Compiled modules, and behaviours, that could not be read |
 

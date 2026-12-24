@@ -518,8 +518,8 @@ A difference no rule covers is *unexplained*.
 | # | Criterion | Threshold |
 |---|---|---|
 | 1 | Edges of today's graph missing from the new one, unexplained | 0 on every project |
-| 2 | Edges only in the new graph: (a) with a resolved call behind them, unexplained; (b) inferred from a literal, a behaviour or a convention alone | (a) 0 on every project; (b) counted per rule, never as explained, and open until a sample of the functions only they keep alive has been checked by hand without finding a wrong one |
-| 3 | Functions newly reported dead whose name occurs elsewhere in the project's source, unexplained | 0 on every project |
+| 2 | Edges only in the new graph: (a) with a resolved call behind them, unexplained; (b) inferred from a literal, a behaviour or a convention alone | (a) 0 on every project; (b) `callback`: every edge checked by code (the behaviour is declared, the callback exists in it, the module defines it), 0 exceptions; every other rule: all functions only it keeps in use checked by hand if there are 60 or fewer, otherwise 60 chosen at random, 0 wrong |
+| 3 | Functions newly reported dead whose name occurs elsewhere in the project's source, unexplained | 0 on every project. A function whose name occurs only as an atom is *not determined*, with file and line: neither dead nor explained |
 | 4 | Functions no longer reported dead without a record that names the evidence | 0 on every project |
 | 5 | Records after a series of single-file compiles equal those of one full compile | identical |
 | 6 | Compiled project modules that could not be read | 0, except modules built without debug information |
@@ -532,6 +532,9 @@ explained itself and the criterion could not fail for it. The result that showed
 this: 0 unexplained added edges on all four projects, while 338 of 439 on AlexClaw,
 78 of 144 on private project A, 59 of 81 on tomato and 94 of 110 in the daemon's
 source had no resolved call behind them.
+
+The check of (b) was fixed at build 303. The decision on the functions checked by
+hand is made by a person other than the author of the rules.
 
 Criteria 1 to 6 and 8 allow the passes of section 8 to be replaced. Pass 4 also
 needs criterion 7. An unexplained difference in a project known by counts only
@@ -577,20 +580,23 @@ tracer, and only that result counts, as today.
 
 ## Results of step 1
 
-Measured at build 302, all four projects compiled for test and dev.
+Measured at build 303, all four projects compiled for test and dev.
 
 | | AlexClaw | Private project A | tomato | Daemon |
 |---|---|---|---|---|
-| Edges into functions, today / records | 4,681 / 5,119 | 725 / 868 | 959 / 1,039 | 3,421 / 3,531 |
+| Edges into functions, today / records | 4,681 / 5,118 | 725 / 868 | 959 / 1,039 | 3,445 / 3,555 |
 | Missing, unexplained | 0 | 0 | 0 | 0 |
-| Added with a resolved call / of these unexplained | 101 / 0 | 66 / 0 | 22 / 0 | 16 / 0 |
-| Added, inferred only | 338 | 78 | 59 | 94 |
-| Module pairs, today / records | 925 / 932 | 176 / 222 | 221 / 248 | 588 / 587 |
+| Added with a resolved call / of these unexplained | 101 / 1 | 66 / 0 | 22 / 0 | 16 / 0 |
+| Added, inferred only | 337 | 78 | 59 | 94 |
+| Callback edges checked by code / exceptions | 436 / 0 | 44 / 0 | 32 / 0 | 112 / 0 |
+| Module pairs, today / records | 925 / 932 | 176 / 222 | 221 / 248 | 589 / 588 |
 | Missing or added, unexplained | 0 | 0 | 0 | 0 |
 | Added, inferred only | 30 | 3 | 12 | 4 |
-| Reported dead, today / records | 30 / 32 | 12 / 14 | 12 / 14 | 5 / 9 |
-| Newly reported, unexplained | 2 | 0 | 1 | 1 |
+| Reported dead, today / records | 30 / 30 | 12 / 12 | 12 / 13 | 5 / 8 |
+| Newly reported, unexplained | 1 | 0 | 1 | 1 |
 | No longer reported, without evidence | 0 | 0 | 0 | 0 |
+| Nothing found that starts the module | 1 | 0 | 0 | 0 |
+| Not determined | 2 | 2 | 1 | 1 |
 | Named in a script or compose file only | 2 | 0 | 0 | 0 |
 | Called only in files that are not compiled | 100 | 0 | 26 | 59 |
 | Unreadable modules | 0 | 0 | 0 | 0 |
@@ -601,23 +607,27 @@ names mean that both rules, and no other, lead to the function:
 | Rule | AlexClaw | Private project A | tomato | Daemon |
 |---|---|---|---|---|
 | `callback` | 373 | 42 | 30 | 99 |
-| `mfa` | 36 | 1 | 3 | 19 |
+| `started` | 28 | 1 | 3 | 18 |
 | `mf` and `route` | 10 | 8 | 3 | 0 |
 | `child_spec` | 10 | 0 | 0 | 1 |
+| `mfa` | 7 | 0 | 0 | 1 |
 | `use_atom` | 0 | 4 | 4 | 0 |
 | `view_render` | 0 | 5 | 1 | 0 |
-| `logger_handler` | 3 | 0 | 0 | 0 |
-| `callback` and `route` | 1 | 0 | 0 | 2 |
 | `render_errors` | 1 | 1 | 1 | 1 |
+| `callback` and `route` | 1 | 0 | 0 | 2 |
+| `logger_handler` | 3 | 0 | 0 | 0 |
 | `mfa_prepended` | 1 | 0 | 0 | 0 |
 | `mf` | 0 | 1 | 0 | 0 |
 | `layout` and `mf` | 0 | 0 | 0 | 1 |
-| Total | 435 | 62 | 42 | 123 |
+| Total | 434 | 62 | 42 | 123 |
 
 - **Criteria 1, 4 and 6** hold on these four projects.
-- **Criterion 2** holds for resolved calls. For inferred edges it is open: no sample
-  has been checked by hand.
-- **Criterion 3 does not hold yet.** Read by hand, the four functions are unused,
+- **Criterion 2 (a) does not hold on AlexClaw.** One call, in code that
+  `use Nostrum.Consumer` generates, has the line of the macro's own file, because
+  the macro quotes with `location: :keep`. No macro call is recorded on that line.
+- **Criterion 2 (b)** holds for `callback`. No other rule has more than 60
+  functions, so all 117 are to be checked by hand; that is open.
+- **Criterion 3 does not hold yet.** Read by hand, the three functions are unused,
   but no rule explains them.
 - **Criterion 5** holds in a test on an invented project, not yet on a real one.
 - **Not measured:** an umbrella project, projects known by counts only, criterion 7,
@@ -631,7 +641,16 @@ projects not used so far can show that they generalise.
 **An environment left out can hide a use.** Compared for test only, private project A
 had a function used by a dev route alone. It was reported dead, and explained by the
 rule that its name occurs only as an atom. That rule is removed: such functions are
-unexplained. Dev is compared by default, and a result without it says so.
+not determined. Dev is compared by default, and a result without it says so.
+
+**Compiles of several projects can disturb each other, with or without the tracer.**
+`mix deps.get` deletes the build marker of every dependency it fetches in all
+folders beside its own build folder (`Mix.Dep.Fetcher`). The daemon keeps the builds
+of all projects beside each other, so a fetch for one project during the compile of
+another makes that compile fail with "the dependency build is outdated". Two
+invented projects reproduce it with the tracer and without, and it does not occur
+when their build folders have different parents. Compiled alone, from an empty build
+folder, the daemon's source compiles with the tracer in test and in dev.
 
 **Changes to the design, with the result that prompted each:**
 
@@ -641,6 +660,7 @@ unexplained. Dev is compared by default, and a result without it says so.
 | Types and specifications are read from the compiled file | Modules named only in a type had no record |
 | `Plug.Router.forward/2` is a convention | 2 missing edges in the daemon's own source |
 | A layout (`put_layout/2`, `layout:`) is a convention | Follows from the first change |
+| A generated `child_spec/1` is no evidence for the function it starts; the code that starts the module is | 58 start functions of three projects had no other evidence than their own module |
 | The source reader must also cover `.ex` files outside the compile paths | Plugin files on AlexClaw call functions nothing else uses |
 
 Two conventions are therefore added to the ten of section 4; the limit is three.

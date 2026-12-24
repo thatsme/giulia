@@ -8,7 +8,7 @@ defmodule Giulia.Compiled.ComparisonTest do
 
   use ExUnit.Case, async: true
 
-  alias Giulia.Compiled.{Comparison, Records}
+  alias Giulia.Compiled.{CallbackCheck, Comparison, Records}
   alias Giulia.Context.{Indexer, Store}
 
   @moduletag timeout: 120_000
@@ -88,6 +88,40 @@ defmodule Giulia.Compiled.ComparisonTest do
     end
     """,
     "docker-compose.yml" => "command: bin/shop eval 'Release.migrate()'\n# Release.undone\n",
+    "lib/supervisor.ex" => """
+    defmodule Shop.Supervisor do
+      use Supervisor
+      def start_link(arg), do: Supervisor.start_link(__MODULE__, arg)
+      def init(_arg), do: Supervisor.init([Shop.Clock], strategy: :one_for_one)
+    end
+    """,
+    "lib/clock.ex" => """
+    defmodule Shop.Clock do
+      use GenServer
+      def start_link(arg), do: GenServer.start_link(__MODULE__, arg)
+      def init(arg), do: {:ok, arg}
+    end
+    """,
+    "lib/job.ex" => """
+    defmodule Shop.Job do
+      use GenServer
+      def run(arg), do: DynamicSupervisor.start_child(Shop.Jobs, {__MODULE__, arg})
+      def start_link(arg), do: GenServer.start_link(__MODULE__, arg)
+      def init(arg), do: {:ok, arg}
+    end
+    """,
+    "lib/idle.ex" => """
+    defmodule Shop.Idle do
+      use GenServer
+      def start_link(arg), do: GenServer.start_link(__MODULE__, arg)
+      def init(arg), do: {:ok, arg}
+    end
+    """,
+    "lib/registry.ex" => """
+    defmodule Shop.Registry do
+      def modules, do: %{idle: Shop.Idle}
+    end
+    """,
     "lib/console.ex" => """
     defmodule Shop.Console do
       @dead_code_ignore true
@@ -158,6 +192,12 @@ defmodule Giulia.Compiled.ComparisonTest do
     end)
   end
 
+  defp places(comparison, function) do
+    Enum.find_value(comparison.dead_code.not_determined, fn entry ->
+      entry.function == function && entry.places
+    end)
+  end
+
   defp dead_rule(comparison, function) do
     Enum.find_value(comparison.dead_code.newly_reported, fn {rule, functions} ->
       function in functions && rule
@@ -205,8 +245,70 @@ defmodule Giulia.Compiled.ComparisonTest do
     test_only = [{"test", ctx.records}]
     comparison = Comparison.compare(ctx.project, graph, ctx.asts, test_only, names: true)
 
-    assert dead_rule(comparison, "Shop.Panel.metrics/0") == :unexplained
-    refute dead_rule(compare(ctx, [names: true], graph), "Shop.Panel.metrics/0")
+    refute dead_rule(comparison, "Shop.Panel.metrics/0")
+    assert ["lib/dsl.ex:" <> _line] = places(comparison, "Shop.Panel.metrics/0")
+    refute places(compare(ctx, [names: true], graph), "Shop.Panel.metrics/0")
+  end
+
+  # The atom may reach apply/3 at run time: neither dead nor explained.
+  test "a function whose name occurs only as an atom is not determined", ctx do
+    comparison = compare(ctx)
+    line = @files["lib/cart.ex"] |> String.split("\n") |> Enum.find_index(&(&1 =~ "[:limit]"))
+    assert places(comparison, "Shop.Cart.limit/0") == ["lib/cart.ex:#{line + 1}"]
+    refute dead_rule(comparison, "Shop.Cart.limit/0")
+    refute places(comparison, "Shop.Cart.size/1")
+  end
+
+  # `use GenServer` generates a child_spec/1 that names start_link/1.
+  test "a generated child specification alone does not make a start function used", ctx do
+    %{dead_code: dead_code} = compare(ctx)
+    assert "Shop.Idle.start_link/1" in dead_code.not_started
+    refute "Shop.Clock.start_link/1" in dead_code.not_started
+    refute "Shop.Job.start_link/1" in dead_code.not_started
+    refute inspect(dead_code.newly_reported) =~ "start_link"
+
+    started = dead_code.kept_by_inferred["started"]
+    assert %{function: "Shop.Clock.start_link/1", from: ["Shop.Supervisor.init/1"]} in started
+    assert %{function: "Shop.Job.start_link/1", from: ["Shop.Job.run/1"]} in started
+  end
+
+  # Shop.User uses a macro on line 2 only.
+  test "a macro explains the calls of the lines it is used on, and no others", ctx do
+    added = compare(ctx).functions.added
+    assert rule_of(added, "Shop.User", "Shop.Dsl.paths/0") == :macro_expansion
+
+    call = {:remote_function, Shop.Cart, :limit, 0, Shop.User, {:me, 0}, 3}
+    {file, record} = Enum.find(ctx.records.files, fn {file, _} -> file =~ "user.ex" end)
+    files = Map.put(ctx.records.files, file, %{record | events: [call | record.events]})
+    added = compare(%{ctx | records: %{ctx.records | files: files}}).functions.added
+    assert rule_of(added, "Shop.User.me/0", "Shop.Cart.limit/0") == :unexplained
+  end
+
+  test "callback edges are confirmed by the loaded modules", ctx do
+    assert %{checked: checked, failed: failed, not_run: 0} = compare(ctx).callback_check
+    assert checked >= 5
+    assert failed == %{}
+
+    callbacks = [
+      {"Shop.Storage", "Shop.Cart", "fetch", [1]},
+      {"Shop.Storage", "Shop.Tax", "fetch", [1]},
+      {"Shop.Storage", "Shop.Cart", "total", [1]},
+      {"GenServer", "Shop.Idle", "handle_continue", [2]},
+      {"Shop.Storage", "Shop.Gone", "fetch", [1]}
+    ]
+
+    assert {:ok, failures} = CallbackCheck.failures(callbacks, ctx.records.ebin_dirs)
+
+    assert Enum.map(failures, & &1.reason) == [
+             "behaviour not declared",
+             "no such callback",
+             "not defined",
+             "not loaded: UndefinedFunctionError"
+           ]
+  end
+
+  test "no callbacks to check is no failure" do
+    assert CallbackCheck.failures([], []) == {:ok, []}
   end
 
   test "dev is compared unless declined, and a missing dev is reported", ctx do
@@ -257,7 +359,7 @@ defmodule Giulia.Compiled.ComparisonTest do
   test "without names the result holds counts only", ctx do
     comparison = compare(ctx, [])
     assert comparison.functions.inferred["callback"] == 1
-    assert comparison.dead_code.kept_by_inferred["callback"] == 1
+    assert comparison.dead_code.kept_by_inferred["callback"] == 5
     assert is_integer(comparison.dead_code.only_uncompiled)
     refute inspect(comparison) =~ "Shop"
   end
