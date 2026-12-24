@@ -6,6 +6,8 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+## [0.5.0 – Build 309] — 2026-12-24 — Projects cloned from GitHub, public or private, and followed automatically; test coverage and Sobelow findings; a more accurate call graph and dead-code list
+
 ### Security — unknown host names are refused (build 308)
 
 The monitor interface (`/ui` and its live connection) and the endpoints under

@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 308 · v0.4.0 · 2026-12-24
+> **Document version**: Build 309 · v0.5.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1565,6 +1565,7 @@ returning after a few releases.
 | Build 306 (unreleased after v0.4.0) | 2026-12-24 | Monitor interface: projects page `/ui/projects` (`ProjectsLive`), following the worker's `:sources_changed` notices (Section 16). |
 | Build 307 (unreleased after v0.4.0) | 2026-12-24 | Private repositories: token file `git_credentials.json` (`Projects.Credentials`), `/api/projects/credentials`, state `access_refused`, token part of the projects page (Sections 6, 13, 16). |
 | Build 308 (unreleased after v0.4.0) | 2026-12-24 | `Daemon.KnownHost`: the monitor interface and the project and token endpoints refuse unknown host names (Sections 13, 16). |
+| Build 309 / v0.5.0 | 2026-12-24 | Release of builds 250 to 308. |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |
