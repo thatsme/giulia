@@ -33,6 +33,8 @@ docker run -d --name arcadedb --restart unless-stopped \
 
 The worker container connects to ArcadeDB via `ARCADEDB_URL=http://host.docker.internal:2480` (the default). This uses Docker Desktop's host gateway to reach the ArcadeDB container from inside the Giulia network.
 
+The defaults match the command above. For an ArcadeDB on another host or with another root password, set `ARCADEDB_URL` and `ARCADEDB_PASSWORD` in `.env`. With a wrong address or password the worker still runs, but saves nothing to ArcadeDB; `GET /api/knowledge/verify_l3` shows whether the data arrived.
+
 Verify ArcadeDB is running:
 
 ```bash
@@ -89,6 +91,7 @@ docker compose logs -f giulia-monitor
 | `GIULIA_IN_CONTAINER` | `true` | Signals that Giulia is running inside Docker |
 | `GIULIA_LOG_LEVEL` | (Logger default) | Logger level |
 | `ARCADEDB_URL` | `http://host.docker.internal:2480` (worker, set by the compose file) | ArcadeDB REST API endpoint. Only the worker uses ArcadeDB; the monitor does not connect to it |
+| `ARCADEDB_PASSWORD` | `playwithdata` (worker, set by the compose file) | Password of the ArcadeDB root user |
 | `MIX_ENV` | `dev` | Elixir environment of the daemon |
 | `MIX_BUILD_PATH`, `MIX_DEPS_PATH` | `/tmp/giulia_build`, `/tmp/giulia_deps` | The daemon's own build and deps folders (volumes `giulia_build`, `giulia_deps`). Analysed projects are compiled in separate per-project folders |
 | `XLA_TARGET` | `cpu` | EXLA compilation target |

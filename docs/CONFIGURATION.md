@@ -400,6 +400,19 @@ Read by `Giulia.Context.ScanConfig.arcade_history_builds/0`.
 
 ---
 
+## ArcadeDB connection
+
+Set through environment variables, not through a file in `priv/config/`. Docker
+Compose reads them from `.env` and passes them to the worker, the only node that
+uses ArcadeDB. A change takes effect when the worker container is recreated.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ARCADEDB_URL` | `http://host.docker.internal:2480` | ArcadeDB REST API endpoint |
+| `ARCADEDB_PASSWORD` | `playwithdata` | Password of the ArcadeDB root user |
+
+---
+
 ## Operator quick reference
 
 | Symptom | Where to look |

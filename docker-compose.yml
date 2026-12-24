@@ -89,6 +89,7 @@ services:
       # ArcadeDB runs as an external standalone container, not managed by this compose file.
       # Use host.docker.internal to reach it from inside the Giulia containers.
       ARCADEDB_URL: ${ARCADEDB_URL:-http://host.docker.internal:2480}
+      ARCADEDB_PASSWORD: ${ARCADEDB_PASSWORD:-playwithdata}
 
     volumes: *common-volumes
 
