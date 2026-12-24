@@ -413,6 +413,20 @@ uses ArcadeDB. A change takes effect when the worker container is recreated.
 
 ---
 
+## Managed projects
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GIULIA_MANAGED_PROJECTS` | `false` | `true`: the worker clones, updates and scans the GitHub repositories listed through `/api/projects/sources`. Any other value turns the feature off |
+
+An environment variable of the worker, read when the container is created. The list
+is `project_sources.json` in the data folder (`GIULIA_HOME`, the `giulia_data`
+volume). It is not in `priv/config/` or the override folder, because the files there
+take part in the code digest and a new project must not invalidate the cached
+graphs of the others. See [Managed projects](INSTALLATION.md#managed-projects).
+
+---
+
 ## Operator quick reference
 
 | Symptom | Where to look |

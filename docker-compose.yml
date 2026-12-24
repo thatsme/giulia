@@ -90,6 +90,10 @@ services:
       # Use host.docker.internal to reach it from inside the Giulia containers.
       ARCADEDB_URL: ${ARCADEDB_URL:-http://host.docker.internal:2480}
       ARCADEDB_PASSWORD: ${ARCADEDB_PASSWORD:-playwithdata}
+      # true: this worker clones, updates and scans the GitHub projects listed
+      # through /api/projects/sources. For servers; leave it off on a
+      # workstation.
+      GIULIA_MANAGED_PROJECTS: ${GIULIA_MANAGED_PROJECTS:-false}
 
     volumes: *common-volumes
 

@@ -6,6 +6,22 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — projects cloned and kept up to date from GitHub (build 305)
+
+With `GIULIA_MANAGED_PROJECTS=true` the worker clones the public GitHub
+repositories listed through `/api/projects/sources`, updates them every 5 minutes
+and scans them when their commit changes. The feature is off by default, and then
+no Git command runs. Only clones made by the daemon are ever updated or deleted; a
+folder that already exists cannot be added. See
+[INSTALLATION.md](docs/INSTALLATION.md#managed-projects) and
+[API.md](docs/API.md#project-sources).
+
+### Fixed — a request for a missing project no longer creates its folder (build 305)
+
+Asking for the index status of a path that does not exist created that folder, with
+an empty cache inside it. The cache is now opened only in a project folder that
+exists.
+
 ### Fixed — compiles of different projects no longer break each other (build 304)
 
 `mix deps.get` clears the build marks of the dependencies it fetches in every

@@ -142,7 +142,7 @@ LLM client / scripts
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | Prerequisites, setup, configuration, troubleshooting |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, OTP supervision tree, data flow, scan lifecycle, 12 graph-builder passes |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Per-variable reference for `priv/config/*.json` (scoring and enrichment caps, dispatch patterns, scan roots, OTP checks) and the cache-invalidation contract |
-| [docs/API.md](docs/API.md) | REST API and MCP reference (82 endpoints across 8 categories) |
+| [docs/API.md](docs/API.md) | REST API and MCP reference (86 endpoints across 9 categories) |
 | [docs/REPORT_RULES.md](docs/REPORT_RULES.md) | Standard report-generation procedure for AI agents and humans |
 | [docs/TESTING.md](docs/TESTING.md) | Test environment setup, running tests, conventions |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development workflow, build counter rules, PR process |
@@ -211,7 +211,7 @@ Highlights from the Build 146 snapshot:
 
 ### Capabilities
 
-- **API**: 82 endpoints across 8 categories (core, discovery, index, knowledge, intelligence, runtime, search, monitor)
+- **API**: 86 endpoints across 9 categories (core, discovery, index, knowledge, intelligence, runtime, search, monitor, projects)
 - **MCP**: native server exposing 75 tools + 5 resource templates, bearer-token auth
 - **Storage**: three-tier (ETS L1 + CubDB L2 + ArcadeDB L3) with startup warm-restore from L2 so `/api/projects` stays populated across `docker compose restart`. L2 cache auto-invalidates on code-tier or config-file edits via the CodeDigest envelope.
 - **Containers**: dual-container (worker + monitor)

@@ -35,6 +35,10 @@ defmodule Giulia.Core.PathMapper do
 
   @container_prefix "/projects"
 
+  @doc "The folder inside the container that holds the projects."
+  @spec projects_root() :: String.t()
+  def projects_root, do: @container_prefix
+
   @doc """
   Convert a host path to a container path.
 

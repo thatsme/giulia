@@ -158,6 +158,14 @@ defmodule Giulia.Context.Indexer do
   end
 
   @doc """
+  Forget `project_path`, whose folder is about to be deleted: it is reported
+  as never scanned. `:in_progress`, and nothing forgotten, while a scan or
+  refresh of it runs.
+  """
+  @spec forget(String.t()) :: :ok | :in_progress
+  def forget(project_path), do: GenServer.call(__MODULE__, {:forget, project_path})
+
+  @doc """
   Alias for scan/1 - used by ProjectContext.
   """
   @spec index_path(String.t()) :: :ok
@@ -908,6 +916,20 @@ defmodule Giulia.Context.Indexer do
 
   def handle_call({:status, project_path}, _from, state) do
     {:reply, status_reply(state, project_path), state}
+  end
+
+  def handle_call({:forget, project_path}, _from, state) do
+    if scan_in_progress?(state, project_path) do
+      {:reply, :in_progress, state}
+    else
+      {:reply, :ok,
+       %{
+         state
+         | projects: Map.delete(state.projects, project_path),
+           compiles: Map.delete(state.compiles, project_path),
+           compiled_since: Map.delete(state.compiled_since, project_path)
+       }}
+    end
   end
 
   def handle_call({:scan_history, project_path}, _from, state) do

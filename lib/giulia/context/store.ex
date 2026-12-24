@@ -209,6 +209,15 @@ defmodule Giulia.Context.Store do
     :ok
   end
 
+  @doc "Remove everything held for a project whose folder is about to be deleted."
+  @spec forget(project_path()) :: :ok
+  def forget(project_path) do
+    clear_asts(project_path)
+    clear_embeddings(project_path)
+    :ets.delete(@table, {:project_files, project_path})
+    :ok
+  end
+
   # ============================================================================
   # Stats / Debug
   # ============================================================================

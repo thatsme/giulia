@@ -95,7 +95,26 @@ docker compose logs -f giulia-monitor
 | `MIX_ENV` | `dev` | Elixir environment of the daemon |
 | `MIX_BUILD_PATH`, `MIX_DEPS_PATH` | `/tmp/giulia_build`, `/tmp/giulia_deps` | The daemon's own build and deps folders (volumes `giulia_build`, `giulia_deps`). Analysed projects are compiled in separate per-project folders |
 | `XLA_TARGET` | `cpu` | EXLA compilation target |
-| `GIULIA_HOME` | `/data` | Set by the compose file; not read by the current code |
+| `GIULIA_HOME` | `/data` | Data folder; holds the list of managed projects |
+| `GIULIA_MANAGED_PROJECTS` | `false` (worker, set by the compose file) | `true`: the worker clones and updates projects from GitHub itself. See [Managed projects](#managed-projects) |
+
+## Managed projects
+
+On a shared server the projects can be cloned from GitHub by Giulia itself, updated
+every 5 minutes and scanned. The feature is off by default and is not meant for a
+workstation, where `/projects` is the developer's own source tree.
+
+1. Limit access to ports 4000 and 4001 to trusted machines. The API has no login,
+   and analysing a project compiles it, which runs its code in the worker container.
+   Only trusted repositories may be added.
+2. Remove any timer or script that updates the same folders.
+3. Set `GIULIA_MANAGED_PROJECTS=true` in `.env` and recreate the worker with
+   `docker compose up -d giulia-worker`.
+4. Add projects with `PUT /api/projects/sources/:name`
+   ([API.md](API.md#project-sources)).
+
+Only public repositories are supported. Folders that already exist under `/projects`
+are never changed and cannot be added.
 
 ## Node Configuration (Distributed Erlang)
 

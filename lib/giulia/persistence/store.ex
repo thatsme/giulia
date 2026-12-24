@@ -232,7 +232,8 @@ defmodule Giulia.Persistence.Store do
 
     # A failed mkdir must not raise: the CubDBs are linked to this process,
     # so a crash here would take every open project's DB down with it.
-    with :ok <- File.mkdir_p(dir),
+    with {:ok, _stat} <- File.stat(cache_home(project_path)),
+         :ok <- File.mkdir_p(dir),
          {:ok, db} <- CubDB.start_link(data_dir: dir, auto_compact: true) do
       Logger.info("CubDB opened for #{project_path} at #{dir}")
       {:ok, db}
@@ -243,20 +244,23 @@ defmodule Giulia.Persistence.Store do
     end
   end
 
+  # In test mode, a temp directory, to avoid corrupting the dev daemon's
+  # CubDB: two CubDB instances opening the same directory = guaranteed
+  # corruption.
   defp cubdb_dir(project_path) do
     if Mix.env() == :test do
-      # In test mode, use a temp directory to avoid corrupting the dev daemon's CubDB.
-      # Two CubDB instances opening the same directory = guaranteed corruption.
       hash = Integer.to_string(:erlang.phash2(project_path))
-      Path.join([System.tmp_dir!(), "giulia_test_cubdb", hash])
+      Path.join([cache_home(project_path), "giulia_test_cubdb", hash])
     else
       role = Giulia.Role.role()
-
-      if role == :standalone do
-        Path.join([project_path, ".giulia", "cache", "cubdb"])
-      else
-        Path.join([project_path, ".giulia", "cache", "cubdb_#{role}"])
-      end
+      name = if role == :standalone, do: "cubdb", else: "cubdb_#{role}"
+      Path.join([cache_home(project_path), ".giulia", "cache", name])
     end
   end
+
+  # The folder the cache is kept in. It must exist already: opening the
+  # cache of a project that does not exist, or was deleted, must not create
+  # the project's folder.
+  defp cache_home(project_path),
+    do: if(Mix.env() == :test, do: System.tmp_dir!(), else: project_path)
 end

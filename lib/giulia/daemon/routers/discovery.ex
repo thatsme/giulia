@@ -17,7 +17,8 @@ defmodule Giulia.Daemon.Routers.Discovery do
     Giulia.Daemon.Routers.Intelligence,
     Giulia.Daemon.Routers.Runtime,
     Giulia.Daemon.Routers.Knowledge,
-    Giulia.Daemon.Routers.Monitor
+    Giulia.Daemon.Routers.Monitor,
+    Giulia.Daemon.Routers.Projects
   ]
 
   # -------------------------------------------------------------------

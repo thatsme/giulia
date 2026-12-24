@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 304 · v0.4.0 · 2026-12-24
+> **Document version**: Build 305 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -29,7 +29,7 @@ memory across invocations.
  +-----------------------------+
  |   giulia-worker  :4000      |
  |   (Bandit + Plug.Router)    |
- |   82 API endpoints          |
+ |   86 API endpoints          |
  |   MCP server (/mcp)         |
  +-----------------------------+
 ```
@@ -59,7 +59,7 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 |  | - Property Graph           |    |   connection to worker    | |
 |  | - Semantic search           |    | - Burst detection         | |
 |  | - EmbeddingServing          |    | - High-frequency runtime  | |
-|  | - 82 API endpoints          |    |   snapshots               | |
+|  | - 86 API endpoints          |    |   snapshots               | |
 |  | - MCP server (75 tools)     |    | - Performance profiling   | |
 |  | - CubDB persistence         |    |                           | |
 |  | - ArcadeDB L3 snapshots     |    | Skips:                    | |
@@ -82,7 +82,7 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 ```
 
 **Worker** (`giulia-worker`): The primary daemon. Runs all static analysis (AST
-scanning, property graph construction, semantic embeddings) and serves all 82
+scanning, property graph construction, semantic embeddings) and serves all 86
 API endpoints. Memory limit: 4GB.
 
 **Monitor** (`giulia-monitor`): A lightweight observer node. Connects to the worker
@@ -136,6 +136,9 @@ Giulia.Supervisor (:one_for_one)
 |   |-- Runtime.Observer (async observation controller)
 |   |-- Runtime.AutoConnect (returns :ignore if GIULIA_CONNECT_NODE unset)
 |   +-- Runtime.Monitor (returns :ignore unless GIULIA_ROLE=monitor)
+|
+|-- Project sources (only if GIULIA_MANAGED_PROJECTS=true, never on the monitor)
+|   +-- Projects.Sources (clones, updates and scans listed GitHub repositories)
 |
 |-- TIER 4: MCP (only started if GIULIA_MCP_KEY is set and not empty)
 |   +-- Giulia.MCP.Server (Anubis StreamableHTTP transport)
@@ -571,6 +574,39 @@ an analysis returns; the test environment turns the poller off. On a project of
 about 400 files an edit reaches the index about 30 seconds after the last save
 (two quiet polls, then the refresh); the project answers from the previous
 index meanwhile.
+
+### Project Sources
+
+On a shared server the projects are not a developer's source tree: the daemon
+clones them itself. `Projects.Sources` owns a list of public GitHub
+repositories, kept in `project_sources.json` in the data folder (`GIULIA_HOME`)
+and managed through `/api/projects/sources`. The process exists only with
+`GIULIA_MANAGED_PROJECTS=true` and never on the monitor; without it no Git
+command runs and the endpoints answer 403.
+
+- **Schedule.** Every source is updated every 5 minutes, in tasks linked to the
+  process, at most two at a time and one per project. Each failure in a row
+  doubles the wait, up to an hour; a manual update resets it.
+- **Clone.** Into a temporary folder beside the destination, renamed when
+  complete. Then a forced scan. Only the newest commit is fetched.
+- **Update.** `git fetch`, then `git reset --hard` to the fetched commit. When
+  neither the commit nor a tracked file changed, nothing else happens;
+  otherwise a refresh is requested. Files never change while the project is
+  scanned: the update is tried again ten seconds later, and so is a scan
+  request that a running scan hid.
+- **Ownership.** A clone carries the address it was made from in its Git
+  configuration (`giulia.source`). A folder without that mark, or a symbolic
+  link, is never updated or deleted, even when its name is on the list. Adding
+  a name whose folder exists is refused.
+- **Git** (`Projects.Git`) runs through `timeout` with an argument list, without
+  prompts, over HTTPS only, without submodules.
+- **Removal** with files first drops the project from the Indexer, the AST and
+  graph stores and CubDB, then deletes the folder with the L2 cache inside it.
+  Its ArcadeDB history is left to the normal retention.
+
+Analysis compiles a project, which runs its `mix.exs` and macros in the worker
+container, and the API has no login: only trusted repositories may be added, and
+the port must be reachable from trusted machines only.
 
 ### Toolchain Alignment
 
@@ -1037,7 +1073,7 @@ Core routes that remain in Endpoint.ex (not forwarded):
 ## 13. Sub-Router Architecture (Build 94)
 
 Before Build 94, Endpoint.ex was 1,331 lines containing all route handlers. The
-refactoring split it into domain-specific sub-routers (seven today), reducing Endpoint
+refactoring split it into domain-specific sub-routers (eight today), reducing Endpoint
 to forwarding declarations plus core route handlers.
 
 Each sub-router uses the `Giulia.Daemon.SkillRouter` macro:
@@ -1080,6 +1116,7 @@ Sub-routers and their domains:
 | /api/search         | Routers.Search         | 3      | Text search, semantic search, semantic status |
 | /api/monitor        | Routers.Monitor        | 5      | SSE stream, history, observe start/stop/status |
 | /api/discovery      | Routers.Discovery      | 5      | Skill introspection, search, report rules, client documentation |
+| /api/projects/sources | Routers.Projects     | 4      | Project sources: list, add or change, update, remove (not offered over MCP) |
 | *(core endpoint)*   | Endpoint               | 7      | health, ping, status, projects, init, debug, favicon |
 
 Note: `/api/briefing`, `/api/brief`, and `/api/plan` all forward to
@@ -1491,6 +1528,7 @@ returning after a few releases.
 | Build 302 (unreleased after v0.4.0) | 2026-12-24 | `Compiled.Comparison` counts edges without a resolved call as inferred and compares dev by default (Section 6). |
 | Build 303 (unreleased after v0.4.0) | 2026-12-24 | `Compiled.Comparison` counts modules nothing starts and names that occur only as an atom apart; `Compiled.CallbackCheck` checks callback edges against the loaded modules (Section 6). |
 | Build 304 (unreleased after v0.4.0) | 2026-12-24 | The build folder of each analysed project has a parent folder of its own, so compiles of different projects no longer disturb each other (Section 6). |
+| Build 305 (unreleased after v0.4.0) | 2026-12-24 | Project sources: `Projects.Sources` clones, updates and scans listed GitHub repositories (Sections 3, 6, 13); off unless `GIULIA_MANAGED_PROJECTS=true`. |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |

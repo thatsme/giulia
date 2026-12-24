@@ -542,6 +542,13 @@ defmodule Giulia.Knowledge.Store do
   end
 
   @impl true
+  def handle_call({:forget, project_path}, _from, state) do
+    for key <- [:graph, :metrics, :metrics_version], do: :ets.delete(@table, {key, project_path})
+    version = graph_version(project_path) + 1
+    :ets.insert(@table, {{:graph_version, project_path}, version})
+    {:reply, :ok, state}
+  end
+
   def handle_call({:publish_graph, project_path, graph}, _from, state) do
     vertex_count = Graph.num_vertices(graph)
     edge_count = Graph.num_edges(graph)
@@ -661,6 +668,14 @@ defmodule Giulia.Knowledge.Store do
     |> :ets.match({{:graph, :"$1"}, :_})
     |> List.flatten()
   end
+
+  @doc """
+  Drop the graph and metrics of a project whose folder is about to be
+  deleted. Its graph version moves on, so metrics still being computed from
+  the dropped graph are discarded instead of stored.
+  """
+  @spec forget(project_path()) :: :ok
+  def forget(project_path), do: GenServer.call(__MODULE__, {:forget, project_path})
 
   # Cached analysis results that embed enrichment findings and therefore go
   # stale when findings change. Only `:dead_code` attaches enrichments (via

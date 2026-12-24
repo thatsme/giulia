@@ -12,7 +12,7 @@ Complete reference for all REST API endpoints exposed by the Giulia daemon on po
 
 **Authentication:** REST endpoints have no authentication. The MCP endpoint (`/mcp`) requires a Bearer token via the `GIULIA_MCP_KEY` environment variable. Giulia is a local development tool designed for localhost access only. It is not designed for network exposure -- do not bind to 0.0.0.0 or expose port 4000 to untrusted networks. See [SECURITY.md](../SECURITY.md) for the full threat model.
 
-**MCP Access:** All tool endpoints are also available via the Model Context Protocol at `/mcp`. See the [MCP](#mcp) section for setup and usage.
+**MCP Access:** All tool endpoints except [Project sources](#project-sources) are also available via the Model Context Protocol at `/mcp`. See the [MCP](#mcp) section for setup and usage.
 
 ---
 
@@ -26,7 +26,8 @@ Complete reference for all REST API endpoints exposed by the Giulia daemon on po
 6. [Search](#search) (3 endpoints)
 7. [Monitor](#monitor) (5 endpoints, and the monitor interface pages)
 8. [Discovery](#discovery) (5 endpoints)
-9. [MCP](#mcp) (Model Context Protocol)
+9. [Project sources](#project-sources) (4 endpoints)
+10. [MCP](#mcp) (Model Context Protocol)
 
 ---
 
@@ -4278,7 +4279,7 @@ curl http://localhost:4000/api/monitor/observe/status
 
 ## Discovery
 
-Self-describing API discovery. Aggregates `__skills__/0` from all 9 domain sub-routers at runtime. Managed by `Giulia.Daemon.Routers.Discovery`.
+Self-describing API discovery. Aggregates `__skills__/0` from all 8 domain sub-routers at runtime. Managed by `Giulia.Daemon.Routers.Discovery`.
 
 ### GET /api/discovery/skills
 
@@ -4472,6 +4473,96 @@ curl "http://localhost:4000/api/discovery/docs?name=skill&sha256=$(sha256sum SKI
 
 ---
 
+## Project sources
+
+Public GitHub repositories that the worker clones, updates every 5 minutes and
+scans itself. Managed by `Giulia.Daemon.Routers.Projects`.
+
+Off by default: every endpoint answers **403** unless the worker runs with
+`GIULIA_MANAGED_PROJECTS=true`, and always on the monitor. See
+[Managed projects](INSTALLATION.md#managed-projects) for when to enable it.
+
+A request that changes something needs `Content-Type: application/json` or no
+body (**415** otherwise), and is refused with **403** when it carries the
+`Origin` of another host.
+
+Every answer about a source has this form:
+
+```json
+{
+  "name": "app",
+  "url": "https://github.com/example/app.git",
+  "branch": null,
+  "path": "/projects/app",
+  "state": "up_to_date",
+  "commit": "0f3c1e0b6a4d2c9e8f7a6b5c4d3e2f1a0b9c8d7e",
+  "analysable": true,
+  "last_update": "2026-12-24T14:05:12.345678Z",
+  "next_update": "2026-12-24T14:10:12.345678Z",
+  "error": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `branch` | The branch followed; `null` follows the repository's default branch |
+| `path` | The project path for the other endpoints |
+| `state` | `waiting`, `cloning`, `updating`, `scanning`, `up_to_date` or `failed` |
+| `analysable` | `false` when the repository has no project marker; `accepted_markers` then lists them. `null` before the first clone |
+| `next_update` | After a failure the wait doubles, up to one hour |
+| `error` | Why the last clone or update failed |
+
+### GET /api/projects/sources
+
+Every source with its state: `{"sources": [...], "count": 1}`.
+
+### PUT /api/projects/sources/:name
+
+Add a source, or replace its address and branch. `:name` is the folder under
+`/projects`: letters, digits, `.`, `_` and `-`, starting with a letter or digit,
+at most 100 characters.
+
+| Body field | Required | Description |
+|---|---|---|
+| `url` | yes | `https://github.com/<owner>/<repository>`, with or without `.git` |
+| `branch` | no | The default branch when absent |
+
+```bash
+curl -X PUT http://localhost:4000/api/projects/sources/app \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://github.com/example/app"}'
+```
+
+**202** with `{"source": {...}}`: the clone and the scan go on in the background,
+and a wrong address or an unreachable repository appears in the source's `error`.
+Repeating the same request changes nothing.
+
+| Status | When |
+|---|---|
+| 409 | A folder or source of that name exists (letter case ignored), or the name holds a clone of another repository |
+| 422 | The name, address or branch is not accepted, or the body has an unknown field |
+
+### POST /api/projects/sources/:name/update
+
+Update now and reset the wait after failures. **202** with `{"source": {...}}`;
+**404** for an unknown source.
+
+### DELETE /api/projects/sources/:name
+
+Stop updating a source. The clone stays unless `?delete_files=true` is given,
+which deletes it with the cached index inside it; the project's ArcadeDB history
+is left to the normal retention. A clone that stays has to be deleted by hand
+before its name can be added again.
+
+**200** with `{"status": "removed", "name": "app", "files_deleted": false}`.
+
+| Status | When |
+|---|---|
+| 404 | Unknown source |
+| 409 | The source is being updated; or, with `delete_files=true`, it is being scanned or its folder is not a clone made by the daemon |
+
+---
+
 ## Index freshness
 
 The index changes only when a project is scanned. Between scans, every
@@ -4568,7 +4659,7 @@ The MCP server only starts if `GIULIA_MCP_KEY` is set to a non-empty value. With
 
 ### How It Works
 
-The 76 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint (see [Excluded Endpoints](#excluded-endpoints) below) — 75 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
+The 80 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint and the 4 project source endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 75 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
 
 **Tool naming convention** — endpoint path maps to tool name:
 
@@ -4622,9 +4713,9 @@ Five resource templates are available via the `giulia://` URI scheme:
 
 ### Excluded Endpoints
 
-The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model.
+The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model. The project source endpoints (`/api/projects/sources`) are excluded because they add code that the worker compiles and runs.
 
-The gap between the 82 REST endpoints and the 75 MCP tools is the 6 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
+The gap between the 86 REST endpoints and the 75 MCP tools is the 6 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint and the 4 project source endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
 
 ---
 
@@ -4640,7 +4731,8 @@ The gap between the 82 REST endpoints and the 75 MCP tools is the 6 core endpoin
 | Search       | 3     | `/api/search/*`       |
 | Monitor      | 5     | `/api/monitor/*`      |
 | Discovery    | 5     | `/api/discovery/*`    |
+| Projects     | 4     | `/api/projects/sources/*` |
 | MCP          | 75    | `/mcp` (tools) + `giulia://` (resources) |
-| **Total**    | **82 REST + 75 MCP tools** |                |
+| **Total**    | **86 REST + 75 MCP tools** |                |
 
-Note: The 82 REST total includes 6 core endpoints defined in the Endpoint module. The 7 sub-routers contribute 76 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 75 MCP tools are auto-generated from these same skills (minus the SSE endpoint; core endpoints are not exposed via MCP).
+Note: The 86 REST total includes 6 core endpoints defined in the Endpoint module. The 8 sub-routers contribute 80 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 75 MCP tools are auto-generated from these same skills (minus the SSE endpoint and the project source endpoints; core endpoints are not exposed via MCP).

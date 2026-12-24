@@ -119,6 +119,11 @@ defmodule Giulia.Application do
       {Giulia.Runtime.Monitor, []}
     ]
 
+    # Projects cloned from GitHub (GIULIA_MANAGED_PROJECTS, off by default;
+    # never on the monitor)
+    source_children =
+      if Giulia.Projects.Sources.enabled?(), do: [Giulia.Projects.Sources], else: []
+
     # MCP Server (Model Context Protocol) — only starts if GIULIA_MCP_KEY is
     # set to a non-empty value (compose passes an empty one by default)
     mcp_children =
@@ -131,7 +136,7 @@ defmodule Giulia.Application do
     all_children =
       base_children ++
         l3_children ++
-        heavy_children ++ tail_children ++ mcp_children
+        heavy_children ++ tail_children ++ source_children ++ mcp_children
 
     # The monitor serves the daemon API and its interface (/ui) through the
     # Phoenix endpoint; the worker and a standalone daemon serve the API only.

@@ -1,0 +1,197 @@
+defmodule Giulia.Projects.Git do
+  @moduledoc """
+  The Git commands behind project sources: clone a repository, bring a clone
+  to the newest commit of its branch.
+
+  Git runs as an external command with an argument list, never through a
+  shell, asks nothing (`GIT_TERMINAL_PROMPT=0`), uses only the protocol of the
+  remote base address (HTTPS), leaves submodules out and is stopped after a
+  time limit. Only the newest commit is fetched.
+
+  A clone made here carries the address it was made from in its own
+  configuration (`giulia.source`). A folder without that mark is somebody
+  else's and is never updated or deleted.
+  """
+
+  alias Giulia.Projects.SourceRules
+
+  @type config :: %{root: String.t(), remote_base: String.t(), time_limit_s: pos_integer()}
+  @type outcome :: {:cloned | :updated | :unchanged, commit :: String.t()}
+
+  @mark "giulia.source"
+  @kill_after_s 10
+  @max_message 500
+
+  @doc "True when `branch` can be a branch name."
+  @spec valid_branch?(String.t()) :: boolean()
+  def valid_branch?(branch) do
+    match?({_, 0}, System.cmd("git", ["check-ref-format", "refs/heads/" <> branch]))
+  end
+
+  @doc "The folder of the source `name`."
+  @spec folder(config(), String.t()) :: String.t()
+  def folder(config, name), do: Path.join(config.root, name)
+
+  @doc "The temporary folder the source `name` is cloned into, beside its own."
+  @spec temporary_folder(config(), String.t()) :: String.t()
+  def temporary_folder(config, name), do: Path.join(config.root, ".giulia-clone-" <> name)
+
+  @doc """
+  What is at the folder of `source`: `:absent`, `:own` (a clone made here of
+  the same repository) or `:foreign` (anything else, a symbolic link included).
+  """
+  @spec ownership(config(), SourceRules.source()) :: :absent | :own | :foreign
+  def ownership(config, source) do
+    path = folder(config, source.name)
+
+    case File.lstat(path) do
+      {:error, :enoent} ->
+        :absent
+
+      {:ok, %{type: :directory}} ->
+        with {:ok, %{type: :directory}} <- File.lstat(Path.join(path, ".git")),
+             {:ok, url} <- git(config, path, ["config", "--local", "--get", @mark]),
+             true <- SourceRules.same_repository?(url, source.url) do
+          :own
+        else
+          _ -> :foreign
+        end
+
+      _ ->
+        :foreign
+    end
+  end
+
+  @doc "The commit checked out in the clone at `path`, or `nil`."
+  @spec head(config(), String.t()) :: String.t() | nil
+  def head(config, path) do
+    case git(config, path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) do
+      {:ok, commit} -> commit
+      {:error, _} -> nil
+    end
+  end
+
+  @doc """
+  Clone `source` into its temporary folder and rename that into place, so an
+  interrupted clone leaves nothing under the project's name.
+  """
+  @spec clone(config(), SourceRules.source()) :: {:ok, outcome()} | {:error, String.t()}
+  def clone(config, source) do
+    temporary = temporary_folder(config, source.name)
+    branch = source.branch || "main"
+
+    result =
+      with {:ok, _} <- File.rm_rf(temporary),
+           :ok <- File.mkdir(temporary),
+           {:ok, _} <- git(config, temporary, ["init", "-q", "--template=", "-b", branch]),
+           {:ok, _} <- git(config, temporary, ["config", @mark, source.url]),
+           {:ok, _} <- git(config, temporary, ["remote", "add", "--", "origin", source.url]),
+           {:ok, commit} <- fetch(config, temporary, source),
+           :ok <- reset(config, temporary, commit),
+           :ok <- File.rename(temporary, folder(config, source.name)) do
+        {:ok, {:cloned, commit}}
+      end
+
+    case result do
+      {:ok, _} = cloned ->
+        cloned
+
+      failure ->
+        File.rm_rf(temporary)
+        {:error, message(elem(failure, 1))}
+    end
+  end
+
+  @doc """
+  Bring the clone of `source` to the newest commit of its branch, discarding
+  local differences. `busy?` is asked just before files change; when it says
+  true nothing is changed and the answer is `:busy`.
+  """
+  @spec update(config(), SourceRules.source(), (-> boolean())) ::
+          {:ok, outcome()} | :busy | {:error, String.t()}
+  def update(config, source, busy?) do
+    path = folder(config, source.name)
+    remove_stale_locks(config, path)
+
+    with {:ok, commit} <- fetch(config, path, source),
+         {:ok, changes} <- git(config, path, ["status", "--porcelain", "-uno"]) do
+      cond do
+        changes == "" and head(config, path) == commit -> {:ok, {:unchanged, commit}}
+        busy?.() -> :busy
+        true -> move_to(config, path, commit)
+      end
+    end
+  end
+
+  defp move_to(config, path, commit) do
+    with :ok <- reset(config, path, commit), do: {:ok, {:updated, commit}}
+  end
+
+  # Without a branch, HEAD of the remote: its default branch, also after the
+  # repository changes which one that is.
+  defp fetch(config, path, source) do
+    ref = if source.branch, do: "refs/heads/" <> source.branch, else: "HEAD"
+    remote = String.replace_prefix(source.url, SourceRules.host(), config.remote_base)
+    options = ["--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules"]
+
+    with {:ok, _} <- git(config, path, ["fetch"] ++ options ++ ["--", remote, ref]),
+         do: git(config, path, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"])
+  end
+
+  defp reset(config, path, commit) do
+    with {:ok, _} <- git(config, path, ["reset", "--quiet", "--hard", commit]), do: :ok
+  end
+
+  # A Git command killed with the daemon leaves its lock files, and every
+  # later command would fail on them. One older than the time limit belongs
+  # to no running command of ours.
+  defp remove_stale_locks(config, path) do
+    oldest = System.os_time(:second) - config.time_limit_s - @kill_after_s
+
+    [".git/*.lock", ".git/refs/**/*.lock"]
+    |> Enum.flat_map(&Path.wildcard(Path.join(path, &1)))
+    |> Enum.filter(&older?(&1, oldest))
+    |> Enum.each(&File.rm/1)
+  end
+
+  defp older?(file, time) do
+    match?({:ok, %{mtime: mtime}} when mtime < time, File.stat(file, time: :posix))
+  end
+
+  defp git(config, path, args) do
+    # Without the detach settings, `fetch` can leave a clean-up of the
+    # repository running behind it, outside the time limit.
+    settings = ["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"]
+    limit = ["-k", "#{@kill_after_s}", "#{config.time_limit_s}"]
+
+    case System.cmd("timeout", limit ++ ["git", "-C", path] ++ settings ++ args,
+           stderr_to_stdout: true,
+           env: environment(config)
+         ) do
+      {output, 0} -> {:ok, String.trim(output)}
+      {_, code} when code in [124, 137] -> {:error, "stopped after #{config.time_limit_s} s"}
+      {output, _} -> {:error, explain(output)}
+    end
+  end
+
+  # GIT_CEILING_DIRECTORIES: a folder that is no repository must not lead Git
+  # to one above it.
+  defp environment(config) do
+    [
+      {"GIT_TERMINAL_PROMPT", "0"},
+      {"GIT_ALLOW_PROTOCOL", URI.parse(config.remote_base).scheme},
+      {"GIT_CEILING_DIRECTORIES", config.root},
+      {"LC_ALL", "C"}
+    ]
+  end
+
+  # GitHub does not tell a missing repository from a private one.
+  defp explain(output) do
+    if output =~ ~r/could not read Username|Authentication failed|repository .* not found/i,
+      do: "no access: the address is wrong, or the repository is private",
+      else: output |> String.replace_invalid() |> String.trim() |> String.slice(-@max_message..-1)
+  end
+
+  defp message(reason) when is_binary(reason), do: reason
+  defp message(reason) when is_atom(reason), do: List.to_string(:file.format_error(reason))
+end
