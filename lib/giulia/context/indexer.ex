@@ -1261,8 +1261,9 @@ defmodule Giulia.Context.Indexer do
     # paths that only :dev compiles are reported by compile_coverage/1.
     log_compile_coverage(project_path)
 
+    # `mix compile`, which also stores what the compiler resolved.
     {output, exit_code} =
-      System.cmd("mix", ["compile"], cd: project_path, stderr_to_stdout: true, env: mix_env)
+      Giulia.Compiled.Records.mix_compile(project_path, build_path, mix_env)
 
     outcome =
       if exit_code == 0 do

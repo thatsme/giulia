@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 299 · v0.4.0 · 2026-12-24
+> **Document version**: Build 300 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -475,6 +475,14 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
      `not_run`) is reported in the index status as `compile`, and the start time
      of the last successful compile is kept (`Indexer.compiled_since/1`) for the
      compiled route of undefined-call checking.
+     The compile runs with a tracer (`priv/call_tracer.ex`);
+     `Compiled.Records` stores per source file the content hash, the traced
+     events and what `Compiled.BeamReader` reads from the compiled modules, in
+     `call_records/records.etf` of the build folder. A source file without a
+     record for its present content forces one full compile of the project's own
+     files. A compile that fails with the tracer is repeated without it, and that
+     outcome counts; a failed compile leaves the records as they were. No
+     analysis reads them yet (`docs/plans/compiled-call-records.md`).
   3. Build the knowledge graph from the ASTs and publish it (ETS, L2, ArcadeDB
      notice). The build runs in the pipeline task; the publish is a synchronous
      call to `Knowledge.Store`.
@@ -1473,6 +1481,7 @@ returning after a few releases.
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
 | Build 299 (unreleased after v0.4.0) | 2026-12-24 | Dead-code detection resolves the module names in `.heex` templates through the aliases of the module the template is bound to. |
+| Build 300 (unreleased after v0.4.0) | 2026-12-24 | The compile of an analysed project stores the calls the compiler resolved (`Compiled.Records`, `Compiled.BeamReader`); not used by any analysis (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |

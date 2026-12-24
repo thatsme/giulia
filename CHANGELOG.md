@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — the compile of a project also stores what the compiler resolved (build 300)
+
+The daemon's compile of an analysed project runs with a tracer and stores the
+calls, literals and behaviours of each source file beside the build
+(`call_records/` in the project's build folder). No answer uses them yet; see
+`docs/plans/compiled-call-records.md`. The first compile of a project after the
+update recompiles that project's own files once, without its dependencies.
+
 ### Fixed — functions a template names through an alias are in use (build 299)
 
 With `alias MyAppWeb.Config.Panel` in a LiveView, `<Panel.show>` or
