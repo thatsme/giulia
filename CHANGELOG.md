@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — a temporary endpoint compares today's graph with the compiler's (build 301)
+
+`GET /api/index/call_records/comparison` compares a project's graph and dead-code
+list with those its call records give, and assigns every difference to a rule that
+follows from a specification, or to `unexplained`. It returns counts only unless
+`names=true`; `dev=true` includes the dev environment. No answer of another
+endpoint changes. It is removed by build 320 at the latest.
+
 ### Added — the compile of a project also stores what the compiler resolved (build 300)
 
 The daemon's compile of an analysed project runs with a tracer and stores the

@@ -1195,8 +1195,17 @@ defmodule Giulia.Context.Indexer do
     end
   end
 
-  defp do_ensure_compiled(project_path) do
-    build_path = giulia_build_path(project_path)
+  @doc false
+  # For `Giulia.Compiled.Comparison` only: no scan compiles for dev.
+  @spec compile_for_dev(String.t()) ::
+          {:ok, String.t()} | {:error, integer() | nil, String.t()}
+  def compile_for_dev(project_path) do
+    with :ok <- do_ensure_compiled(project_path, "dev"),
+         do: {:ok, giulia_build_path(project_path, "dev")}
+  end
+
+  defp do_ensure_compiled(project_path, env \\ "test") do
+    build_path = giulia_build_path(project_path, env)
 
     # deps.get and compile see the same env: this project's own deps and
     # build folders, never the daemon's (MIX_DEPS_PATH / MIX_BUILD_PATH in
@@ -1204,7 +1213,7 @@ defmodule Giulia.Context.Indexer do
     # fetches under MIX_BUILD_PATH; run with any other build path, those
     # marks never reach this compile.
     mix_env = [
-      {"MIX_ENV", "test"},
+      {"MIX_ENV", env},
       {"MIX_BUILD_PATH", build_path},
       {"MIX_DEPS_PATH", giulia_deps_path(project_path)}
     ]
@@ -1479,10 +1488,10 @@ defmodule Giulia.Context.Indexer do
   # same projects, often at the same moment: each role gets its own
   # folders, as each gets its own CubDB (`Persistence.Store`).
   @doc false
-  @spec giulia_build_path(String.t()) :: String.t()
-  def giulia_build_path(project_path) do
-    # `-test`: the build is MIX_ENV=test; kept apart from any earlier dev build.
-    target = project_key(project_path) <> "-test" <> role_suffix()
+  @spec giulia_build_path(String.t(), String.t()) :: String.t()
+  def giulia_build_path(project_path, env \\ "test") do
+    # One build per MIX_ENV; the analyses read the one for test.
+    target = project_key(project_path) <> "-" <> env <> role_suffix()
     Path.join(["/tmp/giulia_build", "targets", target])
   end
 

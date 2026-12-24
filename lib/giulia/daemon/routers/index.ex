@@ -380,6 +380,26 @@ defmodule Giulia.Daemon.Routers.Index do
     end
   end
 
+  # Temporary, see `Giulia.Compiled.Comparison`; no @skill, so that neither
+  # discovery nor MCP offers it.
+  get "/call_records/comparison" do
+    case resolve_and_check_ready(conn) do
+      {:halt, conn} ->
+        conn
+
+      {:ok, conn, project_path} ->
+        opts = [
+          names: conn.query_params["names"] == "true",
+          dev: conn.query_params["dev"] == "true"
+        ]
+
+        case Giulia.Compiled.Comparison.run(project_path, opts) do
+          {:ok, comparison} -> send_json(conn, 200, comparison)
+          {:error, reason} -> send_json(conn, 404, %{error: reason})
+        end
+    end
+  end
+
   match _ do
     send_json(conn, 404, %{error: "not found"})
   end

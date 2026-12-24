@@ -136,7 +136,7 @@ but nothing proves they run.
 | Literal | Edge |
 |---|---|
 | `{Mod, :fun, args}`, or `Mod, :fun, args` as consecutive arguments | To `fun` with the arity of `args`. If that arity does not exist, to every arity of `fun`, since many callers prepend arguments |
-| `{Mod, :fun}` | To every arity of `fun` |
+| `{Mod, :fun}` in generated code | To every arity of `fun` (see "Results of step 1") |
 | `Mod` alone | To the module only; proves no function |
 
 The arity fallback is needed for a body reader configured as
@@ -568,6 +568,48 @@ During step 1 no answer reads a record. The compile with the tracer must not cha
 the outcome either: if it fails, the project is compiled once more without the
 tracer, and only that result counts, as today.
 
+## Results of step 1
+
+Measured at build 301. AlexClaw, private project A and tomato were compiled for test
+and dev, the daemon's own source for test.
+
+| | AlexClaw | Private project A | tomato | Daemon |
+|---|---|---|---|---|
+| Edges into functions, today / records | 4,681 / 5,119 | 725 / 868 | 959 / 1,039 | 3,412 / 3,522 |
+| Missing, unexplained | 0 | 0 | 0 | 0 |
+| Added, unexplained | 0 | 0 | 0 | 0 |
+| Module pairs, today / records | 921 / 932 | 170 / 222 | 220 / 248 | 588 / 587 |
+| Missing or added, unexplained | 0 | 0 | 0 | 0 |
+| Reported dead, today / records | 30 / 34 | 12 / 14 | 12 / 14 | 5 / 9 |
+| Newly reported, unexplained | 1 | 0 | 1 | 1 |
+| No longer reported, without evidence | 0 | 0 | 0 | 0 |
+| Called only in files that are not compiled | 100 | 0 | 26 | 59 |
+| Unreadable modules | 0 | 0 | 0 | 0 |
+
+- **Criteria 1, 2, 4 and 6** hold on these four projects.
+- **Criterion 3 does not hold yet.** Read by hand, the three functions are unused,
+  but no rule explains them.
+- **Criterion 5** holds in a test on an invented project, not yet on a real one.
+- **Not measured:** an umbrella project, projects known by counts only, criterion 7,
+  and criterion 8 as a median of three.
+
+**Rules were added after measuring.** The rules in the table above were fixed first;
+those the comparison also uses, listed by its `rules` field, were written after a
+result showed the need. They describe the four projects by construction. Only
+projects not used so far can show that they generalise.
+
+**Changes to the design, with the result that prompted each:**
+
+| Change | Prompted by |
+|---|---|
+| `{Mod, :fun}` gives an edge only in code a framework generated | In written code the pair was a storage key or a list of names; in generated code it is the only evidence of a dashboard's metrics |
+| Types and specifications are read from the compiled file | Modules named only in a type had no record |
+| `Plug.Router.forward/2` is a convention | 2 missing edges in the daemon's own source |
+| A layout (`put_layout/2`, `layout:`) is a convention | Follows from the first change |
+| The source reader must also cover `.ex` files outside the compile paths | Plugin files on AlexClaw call functions nothing else uses |
+
+Two conventions are therefore added to the ten of section 4; the limit is three.
+
 ## Limits
 
 - `apply(mod, fun, args)` with values known only at run time leaves no trace.
@@ -576,7 +618,7 @@ tracer, and only that result counts, as today.
 - Umbrella projects have one compiled folder per application. The present lookup
   expects one application and must be extended; not measured.
 - The daemon's scan of its own project uses a different build and needs the same
-  treatment as other projects; not measured.
+  treatment as other projects. The comparison was run on it outside the daemon.
 - A project that does not compile gets a source-based graph and no dead-code
   findings.
 

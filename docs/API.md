@@ -681,6 +681,35 @@ Payload formats per tool:
 
 ---
 
+### GET /api/index/call_records/comparison
+
+Temporary. Compares the project's knowledge graph and dead-code list with those
+its stored call records give, and changes neither. It is removed by build 320 at
+the latest (`docs/plans/compiled-call-records.md`), and is therefore not listed by
+the discovery endpoints or offered over MCP.
+
+**Parameters (query string):**
+
+| Param   | Required | Description |
+|---------|----------|-------------|
+| `path`  | Yes      | Project path |
+| `dev`   | No       | `true` also compiles the project with `MIX_ENV=dev`; the first time this compiles its dependencies too, which can take minutes |
+| `names` | No       | `true` returns the differing modules and functions instead of counts |
+
+The default answer holds counts only: no module, function or path of the project.
+
+| Field | Meaning |
+|-------|---------|
+| `environments`, `environments_failed` | Environments whose records were used, and those that did not compile |
+| `functions`, `modules` | Edges into functions, and connected pairs of modules: the number `today` and from `records`, and the `missing` and `added` ones per rule |
+| `dead_code` | Functions reported `today` and from `records`; `newly_reported` and `no_longer_reported` per rule; `only_uncompiled`: called only in tests or other files that are not compiled |
+| `rules` | The specification behind each rule in the answer. Differences no rule covers are under `unexplained` |
+| `unreadable_modules`, `unknown_behaviours` | Compiled modules, and behaviours, that could not be read |
+
+**Errors:** 404 when the project has no call records, which a scan creates.
+
+---
+
 ### GET /api/index/complexity
 
 Rank functions by cognitive complexity (Sonar-style, nesting-aware scoring).
