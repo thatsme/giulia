@@ -254,15 +254,15 @@ Example: Mix Release shell overlays.
 {
   "id": "mix_release_overlays",
   "type": "text_match",
-  "description": "Mix Release overlay shell scripts invoke Elixir functions via `<app> eval Module.function`. Callers live outside the AST graph (shell is not Elixir).",
+  "description": "Mix Release overlay shell scripts invoke Elixir functions via `<app> eval Module.function`, quoted or not, with or without `()`. Callers live outside the AST graph (shell is not Elixir).",
   "file_glob": "rel/overlays/*.sh",
-  "call_regex": "eval\\s+([A-Z][A-Za-z0-9_.]+)\\.([a-z_][A-Za-z0-9_?!]*)\\s*$",
+  "call_regex": "eval\\s+[\"']?([A-Z][A-Za-z0-9_.]+)\\.([a-z_][A-Za-z0-9_?!]*)(?:\\(\\))?[\"']?\\s*$",
   "arity": 0,
   "capture": { "module": 1, "function": 2 }
 }
 ```
 
-The shipped config has two more: `phoenix_render_errors` (the modules a Phoenix endpoint names in `render_errors` in `config/*.exs`, whose `render/2` it calls; fixed `function`) and `phoenix_layout_tuples` (`{Module, :name}` layout tuples after `put_root_layout`, `put_layout` or `layout:`, arity 1). The layout pattern reads module names as written: an aliased name (`{Layouts, :root}` under `alias MyAppWeb.Layouts`) does not resolve.
+The shipped config has three more: `root_release_scripts` (the same `eval` forms in `*.sh` files of the project root, such as a container's `entrypoint.sh`), `phoenix_render_errors` (the modules a Phoenix endpoint names in `render_errors` in `config/*.exs`, whose `render/2` it calls; fixed `function`) and `phoenix_layout_tuples` (`{Module, :name}` layout tuples after `put_root_layout`, `put_layout` or `layout:`, arity 1). The layout pattern reads module names as written: an aliased name (`{Layouts, :root}` under `alias MyAppWeb.Layouts`) does not resolve.
 
 #### `use_based_function_regex`
 

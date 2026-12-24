@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — functions run by a release script are in use (build 296)
+
+`bin/my_app eval "MyApp.Release.migrate()"` in an `entrypoint.sh` runs the
+function, but it was reported as dead code: only scripts in `rel/overlays/`
+were read, and only the form without quotes and parentheses was recognised.
+Scripts in the project root are read too, and both forms count. A call with
+arguments is not recognised.
+
 ### Fixed — the metrics function of a live dashboard is in use (build 295)
 
 `live_dashboard "/dashboard", metrics: MyAppWeb.Telemetry` in a router calls

@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 295 · v0.4.0 · 2026-12-24
+> **Document version**: Build 296 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -379,7 +379,7 @@ without recompilation:
 | File | Loader | Controls |
 |---|---|---|
 | `scoring.json` | `Knowledge.ScoringConfig` | Heatmap weights/normalization/zones, change_risk weights, god_modules weights, unprotected_hubs thresholds |
-| `dispatch_patterns.json` | `Knowledge.DispatchPatterns` | Runtime-dispatch patterns the AST walker can't see (Mix Release shell overlays, ExMachina factories, the Phoenix-style `__using__/apply` idiom) |
+| `dispatch_patterns.json` | `Knowledge.DispatchPatterns` | Runtime-dispatch patterns the AST walker can't see (release shell scripts, ExMachina factories, the Phoenix-style `__using__/apply` idiom) |
 | `scan_defaults.json` | `Context.ScanConfig` | Universal source-root list for Mix projects (`lib`, `test`, `test/support`, `test/test_helper.exs`), unioned with the project's own `elixirc_paths`; allowed roots for enrichment payloads; ArcadeDB history retention |
 | `enrichment_sources.json` | `Enrichment.Registry` | Registered enrichment sources: parser module and per-source severity map (Credo categories, the 47 Dialyzer warning names, Sobelow confidence groups, coverage checks) |
 | `otp_checks.json` | `Config.OtpChecks` | MFA patterns and thresholds of the OTP process-architecture checks (`GET /api/knowledge/otp_risks`): blocking calls in `init/1`, missing catch-all `handle_info/2`, synchronous call chains, singleton bottlenecks, `:one_for_all` use |
@@ -865,7 +865,9 @@ Besides calls, a function is not reported when the extractor marked it
 `impl: true` (it follows an `@impl true` or `@impl Mod`: a callback of a
 behaviour the compiler checks, defined in the project or in a dependency),
 or when a `dispatch_patterns.json` entry names it (`render/2` of the modules
-in a Phoenix endpoint's `render_errors`, `{Module, :name}` layout tuples).
+in a Phoenix endpoint's `render_errors`, `{Module, :name}` layout tuples,
+functions a shell script in the project root or `rel/overlays/` runs with
+`eval`).
 
 `Knowledge.Store` orchestrates: it owns the `Graph` struct in its state, delegates
 computation to the pure modules above, and caches results in its state map. The
@@ -1467,6 +1469,7 @@ returning after a few releases.
 | Build 261 (unreleased after v0.4.0) | 2026-12-21 | Dead code: functions marked `@impl` (extractor `impl: true`) and the Phoenix `render_errors` / layout-tuple dispatch patterns are not reported. |
 | Build 262 (unreleased after v0.4.0) | 2026-12-21 | `struct_lifecycle` credits `%__MODULE__{}` and every struct to its enclosing module; `extract_structs/1` names nested modules in full. |
 | Build 263 (unreleased after v0.4.0) | 2026-12-21 | An enrichment ingest drops `dead_code` from the L2 metrics cache as well as from L1 (Section 7). |
+| Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |
 | Build 295 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: `live_dashboard` with `metrics:` gets an edge (`:live_dashboard`) to the metrics function; dead-code detection reads it. |
 | Build 294 (unreleased after v0.4.0) | 2026-12-23 | Pass 15: `render(conn, :name)` in a controller gets edges to its view modules (`:view_render`), read by dead-code detection. |
 | Build 293 (unreleased after v0.4.0) | 2026-12-23 | Pass 13: plugs in `pipe_through` and mount hooks (`:on_mount`) get edges from the module; dead-code detection reads the plug and hook edges. |

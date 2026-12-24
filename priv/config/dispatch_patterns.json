@@ -5,9 +5,21 @@
     {
       "id": "mix_release_overlays",
       "type": "text_match",
-      "description": "Mix Release overlay shell scripts invoke Elixir functions via `<app> eval Module.function`. Callers live outside the AST graph (shell is not Elixir). Standard layout: rel/overlays/*.sh.",
+      "description": "Mix Release overlay shell scripts invoke Elixir functions via `<app> eval Module.function`, quoted or not, with or without `()`. Callers live outside the AST graph (shell is not Elixir). Standard layout: rel/overlays/*.sh.",
       "file_glob": "rel/overlays/*.sh",
-      "call_regex": "eval\\s+([A-Z][A-Za-z0-9_.]+)\\.([a-z_][A-Za-z0-9_?!]*)\\s*$",
+      "call_regex": "eval\\s+[\"']?([A-Z][A-Za-z0-9_.]+)\\.([a-z_][A-Za-z0-9_?!]*)(?:\\(\\))?[\"']?\\s*$",
+      "arity": 0,
+      "capture": {
+        "module": 1,
+        "function": 2
+      }
+    },
+    {
+      "id": "root_release_scripts",
+      "type": "text_match",
+      "description": "Shell scripts in the project root, such as a container's entrypoint.sh, invoke Elixir functions of the release via `bin/<app> eval \"Module.function()\"`. Same forms as mix_release_overlays.",
+      "file_glob": "*.sh",
+      "call_regex": "eval\\s+[\"']?([A-Z][A-Za-z0-9_.]+)\\.([a-z_][A-Za-z0-9_?!]*)(?:\\(\\))?[\"']?\\s*$",
       "arity": 0,
       "capture": {
         "module": 1,

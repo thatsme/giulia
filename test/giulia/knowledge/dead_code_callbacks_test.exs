@@ -4,7 +4,8 @@ defmodule Giulia.Knowledge.DeadCodeCallbacksTest do
   project's source are not dead code: callbacks marked `@impl` (of a
   behaviour Giulia does not know), the `render/2` of the error modules a
   Phoenix endpoint names in `render_errors`, and layouts named as
-  `{Module, :name}` tuples. An uncalled function next to them still is.
+  `{Module, :name}` tuples. Neither are functions a release script runs
+  with `eval`. An uncalled function next to them still is.
   """
   use ExUnit.Case, async: false
 
@@ -55,6 +56,31 @@ defmodule Giulia.Knowledge.DeadCodeCallbacksTest do
       defp put_layout(conn, _), do: conn
     end
     """,
+    "lib/app/release.ex" => """
+    defmodule App.Release do
+      def migrate, do: :ok
+      def seed, do: :ok
+      def check, do: :ok
+      def overlay, do: :ok
+      def rollback, do: :ok
+      def rollback(version), do: version
+      def in_subfolder, do: :ok
+    end
+    """,
+    "entrypoint.sh" => """
+    #!/bin/sh
+    bin/app eval "App.Release.migrate()"
+    bin/app eval 'App.Release.seed'
+    bin/app eval App.Release.check
+    bin/app eval "App.Release.rollback(1)"
+    bin/app eval
+    """,
+    "rel/overlays/setup.sh" => """
+    ./app eval "App.Release.overlay()"
+    """,
+    "vendor/tool/run.sh" => """
+    bin/tool eval "App.Release.in_subfolder()"
+    """,
     "config/config.exs" => """
     import Config
 
@@ -93,6 +119,18 @@ defmodule Giulia.Knowledge.DeadCodeCallbacksTest do
   test "@impl false and an unmarked uncalled function are dead", %{dead: dead} do
     assert "App.Server.not_a_callback/1" in dead
     assert "App.Server.unused/1" in dead
+  end
+
+  test "functions a release script runs with eval are not dead, quoted or not", %{dead: dead} do
+    for name <- ~w(migrate seed check overlay) do
+      refute "App.Release.#{name}/0" in dead
+    end
+  end
+
+  test "eval with arguments, and scripts in other folders, exempt nothing", %{dead: dead} do
+    for name <- ~w(rollback/0 rollback/1 in_subfolder/0) do
+      assert "App.Release.#{name}" in dead
+    end
   end
 
   test "render/2 of a render_errors module named in config is not dead", %{dead: dead} do
