@@ -561,6 +561,92 @@ defmodule Giulia.Knowledge.RouteBodyEdgesTest do
     assert Enum.map(result.affected_callers, & &1.module) == ["Dc.Router"]
   end
 
+  describe "live_dashboard" do
+    @telemetry """
+    defmodule Ld.Telemetry do
+      def metrics, do: []
+      def metrics(extra), do: extra
+      def custom, do: []
+    end
+    """
+
+    defp dashboard_router(options) do
+      """
+      defmodule Ld.Router do
+        use Phoenix.Router
+        import Phoenix.LiveDashboard.Router
+        alias Ld.Telemetry, as: T
+
+        if Application.compile_env(:ld, :dev_routes) do
+          scope "/dev" do
+            live_dashboard "/dashboard"#{options}
+          end
+        end
+      end
+      """
+    end
+
+    defp dashboard_targets(dir, router),
+      do: targets(graph(dir, [@telemetry, router]), "Ld.Router", :live_dashboard)
+
+    test "metrics: Mod calls metrics/0, {Mod, :name} calls name/0", %{tmp_dir: dir} do
+      for {options, target} <- [
+            {", metrics: Ld.Telemetry", "metrics/0"},
+            {", ecto_repos: [], metrics: T", "metrics/0"},
+            {", metrics: {Ld.Telemetry, :custom}", "custom/0"}
+          ] do
+        assert dashboard_targets(dir, dashboard_router(options)) == ["Ld.Telemetry.#{target}"]
+      end
+    end
+
+    test "no option, nil, false, an unknown name and a function body add no edge", ctx do
+      in_body = """
+      defmodule Ld.Router do
+        use Phoenix.Router
+        def run, do: live_dashboard("/x", metrics: Ld.Telemetry)
+        defp live_dashboard(path, options), do: {path, options}
+      end
+      """
+
+      options = [
+        "",
+        ", []",
+        ", metrics: nil",
+        ", metrics: false",
+        ", metrics: {Ld.Telemetry, :missing}",
+        ", metrics: Ld.Missing",
+        ", metrics: telemetry"
+      ]
+
+      for router <- [in_body | Enum.map(options, &dashboard_router/1)] do
+        assert dashboard_targets(ctx.tmp_dir, router) == []
+      end
+    end
+
+    test "dead_code and pre_impact_check know the metrics function", %{tmp_dir: dir} do
+      graph = graph(dir, [@telemetry, dashboard_router(", metrics: Ld.Telemetry")])
+
+      for path <- Path.wildcard(Path.join(dir, "*.ex")) do
+        {:ok, data} = Processor.analyze_file(path)
+        Giulia.Context.Store.put_ast(dir, path, data)
+      end
+
+      on_exit(fn -> Giulia.Context.Store.clear_asts(dir) end)
+
+      {:ok, %{dead: dead}} = Giulia.Knowledge.Metrics.dead_code(graph, dir)
+      assert Enum.sort(Enum.map(dead, &{&1.name, &1.arity})) == [{"custom", 0}, {"metrics", 1}]
+
+      {:ok, result} =
+        Impact.pre_impact_check(graph, dir, %{
+          "action" => "remove_function",
+          "module" => "Ld.Telemetry",
+          "target" => "metrics/0"
+        })
+
+      assert Enum.map(result.affected_callers, & &1.module) == ["Ld.Router"]
+    end
+  end
+
   describe "plug Mod" do
     @module_plug """
     defmodule Pl.RequireAuth do

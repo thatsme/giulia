@@ -208,7 +208,9 @@ defmodule Giulia.Knowledge.Builder do
     # the module, `{:calls, :function_plug}` or `{:calls, :module_plug}`.
     # A plug named in `pipe_through` is the same call. A mount hook
     # (`on_mount Mod`, `live_session :x, on_mount: Mod`) calls
-    # Mod.on_mount/4, `{:calls, :on_mount}`.
+    # Mod.on_mount/4, `{:calls, :on_mount}`, and
+    # `live_dashboard "/x", metrics: Mod` calls Mod.metrics/0,
+    # `{:calls, :live_dashboard}`.
     #
     # Pass 14: Injected-def edges. A `def` in the quote of a project's
     # `__using__` is compiled into each module that uses it and is no function
@@ -2250,7 +2252,9 @@ defmodule Giulia.Knowledge.Builder do
 
   @route_macros [:get, :post, :put, :patch, :delete, :head, :options, :match, :forward]
 
-  @plug_line ~r/^\s*(?:plug|pipe_through|on_mount|live_session)[ (]/m
+  @named_calls [:function_plug, :module_plug, :on_mount, :live_dashboard]
+
+  @plug_line ~r/^\s*(?:plug|pipe_through|on_mount|live_session|live_dashboard)[ (]/m
 
   defp add_plug_edges(graph, ast_data, all_modules, use_injections) do
     providers = ["Plug.Router" | modules_injecting(use_injections, &(&1 == {:use, "Plug.Router"}))]
@@ -2285,15 +2289,15 @@ defmodule Giulia.Knowledge.Builder do
   defp last_segment(module), do: module |> String.split(".") |> List.last()
 
   # An edge from the module to each function a route body calls or references,
-  # and to the functions a plug or a mount hook calls. Names resolve as in a function
-  # body in Passes 4, 10 and 11.
+  # and to the functions a plug, a mount hook or a dashboard calls. Names
+  # resolve as in a function body in Passes 4, 10 and 11.
   defp plug_calls(ast, fallback_module, graph, all_modules, use_injections) do
     visits = &plug_visits(&1, &2, &3, use_injections)
 
     ast
     |> reduce_with_scope(fallback_module, [], visits, fn acc, d ->
       targets = body_targets(d, d.module, graph, all_modules, use_injections)
-      via = if d.name in [:function_plug, :module_plug, :on_mount], do: d.name, else: :route_body
+      via = if d.name in @named_calls, do: d.name, else: :route_body
 
       Enum.map(targets, &{d.module, &1, label: {:calls, via}}) ++ acc
     end)
@@ -2330,6 +2334,9 @@ defmodule Giulia.Knowledge.Builder do
 
   defp plug_visits({:live_session, _, [_name, options | _]}, _scope, true, _use_injections),
     do: options |> option(:on_mount) |> mount_calls()
+
+  defp plug_visits({:live_dashboard, _, [_path, options]}, _scope, true, _use_injections),
+    do: options |> option(:metrics) |> metrics_call()
 
   # A route has a body, or names a plug: `get "/x", to: Mod`.
   defp plug_visits({name, _, [_ | _] = args}, scope, _module_level?, use_injections)
@@ -2372,6 +2379,15 @@ defmodule Giulia.Knowledge.Builder do
   defp hook_module({:__block__, _, [{module, _arg}]}), do: hook_module(module)
   defp hook_module({name, _, _} = module) when name in [:__aliases__, :__MODULE__], do: module
   defp hook_module(_other), do: nil
+
+  # The metrics of a dashboard are `Mod`, for Mod.metrics(), or `{Mod, :name}`.
+  defp metrics_call({:__block__, _, [{module, {:__block__, _, [name]}}]}) when is_atom(name),
+    do: [{:live_dashboard, 0, {{:., [], [module, name]}, [], []}}]
+
+  defp metrics_call({name, _, _} = module) when name in [:__aliases__, :__MODULE__],
+    do: [{:live_dashboard, 0, {{:., [], [module, :metrics]}, [], []}}]
+
+  defp metrics_call(_other), do: []
 
   # The elements of a literal that is one element or a list of them.
   defp literal_list({:__block__, _, [elements]}) when is_list(elements), do: elements

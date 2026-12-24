@@ -6,6 +6,13 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — the metrics function of a live dashboard is in use (build 295)
+
+`live_dashboard "/dashboard", metrics: MyAppWeb.Telemetry` in a router calls
+`MyAppWeb.Telemetry.metrics/0`, and `metrics: {Mod, :name}` calls `Mod.name/0`,
+but the function was reported as dead code and `pre_impact_check` found no
+caller. The router now has an edge to it.
+
 ### Fixed — templates a controller renders are in use (build 294)
 
 `render(conn, :show)` in `UserController` calls `UserHTML.show/1`, or
