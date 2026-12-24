@@ -518,13 +518,20 @@ A difference no rule covers is *unexplained*.
 | # | Criterion | Threshold |
 |---|---|---|
 | 1 | Edges of today's graph missing from the new one, unexplained | 0 on every project |
-| 2 | Edges only in the new graph, unexplained | 0 on every project |
+| 2 | Edges only in the new graph: (a) with a resolved call behind them, unexplained; (b) inferred from a literal, a behaviour or a convention alone | (a) 0 on every project; (b) counted per rule, never as explained, and open until a sample of the functions only they keep alive has been checked by hand without finding a wrong one |
 | 3 | Functions newly reported dead whose name occurs elsewhere in the project's source, unexplained | 0 on every project |
 | 4 | Functions no longer reported dead without a record that names the evidence | 0 on every project |
 | 5 | Records after a series of single-file compiles equal those of one full compile | identical |
 | 6 | Compiled project modules that could not be read | 0, except modules built without debug information |
 | 7 | Source reader against Pass 4, for test files and the fallback: edges missing, unexplained | 0 on every project |
 | 8 | Compile time with the tracer, median of 3 full compiles | at most 1.25 times without it |
+
+Criterion 2 was changed at build 302. Its first form counted an added edge as
+explained when the rule that derived it was on the list, so an inferred edge
+explained itself and the criterion could not fail for it. The result that showed
+this: 0 unexplained added edges on all four projects, while 338 of 439 on AlexClaw,
+78 of 144 on private project A, 59 of 81 on tomato and 94 of 110 in the daemon's
+source had no resolved call behind them.
 
 Criteria 1 to 6 and 8 allow the passes of section 8 to be replaced. Pass 4 also
 needs criterion 7. An unexplained difference in a project known by counts only
@@ -570,24 +577,47 @@ tracer, and only that result counts, as today.
 
 ## Results of step 1
 
-Measured at build 301. AlexClaw, private project A and tomato were compiled for test
-and dev, the daemon's own source for test.
+Measured at build 302, all four projects compiled for test and dev.
 
 | | AlexClaw | Private project A | tomato | Daemon |
 |---|---|---|---|---|
-| Edges into functions, today / records | 4,681 / 5,119 | 725 / 868 | 959 / 1,039 | 3,412 / 3,522 |
+| Edges into functions, today / records | 4,681 / 5,119 | 725 / 868 | 959 / 1,039 | 3,421 / 3,531 |
 | Missing, unexplained | 0 | 0 | 0 | 0 |
-| Added, unexplained | 0 | 0 | 0 | 0 |
-| Module pairs, today / records | 921 / 932 | 170 / 222 | 220 / 248 | 588 / 587 |
+| Added with a resolved call / of these unexplained | 101 / 0 | 66 / 0 | 22 / 0 | 16 / 0 |
+| Added, inferred only | 338 | 78 | 59 | 94 |
+| Module pairs, today / records | 925 / 932 | 176 / 222 | 221 / 248 | 588 / 587 |
 | Missing or added, unexplained | 0 | 0 | 0 | 0 |
-| Reported dead, today / records | 30 / 34 | 12 / 14 | 12 / 14 | 5 / 9 |
-| Newly reported, unexplained | 1 | 0 | 1 | 1 |
+| Added, inferred only | 30 | 3 | 12 | 4 |
+| Reported dead, today / records | 30 / 32 | 12 / 14 | 12 / 14 | 5 / 9 |
+| Newly reported, unexplained | 2 | 0 | 1 | 1 |
 | No longer reported, without evidence | 0 | 0 | 0 | 0 |
+| Named in a script or compose file only | 2 | 0 | 0 | 0 |
 | Called only in files that are not compiled | 100 | 0 | 26 | 59 |
 | Unreadable modules | 0 | 0 | 0 | 0 |
 
-- **Criteria 1, 2, 4 and 6** hold on these four projects.
-- **Criterion 3 does not hold yet.** Read by hand, the three functions are unused,
+Functions that would be reported dead without the inferred edges, per rule. Two
+names mean that both rules, and no other, lead to the function:
+
+| Rule | AlexClaw | Private project A | tomato | Daemon |
+|---|---|---|---|---|
+| `callback` | 373 | 42 | 30 | 99 |
+| `mfa` | 36 | 1 | 3 | 19 |
+| `mf` and `route` | 10 | 8 | 3 | 0 |
+| `child_spec` | 10 | 0 | 0 | 1 |
+| `use_atom` | 0 | 4 | 4 | 0 |
+| `view_render` | 0 | 5 | 1 | 0 |
+| `logger_handler` | 3 | 0 | 0 | 0 |
+| `callback` and `route` | 1 | 0 | 0 | 2 |
+| `render_errors` | 1 | 1 | 1 | 1 |
+| `mfa_prepended` | 1 | 0 | 0 | 0 |
+| `mf` | 0 | 1 | 0 | 0 |
+| `layout` and `mf` | 0 | 0 | 0 | 1 |
+| Total | 435 | 62 | 42 | 123 |
+
+- **Criteria 1, 4 and 6** hold on these four projects.
+- **Criterion 2** holds for resolved calls. For inferred edges it is open: no sample
+  has been checked by hand.
+- **Criterion 3 does not hold yet.** Read by hand, the four functions are unused,
   but no rule explains them.
 - **Criterion 5** holds in a test on an invented project, not yet on a real one.
 - **Not measured:** an umbrella project, projects known by counts only, criterion 7,
@@ -597,6 +627,11 @@ and dev, the daemon's own source for test.
 those the comparison also uses, listed by its `rules` field, were written after a
 result showed the need. They describe the four projects by construction. Only
 projects not used so far can show that they generalise.
+
+**An environment left out can hide a use.** Compared for test only, private project A
+had a function used by a dev route alone. It was reported dead, and explained by the
+rule that its name occurs only as an atom. That rule is removed: such functions are
+unexplained. Dev is compared by default, and a result without it says so.
 
 **Changes to the design, with the result that prompted each:**
 
@@ -627,7 +662,7 @@ Two conventions are therefore added to the ten of section 4; the limit is three.
 1. **Record and compare.** Store records on each compile (test). No answer changes
    and nothing is deleted. An endpoint returns the comparison: counts only by
    default, so that it can be run on a private project and shared; names on request.
-   Dev is compiled only when a comparison asks for it.
+   Only the comparison compiles dev, unless told not to; a scan does not.
 2. **Graph.** Build edges from records, add the `evidence` block and the shared
    source reader, remove the builder passes.
 3. **Dead code.** Read it from the graph; remove the collector, the template

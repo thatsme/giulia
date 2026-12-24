@@ -693,16 +693,17 @@ the discovery endpoints or offered over MCP.
 | Param   | Required | Description |
 |---------|----------|-------------|
 | `path`  | Yes      | Project path |
-| `dev`   | No       | `true` also compiles the project with `MIX_ENV=dev`; the first time this compiles its dependencies too, which can take minutes |
+| `dev`   | No       | `false` compares the test environment only. By default the project is also compiled with `MIX_ENV=dev`; the first time this compiles its dependencies too, which can take minutes |
 | `names` | No       | `true` returns the differing modules and functions instead of counts |
 
 The default answer holds counts only: no module, function or path of the project.
 
 | Field | Meaning |
 |-------|---------|
-| `environments`, `environments_failed` | Environments whose records were used, and those that did not compile |
-| `functions`, `modules` | Edges into functions, and connected pairs of modules: the number `today` and from `records`, and the `missing` and `added` ones per rule |
-| `dead_code` | Functions reported `today` and from `records`; `newly_reported` and `no_longer_reported` per rule; `only_uncompiled`: called only in tests or other files that are not compiled |
+| `environments` | Environments whose records were used |
+| `environments_missing` | Those left out, with the reason: `not requested` or `did not compile`. Without `dev`, code only dev compiles looks unused |
+| `functions`, `modules` | Edges into functions, and connected pairs of modules: the number `today` and from `records`, and the `missing` and `added` ones per rule. `inferred`: added edges no resolved call supports, per rule that derived them; they are not explained |
+| `dead_code` | Functions reported `today` and from `records`; `newly_reported` and `no_longer_reported` per rule; `only_uncompiled`: called only in tests or other files that are not compiled; `named_in`: named only in a script, compose or CI file; `kept_by_inferred`: functions that would be reported without the inferred edges, per rule |
 | `rules` | The specification behind each rule in the answer. Differences no rule covers are under `unexplained` |
 | `unreadable_modules`, `unknown_behaviours` | Compiled modules, and behaviours, that could not be read |
 

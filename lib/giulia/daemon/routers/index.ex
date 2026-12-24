@@ -390,7 +390,7 @@ defmodule Giulia.Daemon.Routers.Index do
       {:ok, conn, project_path} ->
         opts = [
           names: conn.query_params["names"] == "true",
-          dev: conn.query_params["dev"] == "true"
+          dev: conn.query_params["dev"] != "false"
         ]
 
         case Giulia.Compiled.Comparison.run(project_path, opts) do

@@ -9,7 +9,7 @@ defmodule Giulia.Compiled.ComparisonTest do
   use ExUnit.Case, async: true
 
   alias Giulia.Compiled.{Comparison, Records}
-  alias Giulia.Context.Store
+  alias Giulia.Context.{Indexer, Store}
 
   @moduletag timeout: 120_000
 
@@ -64,9 +64,30 @@ defmodule Giulia.Compiled.ComparisonTest do
       end
 
       defmacro __using__(_opts), do: shared()
+
+      # Like a router's dashboard route, mounted in dev only.
+      defmacro dev_page(module) do
+        if Mix.env() == :dev do
+          quote do: def(__routes__, do: [{unquote(module), :metrics}])
+        end
+      end
     end
     """,
     "lib/user.ex" => "defmodule Shop.User do\n  use Shop.Dsl\n  def me, do: all()\nend\n",
+    "lib/router.ex" => """
+    defmodule Shop.Router do
+      require Shop.Dsl
+      Shop.Dsl.dev_page(Shop.Panel)
+    end
+    """,
+    "lib/panel.ex" => "defmodule Shop.Panel do\n  def metrics, do: []\nend\n",
+    "lib/release.ex" => """
+    defmodule Shop.Release do
+      def migrate, do: 5
+      def undo, do: 6
+    end
+    """,
+    "docker-compose.yml" => "command: bin/shop eval 'Release.migrate()'\n# Release.undone\n",
     "lib/console.ex" => """
     defmodule Shop.Console do
       @dead_code_ignore true
@@ -85,7 +106,6 @@ defmodule Giulia.Compiled.ComparisonTest do
   setup_all do
     root = Path.join(System.tmp_dir!(), "giulia_cmp_#{System.unique_integer([:positive])}")
     project = Path.join(root, "project")
-    build = Path.join(root, "build")
 
     for {file, content} <- @files do
       path = Path.join(project, file)
@@ -98,9 +118,7 @@ defmodule Giulia.Compiled.ComparisonTest do
       Store.clear_asts(project)
     end)
 
-    env = [{"MIX_ENV", "test"}, {"MIX_BUILD_PATH", build}, {"MIX_DEPS_PATH", root <> "/deps"}]
-    {_output, 0} = Records.mix_compile(project, build, env)
-    {:ok, records} = Records.load(build)
+    [records, dev] = for env <- ["test", "dev"], do: compile(project, env)
 
     asts =
       for file <- Path.wildcard(project <> "/{lib,test}/**/*.{ex,exs}"), into: %{} do
@@ -110,11 +128,27 @@ defmodule Giulia.Compiled.ComparisonTest do
       end
 
     graph = Giulia.Knowledge.Builder.build_graph(asts)
-    %{project: project, asts: asts, graph: graph, records: records}
+    %{project: project, asts: asts, graph: graph, records: records, dev: dev}
+  end
+
+  # In the folders the daemon itself compiles a project into.
+  defp compile(project, env) do
+    build = Indexer.giulia_build_path(project, env)
+    on_exit(fn -> File.rm_rf!(build) end)
+
+    env = [
+      {"MIX_ENV", env},
+      {"MIX_BUILD_PATH", build},
+      {"MIX_DEPS_PATH", Indexer.giulia_deps_path(project)}
+    ]
+
+    {_output, 0} = Records.mix_compile(project, build, env)
+    {:ok, records} = Records.load(build)
+    records
   end
 
   defp compare(ctx, opts \\ [names: true], graph \\ nil) do
-    environments = [{"test", ctx.records}]
+    environments = [{"test", ctx.records}, {"dev", ctx.dev}]
     Comparison.compare(ctx.project, graph || ctx.graph, ctx.asts, environments, opts)
   end
 
@@ -132,10 +166,57 @@ defmodule Giulia.Compiled.ComparisonTest do
 
   test "edges between functions are assigned to the rule that gives them", ctx do
     %{functions: functions} = compare(ctx)
-    assert rule_of(functions.added, "Shop.Storage", "Shop.Cart.fetch/1") == :callback
+
     assert rule_of(functions.missing, "Shop.Dsl.shared/0", "Shop.Dsl.paths/0") == :quoted_code
     refute is_map_key(functions.missing, :unexplained)
     refute is_map_key(functions.added, :unexplained)
+  end
+
+  # An edge a rule derived is no proof of that rule.
+  test "added edges no resolved call supports are inferred, not explained", ctx do
+    comparison = compare(ctx)
+    %{added: added, inferred: inferred} = comparison.functions
+    assert rule_of(inferred, "Shop.Storage", "Shop.Cart.fetch/1") == "callback"
+    assert rule_of(inferred, "Shop.Router", "Shop.Panel.metrics/0") == "mf"
+    refute rule_of(added, "Shop.Storage", "Shop.Cart.fetch/1")
+
+    kept = comparison.dead_code.kept_by_inferred
+    assert %{function: "Shop.Cart.fetch/1", from: ["Shop.Storage"]} in kept["callback"]
+    assert %{function: "Shop.Panel.metrics/0", from: ["Shop.Router"]} in kept["mf"]
+    refute inspect(kept) =~ "Shop.Price.size"
+  end
+
+  # Neither the source nor a template of Shop.Tax names limit/0, and it uses no
+  # macro: a reader that recorded such a call would be wrong.
+  test "an added edge whose call the caller's source does not show is unexplained", ctx do
+    call = {:remote_function, Shop.Cart, :limit, 0, Shop.Tax, {:of, 1}, 2}
+    {file, record} = Enum.find(ctx.records.files, fn {file, _} -> file =~ "tax.ex" end)
+    files = Map.put(ctx.records.files, file, %{record | events: [call | record.events]})
+    comparison = compare(%{ctx | records: %{ctx.records | files: files}})
+
+    assert [%{from: "Shop.Tax.of/1", to: "Shop.Cart.limit/0"}] =
+             comparison.functions.added.unexplained
+  end
+
+  # The route exists in dev alone; today's graph reads it from the source.
+  test "a function only a dev route uses is never explained dead code", ctx do
+    label = [label: {:calls, :live_dashboard}]
+    graph = Graph.add_edge(ctx.graph, "Shop.Router", "Shop.Panel.metrics/0", label)
+    test_only = [{"test", ctx.records}]
+    comparison = Comparison.compare(ctx.project, graph, ctx.asts, test_only, names: true)
+
+    assert dead_rule(comparison, "Shop.Panel.metrics/0") == :unexplained
+    refute dead_rule(compare(ctx, [names: true], graph), "Shop.Panel.metrics/0")
+  end
+
+  test "dev is compared unless declined, and a missing dev is reported", ctx do
+    assert {:ok, both} = Comparison.run(ctx.project)
+    assert both.environments == ["test", "dev"]
+    assert both.environments_missing == %{}
+
+    assert {:ok, test_only} = Comparison.run(ctx.project, dev: false)
+    assert test_only.environments == ["test"]
+    assert test_only.environments_missing == %{"dev" => "not requested"}
   end
 
   # The prefix of `alias Shop.{Price, Tax}` is no reference; a type is one.
@@ -159,7 +240,11 @@ defmodule Giulia.Compiled.ComparisonTest do
 
   test "functions the records do not reach are reported with the reason", ctx do
     comparison = compare(ctx)
-    assert dead_rule(comparison, "Shop.Cart.reload/0") == :named_in_script
+    named_in = Map.new(comparison.dead_code.named_in, &{&1.function, &1.places})
+    assert named_in["Shop.Cart.reload/0"] == ["start.sh:1"]
+    assert named_in["Shop.Release.migrate/0"] == ["docker-compose.yml:1"]
+    refute named_in["Shop.Release.undo/0"]
+    refute dead_rule(comparison, "Shop.Cart.reload/0")
     assert "Shop.Cart.helper/1" in comparison.dead_code.only_uncompiled
     refute is_map_key(comparison.dead_code.newly_reported, :unexplained)
     refute is_map_key(comparison.dead_code.no_longer_reported, :unexplained)
@@ -171,7 +256,8 @@ defmodule Giulia.Compiled.ComparisonTest do
   # A private project's result can be shared only if nothing in it is a name.
   test "without names the result holds counts only", ctx do
     comparison = compare(ctx, [])
-    assert comparison.functions.added.callback == 1
+    assert comparison.functions.inferred["callback"] == 1
+    assert comparison.dead_code.kept_by_inferred["callback"] == 1
     assert is_integer(comparison.dead_code.only_uncompiled)
     refute inspect(comparison) =~ "Shop"
   end

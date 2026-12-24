@@ -10,11 +10,17 @@ defmodule Giulia.Compiled.Comparison do
   follows from (`rules/0`) and checks the difference against the source or the
   records; what no rule covers is counted as unexplained.
 
+  An added edge that no resolved call supports is not explained by the rule that
+  derived it. Such edges are counted apart, as `inferred`, per rule; an edge
+  several rules derive is counted under all their names, joined by `+`.
+
     * `functions` - edges into a function, after the arities default
       arguments generate are folded into the function written in source;
     * `modules` - pairs of modules with any edge between them;
     * `dead_code` - the functions either side reports. Those only tests call
-      are counted apart: the present detector does not report them.
+      and those a script or service definition names (`named_in`) are counted
+      apart. `kept_by_inferred` are the functions that would be reported if the
+      inferred edges to them were not there.
 
   Only code compiled for the environments of the records is compared. Edges
   out of test files are not: `.exs` files leave no compiled module.
@@ -25,6 +31,23 @@ defmodule Giulia.Compiled.Comparison do
   alias Giulia.Knowledge.{DispatchPatterns, Metrics, ModuleImports}
 
   @limit_build 320
+
+  # Evidence derived from a literal, a behaviour or a convention, where the
+  # compiler resolved no call.
+  @inferred [
+    :callback,
+    :child_spec,
+    :mfa,
+    :mfa_prepended,
+    :mf,
+    :route,
+    :layout,
+    :view_render,
+    :render_errors,
+    :logger_handler,
+    :plug_init,
+    :use_atom
+  ]
 
   @rules %{
     quoted_code:
@@ -55,8 +78,6 @@ defmodule Giulia.Compiled.Comparison do
     calls_itself: "Kernel.def/2: a function reached only from itself is not reached",
     name_of_another:
       "Code, compilation tracers: calls of that name were resolved to other functions",
-    named_in_script: "Mix.Tasks.Release, eval: a script of the release names the function",
-    only_an_atom: "Kernel.apply/3: an atom alone calls nothing, a call needs a module too",
     not_named: "Kernel.apply/3: nothing in the project's code names the function"
   }
 
@@ -72,17 +93,23 @@ defmodule Giulia.Compiled.Comparison do
   Compare the graph of `project_path` with its records.
 
   Counts only, so that the result of a private project can be shared;
-  `names: true` adds the differences themselves. `dev: true` also compiles the
-  project for `MIX_ENV=dev`, once per change, and joins both environments.
+  `names: true` adds the differences themselves. The project is also compiled
+  for `MIX_ENV=dev`, once per change, and both environments are joined, unless
+  `dev: false`. Without dev, code only dev compiles looks unused; the result
+  names the environment as missing, with the reason.
   """
   @spec run(String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def run(project_path, opts \\ []) do
     with {:ok, test} <- test_records(project_path) do
-      {dev, failed} = if opts[:dev], do: dev_records(project_path), else: {[], []}
+      {dev, missing} =
+        if Keyword.get(opts, :dev, true),
+          do: dev_records(project_path),
+          else: {[], %{"dev" => "not requested"}}
+
       graph = Giulia.Knowledge.Store.graph(project_path)
       asts = Giulia.Context.Store.all_asts(project_path)
       result = compare(project_path, graph, asts, [{"test", test} | dev], opts)
-      {:ok, Map.put(result, :environments_failed, failed)}
+      {:ok, Map.put(result, :environments_missing, missing)}
     end
   end
 
@@ -99,9 +126,9 @@ defmodule Giulia.Compiled.Comparison do
   defp dev_records(project_path) do
     with {:ok, build} <- Giulia.Context.Indexer.compile_for_dev(project_path),
          {:ok, records} <- Records.load(build) do
-      {[{"dev", records}], []}
+      {[{"dev", records}], %{}}
     else
-      _failed -> {[], ["dev"]}
+      _failed -> {[], %{"dev" => "did not compile"}}
     end
   end
 
@@ -158,12 +185,19 @@ defmodule Giulia.Compiled.Comparison do
       events: Enum.flat_map(records, fn %{files: files} -> Enum.flat_map(files, &events/1) end),
       names: Map.new(asts, fn {file, data} -> {file, file_names(file, data)} end),
       scripts: scripts(project_path),
+      last_segments: Enum.frequencies_by(module_names(asts), &last_segment/1),
       # What the present detector takes for used by a configured pattern.
       entry_points: DispatchPatterns.entry_points(project_path, asts, entries),
       templates: templates,
       template_names: templates |> Enum.flat_map(&template_names/1) |> MapSet.new()
     }
   end
+
+  defp module_names(asts) do
+    for {_file, data} <- asts, %{name: name} <- data[:modules] || [], uniq: true, do: name
+  end
+
+  defp last_segment(module), do: module |> String.split(".") |> List.last()
 
   defp events({_file, %{events: events}}), do: events
   defp module_files(modules), do: Map.new(modules, &{&1.module, &1.source})
@@ -236,13 +270,20 @@ defmodule Giulia.Compiled.Comparison do
     today_pairs = Enum.group_by(today, &elem(&1, 0), &elem(&1, 1))
     record_pairs = Enum.group_by(records, &elem(&1, 0), &elem(&1, 1))
 
+    {inferred, resolved} =
+      record_pairs |> Map.drop(Map.keys(today_pairs)) |> Map.split_with(&inferred?(elem(&1, 1)))
+
     %{
       today: map_size(today_pairs),
       records: map_size(record_pairs),
       missing: assign(Map.drop(today_pairs, Map.keys(record_pairs)), missing_rule),
-      added: assign(Map.drop(record_pairs, Map.keys(today_pairs)), added_rule)
+      added: assign(resolved, added_rule),
+      inferred: assign(inferred, fn _pair, evidence -> rule_names(evidence) end)
     }
   end
+
+  defp inferred?(evidence), do: Enum.all?(evidence, &(&1 in @inferred))
+  defp rule_names(evidence), do: evidence |> Enum.uniq() |> Enum.sort() |> Enum.join("+")
 
   defp assign(pairs, rule) do
     Enum.group_by(
@@ -312,15 +353,8 @@ defmodule Giulia.Compiled.Comparison do
     end)
   end
 
-  defp added_rule({from, to}, evidence, ctx) do
-    cond do
-      Enum.any?(evidence, &(&1 in [:call, :trace])) -> call_rule(from, to, ctx)
-      Enum.all?(evidence, &is_map_key(@rules, &1)) -> hd(evidence)
-      true -> nil
-    end
-  end
-
-  defp call_rule(from, to, ctx) do
+  # At least one resolved call supports the edge.
+  defp added_rule({from, to}, _evidence, ctx) do
     {_module, name, _arity} = split(to)
     caller = module(from)
 
@@ -464,13 +498,12 @@ defmodule Giulia.Compiled.Comparison do
     end)
   end
 
-  defp added_module_rule({from, to}, evidence, ctx) do
+  defp added_module_rule({from, to}, _evidence, ctx) do
     last = to |> String.split(".") |> List.last()
 
     cond do
       String.contains?(source(ctx, ctx.file_of[from]), last) -> :named_in_source
       not defined_module?(from, ctx) -> :generated_module
-      evidence |> Enum.filter(&is_map_key(@rules, &1)) |> Enum.any?(&(&1 != :mfa)) -> :callback
       Enum.any?(ctx.templates, &(&1 =~ ~r/\b#{last}\b/)) -> :named_in_template
       uses_macro?(from, ctx) -> :macro_expansion
       true -> nil
@@ -495,27 +528,49 @@ defmodule Giulia.Compiled.Comparison do
           %{name: name} <- modules,
           do: name
 
-    unreached =
+    candidates =
       for f <- ctx.entries,
           not is_map_key(f, :generated) and f.type != :defmacrop,
           f.module not in ignored,
-          v = vertex(f),
-          not MapSet.member?(reached, v),
           into: MapSet.new(),
-          do: v
+          do: vertex(f)
 
-    uncompiled_calls = MapSet.intersection(unreached, called_in_uncompiled(ctx))
-    records = MapSet.difference(unreached, uncompiled_calls)
     evidence = Enum.group_by(derived.edges, &elem(&1, 1), &elem(&1, 2))
+    callers = Enum.group_by(derived.edges, &elem(&1, 1), &elem(&1, 0))
+    tested = called_in_uncompiled(ctx)
+
+    # Without the inferred edges these have no use at all.
+    unresolved =
+      candidates
+      |> MapSet.difference(tested)
+      |> Enum.filter(&inferred?(Map.get(evidence, &1, [])))
+
+    {kept, unreached} = Enum.split_with(unresolved, &is_map_key(evidence, &1))
+
+    named_in =
+      for function <- unreached, places = named_in(function, ctx), places != [], into: %{} do
+        {function, places}
+      end
+
+    records = MapSet.new(unreached -- Map.keys(named_in))
 
     %{
       today: MapSet.size(today),
       records: MapSet.size(records),
-      only_uncompiled: names_list(uncompiled_calls),
+      only_uncompiled:
+        candidates |> MapSet.difference(reached) |> MapSet.intersection(tested) |> Enum.sort(),
+      named_in: for({function, places} <- named_in, do: %{function: function, places: places}),
+      kept_by_inferred:
+        kept
+        |> Enum.reject(&(named_in(&1, ctx) != []))
+        |> Enum.group_by(
+          &rule_names(evidence[&1]),
+          &%{function: &1, from: Enum.uniq(callers[&1])}
+        ),
       no_longer_reported:
         today
         |> MapSet.difference(records)
-        |> Enum.group_by(&gone_reason(&1, uncompiled_calls, evidence), & &1),
+        |> Enum.group_by(&gone_reason(&1, tested, named_in, evidence), & &1),
       newly_reported:
         records
         |> MapSet.difference(today)
@@ -523,14 +578,30 @@ defmodule Giulia.Compiled.Comparison do
     }
   end
 
-  defp names_list(set), do: Enum.sort(set)
-
-  defp gone_reason(function, uncompiled_calls, evidence) do
+  defp gone_reason(function, tested, named_in, evidence) do
     cond do
-      MapSet.member?(uncompiled_calls, function) -> :only_uncompiled
-      evidence[function] -> evidence[function] |> Enum.uniq() |> Enum.min()
+      is_map_key(named_in, function) -> :named_in
+      evidence[function] && not inferred?(evidence[function]) -> :call
+      evidence[function] -> rule_names(evidence[function])
+      MapSet.member?(tested, function) -> :only_uncompiled
       true -> :unexplained
     end
+  end
+
+  # Where a script, service definition or CI file names the function together
+  # with its module. The last segment of a module name is enough only when no
+  # other module of the project ends in it.
+  defp named_in(function, ctx) do
+    {module, name, _arity} = split(function)
+    last = last_segment(module)
+    modules = if ctx.last_segments[last] == 1, do: Enum.uniq([module, last]), else: [module]
+    modules = Enum.map_join(modules, "|", &Regex.escape/1)
+    named = Regex.compile!("(?<![\\w.])(?:#{modules})\\.#{Regex.escape(name)}(?![\\w?!])")
+
+    for {file, lines} <- ctx.scripts,
+        {line, number} <- lines,
+        line =~ named,
+        do: "#{file}:#{number}"
   end
 
   # Why the present detector, which matches by name, took it for used.
@@ -540,10 +611,9 @@ defmodule Giulia.Compiled.Comparison do
     atom? = Enum.any?(ctx.names, fn {_file, %{atoms: names}} -> MapSet.member?(names, name) end)
 
     cond do
-      Enum.any?(ctx.scripts, &String.contains?(&1, "#{module}.#{name}")) -> :named_in_script
       MapSet.member?(ctx.entry_points, split(function)) -> nil
       called == [] and named_in_template?(name, ctx) -> nil
-      called == [] and atom? -> :only_an_atom
+      called == [] and atom? -> nil
       called == [] -> :not_named
       called == [ctx.file_of[module]] and calls_itself?(function, ctx) -> :calls_itself
       Enum.all?(called, &other_function?(&1, function, ctx)) -> :name_of_another
@@ -696,10 +766,15 @@ defmodule Giulia.Compiled.Comparison do
     end
   end
 
+  # Scripts, compose and CI files, in the project's own folders.
   defp scripts(project_path) do
-    for glob <- ["*.sh", "rel/overlays/**/*.sh"],
-        file <- Path.wildcard(Path.join(project_path, glob)),
-        do: File.read!(file)
+    for glob <- ["*", "{rel,scripts,bin,docker,deploy,ci,.github,.gitlab}/**/*"],
+        file <- Path.wildcard(Path.join(project_path, glob), match_dot: true),
+        file =~ ~r/\.(sh|bash|yml|yaml)$|(Dockerfile|Makefile|Procfile)[^\/]*$/,
+        File.regular?(file) do
+      lines = file |> File.read!() |> String.split("\n") |> Enum.with_index(1)
+      {Path.relative_to(file, project_path), lines}
+    end
   end
 
   defp templates(project_path) do
@@ -749,9 +824,10 @@ defmodule Giulia.Compiled.Comparison do
       for {_section, parts} <- sections,
           {_part, groups} when is_map(groups) <- parts,
           {rule, _} <- groups,
+          name <- rule |> to_string() |> String.split("+"),
           uniq: true,
-          do: rule
+          do: name
 
-    Map.take(@rules, used)
+    Map.filter(@rules, fn {rule, _text} -> to_string(rule) in used end)
   end
 end

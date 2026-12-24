@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 301 · v0.4.0 · 2026-12-24
+> **Document version**: Build 302 · v0.4.0 · 2026-12-24
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1486,6 +1486,7 @@ returning after a few releases.
 | Build 299 (unreleased after v0.4.0) | 2026-12-24 | Dead-code detection resolves the module names in `.heex` templates through the aliases of the module the template is bound to. |
 | Build 300 (unreleased after v0.4.0) | 2026-12-24 | The compile of an analysed project stores the calls the compiler resolved (`Compiled.Records`, `Compiled.BeamReader`); not used by any analysis (Section 6). |
 | Build 301 (unreleased after v0.4.0) | 2026-12-24 | `Compiled.Edges` and `Compiled.Comparison`: temporary comparison of the graph with the one the call records give (Section 6). |
+| Build 302 (unreleased after v0.4.0) | 2026-12-24 | `Compiled.Comparison` counts edges without a resolved call as inferred and compares dev by default (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |
