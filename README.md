@@ -23,6 +23,12 @@ AI coding assistants restart from zero every session. They lose context, re-inde
 
 ## What It Does
 
+### Projects From GitHub
+
+Give Giulia the address of a GitHub repository, **public or private**, and it clones the repository, scans it and builds its graph. It then checks the branch for new commits every 5 minutes and **updates the graph automatically**: what is pushed is in the answers a few minutes later, with no scan to start by hand. Private repositories are read with a stored access token that is never shown again. Projects are added, updated and removed on a page of the monitor or through the API. Off until enabled: see [Quick Start](#quick-start).
+
+![Projects page: a public and a private repository, both up to date, and the stored tokens by name](docs/screenshot/projects_monitor_01.png)
+
 ### Static Analysis (L1 -- ETS + libgraph)
 
 Sub-millisecond queries over the full project graph. Modules, functions, dependencies, centrality, impact maps, coupling heatmaps, complexity scores. All built from Sourceror AST parsing with parallel file scanning.
@@ -285,11 +291,12 @@ Highlights from the Build 146 snapshot:
 
 ### Capabilities
 
+- **Projects**: public and private GitHub repositories cloned, scanned and followed automatically, or local folders of the host
 - **API**: 86 endpoints across 9 categories (core, discovery, index, knowledge, intelligence, runtime, search, monitor, projects)
 - **MCP**: native server exposing 75 tools + 5 resource templates, bearer-token auth
 - **Storage**: three-tier (ETS L1 + CubDB L2 + ArcadeDB L3) with startup warm-restore from L2 so `/api/projects` stays populated across `docker compose restart`. L2 cache auto-invalidates on code-tier or config-file edits via the CodeDigest envelope.
 - **Containers**: dual-container (worker + monitor)
-- **Visualization**: monitor interface (Phoenix LiveView on the monitor container: graph, requests, runtime, storage, configuration editing)
+- **Visualization**: monitor interface (Phoenix LiveView on the monitor container: graph, requests, runtime, storage, projects, configuration editing)
 
 ### Design commitments
 
