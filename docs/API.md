@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 313 · v0.5.0 · 2026-12-28
+> **Document version**: Build 314 · v0.5.0 · 2026-12-28
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -54,7 +54,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker.local",
-  "version": "v0.5.0.313",
+  "version": "v0.5.0.314",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -3028,6 +3028,11 @@ curl -X POST http://localhost:4000/api/briefing/preflight \
 
 Single-call session briefing. Returns project topology, health heatmap, constitution summary, and runtime info. Recommended as the first call in any session.
 
+`vulnerabilities` is the [dependency audit](#get-apiknowledgedependency_audit) in one
+line: the number of advisories that affect a locked package, followed by what limits
+the answer (`partial: 11 dependencies not checked`). When the status of the audit is
+`unknown` it starts with `unknown`, gives the reason and no number.
+
 **Parameters (query string):**
 
 | Param  | Required | Description            |
@@ -3166,6 +3171,7 @@ curl "http://localhost:4000/api/brief/architect?path=/projects/Giulia"
     ]
   },
   "constitution": null,
+  "vulnerabilities": "1 known vulnerability in 1 of 61 packages",
   "topology": {
     "vertices": 3235,
     "edges": 4153,
@@ -4234,7 +4240,9 @@ keeps the files unless told otherwise. A second part lists the
 [access tokens](#access-tokens) by name, stores or replaces one, and deletes an
 unused one; a stored token is never shown.
 Says so, and offers no action, when the worker runs without
-`GIULIA_MANAGED_PROJECTS=true`.
+`GIULIA_MANAGED_PROJECTS=true`. In both cases a last part has one line on the known
+vulnerabilities of each project the worker knows, the same as `vulnerabilities` in the
+[architect brief](#get-apibriefarchitect).
 
 **Parameters (query):** `project` (optional, kept for the other pages).
 

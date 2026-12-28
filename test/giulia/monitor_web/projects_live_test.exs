@@ -74,6 +74,23 @@ defmodule Giulia.MonitorWeb.ProjectsLiveTest do
     assert File.ls!(hub.root) == []
   end
 
+  # Protects: the lines are there also where projects are not managed, and one
+  # that could not be checked does not look free of vulnerabilities.
+  test "each project the worker knows has a line on its vulnerabilities", %{conn: conn, hub: hub} do
+    path = Path.join(hub.root, "known")
+    File.mkdir_p!(Path.join(path, "lib"))
+    for {file, text} <- @files, do: File.write!(Path.join(path, file), text)
+    {:ok, view, _html} = live(conn, "/ui/projects")
+
+    # The page reads again when a graph is ready.
+    Indexer.scan(path)
+    in_table? = fn -> has_element?(view, "#panel-vulnerabilities tr", path) end
+    GitHubStandIn.wait_until(in_table?)
+    row = view |> element("#panel-vulnerabilities tr", path) |> render()
+    assert row =~ ~s(class="warn")
+    assert row =~ "unknown; the project has no mix.lock"
+  end
+
   test "the menu leads to the page", %{conn: conn} do
     {:ok, _view, html} = live(conn, "/ui/storage")
     assert html =~ ~s(href="/ui/projects")

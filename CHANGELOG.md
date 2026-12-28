@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — known vulnerabilities at a glance (build 314)
+
+The architect brief has `vulnerabilities`, the dependency audit in one line, and the
+monitor's `/ui/projects` page shows that line for every project the worker knows, also
+where it does not manage projects. An audit that could not be made reads `unknown` with
+the reason, and one that left dependencies out says `partial`: neither is shown as
+zero.
+
 ### Fixed — lines of generated code in the call records (build 313)
 
 Code from a macro with `quote location: :keep`, such as `use Plug.Router`, was recorded

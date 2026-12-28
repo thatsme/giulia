@@ -118,4 +118,54 @@ defmodule Giulia.Advisories.AuditTest do
     assert found.required_by.paths == [%{path: ["user", "leaky"], only: nil}]
     assert found.used_by.status == "unknown"
   end
+
+  # Protects: a line without a finding never reads as "none" when something was
+  # not checked, and its number is that of the audit.
+  describe "summary/3" do
+    defp line(dir, database \\ current(records())) do
+      summary = Advisories.summary(dir, database, @now)
+      audit = audit(dir, database)
+      assert {summary.status, summary.coverage} == {audit.status, audit.coverage}
+      summary.text
+    end
+
+    test "counts what the audit lists", %{tmp_dir: dir} do
+      write(dir, "vulnerable", "full")
+      assert line(dir) == "1 known vulnerability in 1 of 1 package"
+
+      events = [%{"introduced" => "0"}]
+      two = current(records() ++ [record("EEF-3", "leaky", events)])
+      assert line(dir, two) == "2 known vulnerabilities in 1 of 1 package"
+
+      write(dir, "clean", "full")
+      assert line(dir) == "no known vulnerability in 1 package"
+    end
+
+    test "says what a partial answer leaves out", %{tmp_dir: dir} do
+      for {packages, start} <- [{"clean", "no known"}, {"vulnerable", "1 known"}] do
+        write(dir, packages, "partial")
+        assert line(dir) =~ ~r/^#{start} .*; partial: 1 dependency not checked$/
+      end
+
+      write(dir, "clean", "full")
+      write_mix(dir, "other_deps()")
+      assert line(dir) =~ "; partial: 1 mix.exs not read in full"
+    end
+
+    test "gives the reason and no number when the status is unknown", %{tmp_dir: dir} do
+      assert line(dir) =~ ~r/^unknown; the project has no mix.lock/
+      write_lock(dir, "%{")
+      assert line(dir) =~ ~r/^unknown; ./
+
+      write(dir, "clean", "full")
+      assert line(dir, {:error, nil}) == "unknown; this node has no advisory database"
+      assert line(dir, current(records(), 49)) =~ ~r/^unknown; last successful check: 2026/
+
+      assert line(dir, current([unreadable()])) ==
+               "unknown; 1 advisory may affect a locked version"
+
+      write(dir, "vulnerable", "full")
+      assert line(dir, current(records(), 49)) =~ ~r/^1 known vulnerability .*; last successful/
+    end
+  end
 end

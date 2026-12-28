@@ -1,6 +1,6 @@
 # Giulia
 
-> **Build 313** · v0.5.0 (changes in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-28 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
+> **Build 314** · v0.5.0 (changes in [CHANGELOG.md](CHANGELOG.md)) · 2026-12-28 · **Status**: pre-1.0 — APIs may break between minor releases until v1.0.
 
 ![Giulia monitor interface: page menu, project status with the recent scans opened, dependency graph with edge-kind and fan-in/fan-out filters, and module details with the index details opened](docs/screenshot/new_monitor_04.png)
 

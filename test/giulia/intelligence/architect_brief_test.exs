@@ -72,6 +72,12 @@ defmodule Giulia.Intelligence.ArchitectBriefTest do
     end
   end
 
+  # Protects: a project that could not be checked does not look free of them.
+  test "known vulnerabilities are one line, with the reason when unknown", %{test_path: path} do
+    {:ok, brief} = ArchitectBrief.build(path)
+    assert brief.vulnerabilities =~ ~r/^unknown; the project has no mix.lock/
+  end
+
   describe "build/1 project section" do
     test "project section has expected shape", %{test_path: test_path} do
       {:ok, brief} = ArchitectBrief.build(test_path)

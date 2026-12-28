@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 313 · v0.5.0 · 2026-12-28
+> **Document version**: Build 314 · v0.5.0 · 2026-12-28
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -658,6 +658,10 @@ from the next question on.
   `vulnerable` whatever else is missing. Without one, a missing or unreadable lock
   file, no database, stale data or an undetermined advisory turn `clean` into
   `unknown`. `coverage` is `partial` when a dependency could not be compared.
+- **One line** (`Advisories.summary/3`): the number of advisories found and what
+  limits the answer, or `unknown` with the reasons and no number. It is
+  `vulnerabilities` in the architect brief, and the projects page of the monitor shows
+  it for each project the worker knows. It does not read the compile records.
 - **Path dependencies** (`Advisories.MixFile`) are not in a lock file. They are read
   from `mix.exs`, parsed and never evaluated, of the project, its umbrella
   applications and its path dependencies inside the project. A dependency list that
@@ -1017,7 +1021,7 @@ validation modules used by the API:
 
 | Module | Responsibility |
 |--------|---------------|
-| `Intelligence.ArchitectBrief` | Single-call project briefing with topology and health metrics |
+| `Intelligence.ArchitectBrief` | Single-call project briefing with topology, health metrics and known vulnerabilities |
 | `Intelligence.Preflight` | Contract checklist pipeline (6 sections) with semantic tool ranking |
 | `Intelligence.SurgicalBriefing` | Layer 1+2 preprocessing: semantic search + knowledge graph enrichment |
 | `Intelligence.PlanValidator` | Graph-aware validation for code change plans (cycles, hub risk, blast radius) |
@@ -1376,7 +1380,9 @@ on the worker through `MonitorWeb.Remote`, in the background, and shows the answ
 The worker publishes `:sources_changed` (`Monitor.Notices`, topic
 `project_sources:<node>`) whenever a source or its state changes; the page then
 reads the list again, as it does after a graph-ready notice and every 10 seconds.
-When the worker manages no projects the page says so and offers no action.
+When the worker manages no projects the page says so and offers no action. The known
+vulnerabilities of every project the worker knows (`Panels.vulnerabilities/0`) are shown
+in both cases; they are read when a graph is ready and one minute after each answer.
 
 ### Monitor interface (`/ui`, Build 223)
 
@@ -1634,6 +1640,7 @@ returning after a few releases.
 | Build 309 / v0.5.0 | 2026-12-24 | Release of builds 250 to 308. |
 | Build 310 (unreleased after v0.5.0) | 2026-12-28 | `Advisories`: the OSV dump of the Hex ecosystem, the lock file reader and the matcher (Sections 3, 6). |
 | Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
+| Build 314 (unreleased after v0.5.0) | 2026-12-28 | Known vulnerabilities in one line (`Advisories.summary/3`): in the architect brief and, for each project the worker knows, on the projects page (Section 6) |
 | Build 313 (unreleased after v0.5.0) | 2026-12-28 | Call records version 3: a reference from a `quote location: :keep` has the line of the file being compiled, not of the file with the macro (Section 6) |
 | Build 312 (unreleased after v0.5.0) | 2026-12-28 | `used_by` and `required_by` for each advisory found; call records version 2 hold the hash of `mix.lock` (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |

@@ -73,6 +73,18 @@ defmodule Giulia.Monitor.Panels do
   end
 
   @doc """
+  The known vulnerabilities of each project this node knows, in one line
+  (`Giulia.Advisories.summary/3`), as `{path, summary}` in the order of
+  `projects/0`.
+  """
+  @spec vulnerabilities() :: [{String.t(), Giulia.Advisories.summary()}]
+  def vulnerabilities do
+    projects()
+    |> Task.async_stream(&{&1, Giulia.Advisories.summary(&1)}, timeout: :infinity)
+    |> Enum.map(fn {:ok, line} -> line end)
+  end
+
+  @doc """
   Panels A and C: the index status of the project (as `GET /api/index/status`)
   and, when the project is ready, its graph counts (as
   `GET /api/knowledge/stats`; `nil` otherwise). `metrics_ready` tells

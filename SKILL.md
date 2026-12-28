@@ -51,7 +51,7 @@ Before any work, always call the Architect Brief to get full project situational
 
 | Intent | Endpoint | Returns |
 |--------|----------|---------|
-| **Architect Brief** | `GET /api/brief/architect?path=P` | Project stats, topology, health (heatmap, red zones, unprotected hubs), runtime (BEAM pulse, alerts, hot spots with Property Graph fusion), constitution (GIULIA.md tech stack + taboos) |
+| **Architect Brief** | `GET /api/brief/architect?path=P` | Project stats, topology, health (heatmap, red zones, unprotected hubs), runtime (BEAM pulse, alerts, hot spots with Property Graph fusion), known vulnerabilities of dependencies in one line, constitution (GIULIA.md tech stack + taboos) |
 
 This single call returns everything needed to understand a project's current state. Zero manual prompting — start every session with this.
 

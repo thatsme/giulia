@@ -192,6 +192,38 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
     """
   end
 
+  @doc """
+  The known vulnerabilities of each project in one line. `lines` is `nil` before
+  the first answer of the worker and `:unread` when it gave none.
+  """
+  attr(:lines, :any, required: true)
+
+  @spec vulnerability_table(map()) :: Phoenix.LiveView.Rendered.t()
+  def vulnerability_table(assigns) do
+    ~H"""
+    <section id="panel-vulnerabilities" class="panel plain projects">
+      <h2>Known vulnerabilities of dependencies</h2>
+      <p :if={@lines == nil} class="muted">Reading…</p>
+      <p :if={@lines == :unread} class="error">Unknown: the worker did not answer.</p>
+      <p :if={@lines == []} class="muted">No project yet.</p>
+      <table :if={is_list(@lines) and @lines != []} class="table">
+        <tr>
+          <th>Project</th>
+          <th>Locked packages</th>
+        </tr>
+        <tr :for={{path, summary} <- @lines}>
+          <td>
+            <.link navigate={"/ui?" <> URI.encode_query(%{"project" => path})}>{path}</.link>
+          </td>
+          <td class="state">
+            <span class={vulnerability_class(summary)}>{summary.text}</span>
+          </td>
+        </tr>
+      </table>
+    </section>
+    """
+  end
+
   attr(:credentials, :list, required: true)
   attr(:selected, :string, default: nil)
 
@@ -227,6 +259,10 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
   defp state_class("up_to_date"), do: "ok"
   defp state_class(state) when state in ["failed", "access_refused"], do: "error"
   defp state_class(_state), do: "warn"
+
+  defp vulnerability_class(%{status: "vulnerable"}), do: "error"
+  defp vulnerability_class(%{status: "clean", coverage: "full"}), do: "ok"
+  defp vulnerability_class(_summary), do: "warn"
 
   defp use_text("ok"), do: "worked"
   defp use_text("refused"), do: "refused"

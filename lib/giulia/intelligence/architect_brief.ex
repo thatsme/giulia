@@ -31,6 +31,7 @@ defmodule Giulia.Intelligence.ArchitectBrief do
        project: section_project(project_path),
        topology: section_topology(project_path),
        health: section_health(project_path),
+       vulnerabilities: Giulia.Advisories.summary(project_path).text,
        runtime: section_runtime(project_path),
        constitution: section_constitution(project_path)
      }}

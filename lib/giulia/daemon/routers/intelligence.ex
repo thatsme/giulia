@@ -96,7 +96,9 @@ defmodule Giulia.Daemon.Routers.Intelligence do
     intent: "Single-call project briefing (topology, health, constitution)",
     endpoint: "GET /api/brief/architect",
     params: %{path: %{required: true, in: "query", doc: "Absolute project path"}},
-    returns: "JSON architect brief with project shape, heatmap, and constitution summary",
+    returns:
+      "JSON architect brief with project shape, heatmap, known vulnerabilities in one line, " <>
+        "and constitution summary",
     category: "intelligence"
   }
   get "/architect" do

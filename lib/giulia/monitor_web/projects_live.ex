@@ -4,7 +4,9 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   repositories the worker clones, updates and scans itself
   (`Giulia.Projects.Sources`), with their state, and the actions add, update
   now, change token and remove; and the names of the access tokens for private
-  repositories, which can be stored, replaced and deleted.
+  repositories, which can be stored, replaced and deleted. Below them, whether
+  the worker manages projects or not, the number of known vulnerabilities of
+  every project it knows (`Giulia.Monitor.Panels.vulnerabilities/0`).
 
   A token typed into the page is wrapped (`Giulia.Projects.Token`) as soon as
   it arrives, passed to the worker and forgotten: it is never part of the
@@ -14,7 +16,8 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   API (`Giulia.MonitorWeb.Remote`) and shows their answer. When the worker
   does not manage projects the page says so and offers no action. Calls run
   in the background. The list is read again on the worker's notices
-  (`Giulia.Monitor.Notices`) and every 10 s, should one be missed.
+  (`Giulia.Monitor.Notices`) and every 10 s, should one be missed; the
+  vulnerabilities when a graph is ready and one minute after each answer.
   """
 
   use Phoenix.LiveView
@@ -25,6 +28,7 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   alias Giulia.Projects.{Sources, Token}
 
   @refresh_ms 10_000
+  @vulnerabilities_ms 60_000
   @action_timeout 150_000
   @empty_draft %{"name" => "", "url" => "", "branch" => "", "credential" => ""}
 
@@ -41,6 +45,7 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
         off: nil,
         sources: nil,
         credentials: [],
+        vulnerabilities: nil,
         token_field: 0,
         draft: @empty_draft,
         removing: nil,
@@ -51,7 +56,7 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
       Notices.subscribe_sources(worker)
       Notices.subscribe_graph(worker)
       schedule_refresh()
-      {:ok, read(socket)}
+      {:ok, socket |> read() |> read_vulnerabilities()}
     else
       {:ok, socket}
     end
@@ -97,6 +102,7 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
         credentials={@credentials}
         field={@token_field}
       />
+      <ProjectsComponents.vulnerability_table lines={@vulnerabilities} />
     </main>
     """
   end
@@ -212,6 +218,14 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
     end)
   end
 
+  defp read_vulnerabilities(socket) do
+    worker = socket.assigns.worker
+
+    start_async(socket, :vulnerabilities, fn ->
+      Remote.call(worker, Panels, :vulnerabilities, [])
+    end)
+  end
+
   defp schedule_refresh, do: Process.send_after(self(), :refresh, @refresh_ms)
 
   @impl true
@@ -221,7 +235,10 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   end
 
   def handle_info(:sources_changed, socket), do: {:noreply, read(socket)}
-  def handle_info({:graph_ready, _project}, socket), do: {:noreply, read(socket)}
+  def handle_info(:vulnerabilities, socket), do: {:noreply, read_vulnerabilities(socket)}
+
+  def handle_info({:graph_ready, _project}, socket),
+    do: {:noreply, socket |> read() |> read_vulnerabilities()}
 
   @impl true
   def handle_async(:read, {:ok, {sources, credentials, projects}}, socket) do
@@ -231,6 +248,16 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
 
   def handle_async(:read, {:exit, reason}, socket),
     do: {:noreply, assign(socket, error: {:error, {:worker_unreachable, reason}})}
+
+  # The last answer would look like a present one, so it does not stay.
+  def handle_async(:vulnerabilities, result, socket) do
+    Process.send_after(self(), :vulnerabilities, @vulnerabilities_ms)
+
+    case result do
+      {:ok, lines} when is_list(lines) -> {:noreply, assign(socket, vulnerabilities: lines)}
+      _failure -> {:noreply, assign(socket, vulnerabilities: :unread)}
+    end
+  end
 
   def handle_async({action, name}, {:ok, result}, socket),
     do: {:noreply, socket |> report(action, name, result) |> read()}

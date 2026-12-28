@@ -70,6 +70,75 @@ defmodule Giulia.Advisories do
         ) ::
           map()
   def audit(project_path, database \\ Database.current(), now \\ DateTime.utc_now()) do
+    found = assess(project_path, database, now)
+    explained = explain(found.result, found.lock, found.mix_files, project_path)
+
+    %{
+      status: found.status,
+      reasons: found.reasons,
+      coverage: found.coverage,
+      packages_checked: found.result.checked,
+      vulnerabilities: by_severity(explained.findings),
+      undetermined: by_severity(explained.undetermined),
+      skipped: found.skipped,
+      unread_mix_files: found.unread,
+      database: database_view(database, now)
+    }
+  end
+
+  @type summary :: %{status: String.t(), coverage: String.t(), text: String.t()}
+
+  @doc """
+  The status of the project in one line: the number of advisories that `audit/3`
+  lists as vulnerabilities, and what limits that answer. When the status is
+  unknown the line gives the reasons and no number. Users and origins of the
+  packages are not looked up.
+  """
+  @spec summary(
+          String.t(),
+          {:ok, Database.current()} | {:error, Database.failure() | nil},
+          DateTime.t()
+        ) :: summary()
+  def summary(project_path, database \\ Database.current(), now \\ DateTime.utc_now()) do
+    found = assess(project_path, database, now)
+
+    text =
+      [count(found) | Enum.map(found.reasons, & &1.detail)]
+      |> Enum.concat(partial(found))
+      |> Enum.join("; ")
+
+    %{status: found.status, coverage: found.coverage, text: text}
+  end
+
+  defp count(%{status: "unknown"}), do: "unknown"
+
+  defp count(%{status: "clean", result: result}),
+    do: "no known vulnerability in #{number(result.checked, "package")}"
+
+  defp count(%{result: %{findings: findings, checked: checked}}) do
+    affected = findings |> Enum.uniq_by(&{&1.app, &1.lock}) |> length()
+    vulnerabilities = number(length(findings), "known vulnerability", "known vulnerabilities")
+    "#{vulnerabilities} in #{affected} of #{number(checked, "package")}"
+  end
+
+  defp partial(%{skipped: [], unread: []}), do: []
+
+  defp partial(%{skipped: skipped, unread: unread}) do
+    missing =
+      for {[_ | _] = list, one, many} <- [
+            {skipped, "dependency not checked", "dependencies not checked"},
+            {unread, "mix.exs not read in full", "mix.exs files not read in full"}
+          ],
+          do: number(length(list), one, many)
+
+    ["partial: " <> Enum.join(missing, ", ")]
+  end
+
+  defp number(count, one), do: number(count, one, one <> "s")
+  defp number(1, one, _many), do: "1 #{one}"
+  defp number(count, _one, many), do: "#{count} #{many}"
+
+  defp assess(project_path, database, now) do
     lock = Lock.read(project_path)
     mix_files = mix_files(lock, project_path)
     {by_path, unread} = in_mix_files(mix_files)
@@ -81,18 +150,15 @@ defmodule Giulia.Advisories do
       match?({:ok, _}, lock) and match?({:ok, _}, database) and skipped == [] and
         unread == []
 
-    explained = explain(result, lock, mix_files, project_path)
-
     %{
-      status: status(result.findings, reasons),
-      reasons: reasons,
-      coverage: if(complete?, do: "full", else: "partial"),
-      packages_checked: result.checked,
-      vulnerabilities: by_severity(explained.findings),
-      undetermined: by_severity(explained.undetermined),
+      lock: lock,
+      mix_files: mix_files,
+      result: result,
       skipped: skipped,
-      unread_mix_files: unread,
-      database: database_view(database, now)
+      unread: unread,
+      reasons: reasons,
+      status: status(result.findings, reasons),
+      coverage: if(complete?, do: "full", else: "partial")
     }
   end
 
@@ -212,7 +278,7 @@ defmodule Giulia.Advisories do
   defp undetermined(%{undetermined: []}), do: []
 
   defp undetermined(%{undetermined: advisories}) do
-    detail = "#{length(advisories)} advisories may affect a locked version"
+    detail = "#{number(length(advisories), "advisory", "advisories")} may affect a locked version"
     [%{reason: "undetermined_advisory", detail: detail}]
   end
 
