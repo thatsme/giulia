@@ -28,7 +28,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | CubDB persistence (L2) | 104 | Warm starts, Merkle tree verification |
 | Dual-container architecture | 131 | Worker + monitor via distributed Erlang |
 | ArcadeDB (L3) | 137 | Graph snapshots per build, pruned to a retention window |
-| MCP server | 155 | 75 tools + 5 resource templates, bearer auth, generated from `@skill` annotations |
+| MCP server | 155 | 76 tools + 5 resource templates, bearer auth, generated from `@skill` annotations |
 | OTP process-architecture analysis | 2026-07 | Builder Pass 12 (supervision topology), `GET /api/knowledge/supervision`, `GET /api/knowledge/otp_risks` |
 | Undefined-call detection | 172–176 | `GET /api/knowledge/undefined_calls`: compiled route (xref) and source route (lexical scope, `use`/`@before_compile` expansion) |
 | Compiled-route freshness | 202 | A source touched but unchanged stays on the compiled route once a compile has run after the touch |
@@ -54,11 +54,11 @@ codebase. An answer is worth acting on only if it has four properties:
 ### 8. Dependency Vulnerabilities
 
 **Priority:** High
-**Status:** In progress. Build 310 has the advisory database, the lock file reader
-and the matcher (ARCHITECTURE.md, Dependency Advisories); no endpoint uses them yet.
+**Status:** In progress. `GET /api/knowledge/dependency_audit` answers which locked
+packages are vulnerable (builds 310 and 311; ARCHITECTURE.md, Dependency Advisories).
 
-**Problem.** Giulia does not say whether a project uses a dependency version
-with a known vulnerability, nor which modules call that dependency.
+**Problem.** The audit does not say which modules use a vulnerable package, nor
+which dependency brings it in.
 
 **Source.** The OSV dump of the Hex ecosystem, matched by the daemon itself.
 mix_audit 2.1.5 was tried and dropped: it reads a smaller set of advisories,
@@ -67,10 +67,6 @@ database.
 
 **Remaining.**
 
-- An endpoint and the MCP tool generated from it, with a status per project.
-  A confirmed match is `vulnerable`. `clean` is given only when everything could be
-  checked with data less than 48 hours old, and says when packages were skipped;
-  otherwise the status is `unknown`, with the reasons.
 - `used_by`: the modules that refer to the package, from the compile records and
   the module lists of the dependencies' `.app` files. No reference found is not
   the same as unused.
@@ -96,6 +92,22 @@ enrichment source, with no report to produce or upload.
 - How to mark warnings that come from the compile environment: the compile uses
   the daemon's Elixir version (see `toolchain` in the index status) and
   `MIX_ENV=test`.
+
+---
+
+### 10. MonitorLiveTest Fails Intermittently
+
+**Priority:** Medium
+
+**Problem.** `test/giulia/monitor_web/monitor_live_test.exs`, run alone with seeds 1
+to 20 while other containers were busy, failed for 13 of the 20 seeds, one to three
+tests each time and not always the same ones. The full suite with seed 0 had 3 of
+these failures in one run and 2 in another. The failures examined are
+`assert_receive` calls that wait 100 ms (the ExUnit default) for `graph:patch`.
+
+**Open question.** Is the graph late, or never sent (for example, broadcast before the
+page subscribes)? A graph that is never sent would also leave the page empty in use.
+The item is not closed by a longer timeout before this is answered.
 
 ---
 

@@ -190,6 +190,21 @@ defmodule Giulia.Knowledge.Facade do
   end
 
   # ===========================================================================
+  # dependency_audit — known vulnerabilities of the locked packages
+  # ===========================================================================
+
+  @doc """
+  Known vulnerabilities of the packages in the project's `mix.lock`
+  (`Giulia.Advisories.audit/3`), matched on each call. No parameters beyond
+  `path`.
+  """
+  @spec dependency_audit(String.t(), map()) :: {:ok, map()}
+  def dependency_audit(path, _params) do
+    result = Giulia.Advisories.audit(path)
+    {:ok, Map.put(result, :schema_version, Giulia.Persistence.Store.schema_version())}
+  end
+
+  # ===========================================================================
   # unprotected_hubs — hubs with weak spec/doc coverage
   # ===========================================================================
 

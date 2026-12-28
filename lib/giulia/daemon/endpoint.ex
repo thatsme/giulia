@@ -100,6 +100,7 @@ defmodule Giulia.Daemon.Endpoint do
   forward("/api/monitor", to: Giulia.Daemon.Routers.Monitor)
   forward("/api/projects/sources", to: Giulia.Daemon.Routers.Projects)
   forward("/api/projects/credentials", to: Giulia.Daemon.Routers.Credentials)
+  forward("/api/advisories", to: Giulia.Daemon.Routers.Advisories)
   forward("/api/discovery", to: Giulia.Daemon.Routers.Discovery)
 
   # ============================================================================

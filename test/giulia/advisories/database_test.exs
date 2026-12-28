@@ -70,6 +70,17 @@ defmodule Giulia.Advisories.DatabaseTest do
     refreshed(pid)
   end
 
+  defp flush do
+    receive do
+      {:request, _, _} -> flush()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp check_file(context),
+    do: context.options[:folder] |> Path.join("hex.json") |> File.read!() |> Jason.decode!()
+
   defp rewrite_check(context, change) do
     file = Path.join(context.options[:folder], "hex.json")
     File.write!(file, file |> File.read!() |> Jason.decode!() |> change.() |> Jason.encode!())
@@ -118,16 +129,16 @@ defmodule Giulia.Advisories.DatabaseTest do
     assert DateTime.after?(second.checked_at, first.checked_at)
     assert second.index == first.index
 
-    stored = context.options[:folder] |> Path.join("hex.json") |> File.read!() |> Jason.decode!()
-    assert stored["checked_at"] == DateTime.to_iso8601(second.checked_at)
+    assert check_file(context)["checked_at"] == DateTime.to_iso8601(second.checked_at)
   end
 
-  test "a bad dump is refused with the reason and the present one stays", context do
+  test "a bad dump is not used, is no successful check, and the present one stays", context do
     good = dump(10)
     serve(context, body: good, etag: ~s("one"))
     pid = start(context)
     refreshed(pid)
     {:ok, first} = Database.current(context.name)
+    stored = check_file(context)
 
     for {body, reason} <- [
           {"", "zip"},
@@ -138,12 +149,151 @@ defmodule Giulia.Advisories.DatabaseTest do
           {dump(7), "7 records, the present one 10"}
         ] do
       serve(context, body: body, etag: ~s("bad"))
-      assert {_, 200} = refresh(pid)
+      # The ETag asked with is still that of the dump in use.
+      assert {~s("one"), 200} = refresh(pid)
       assert {:ok, current} = Database.current(context.name)
-      assert current.failure.reason =~ "refused"
       assert current.failure.reason =~ reason
       assert Map.delete(current, :failure) == Map.delete(first, :failure)
       assert File.read!(Path.join(context.options[:folder], "hex.zip")) == good
+      assert Map.delete(check_file(context), "failure") == Map.delete(stored, "failure")
+    end
+  end
+
+  test "dumps refused for 48 hours turn clean into unknown", context do
+    %{tmp_dir: dir} = context
+    File.write!(Path.join(dir, "mix.lock"), ~s|%{"b": {:hex, :b, "1.0.0", "aa", [:mix], []}}|)
+    File.write!(Path.join(dir, "mix.exs"), "defmodule M do\n  def project, do: [app: :m]\nend\n")
+
+    serve(context, body: dump(10), etag: ~s("one"))
+    pid = start(context)
+    refreshed(pid)
+    {:ok, %{checked_at: checked_at}} = Database.current(context.name)
+    serve(context, body: dump(7), etag: ~s("small"))
+    for _ <- 1..3, do: assert({_, 200} = refresh(pid))
+
+    audit = fn hours ->
+      Giulia.Advisories.audit(
+        dir,
+        Database.current(context.name),
+        DateTime.add(checked_at, hours, :hour)
+      )
+    end
+
+    assert %{status: "clean", reasons: []} = audit.(48)
+    assert %{status: "unknown", reasons: [%{reason: "stale_database"}]} = audit = audit.(49)
+
+    assert %{refused: %{etag: ~s("small"), records: 7, present_records: 10}, at: %DateTime{}} =
+             audit.database.last_failure
+  end
+
+  describe "a dump refused for its number of records" do
+    setup context do
+      serve(context, body: dump(10), etag: ~s("one"))
+      pid = start(context)
+      refreshed(pid)
+      serve(context, body: dump(3), etag: ~s("small"))
+      refresh(pid)
+      %{pid: pid}
+    end
+
+    test "is still reported after a restart", context do
+      {:ok, before} = Database.current(context.name)
+      stop()
+      serve(context, status: 200)
+      assert {~s("one"), 200} = refreshed(start(context))
+      assert {:ok, current} = Database.current(context.name)
+      assert %{etag: ~s("small"), sha256: sha256} = current.failure.refused
+      assert sha256 == before.failure.refused.sha256
+      assert check_file(context)["failure"]["refused"]["records"] == 3
+    end
+
+    test "is put in use from its saved file when accepted by its ETag, and only then", context do
+      {:ok, %{failure: %{refused: refused}}} = Database.current(context.name)
+      assert {:error, {:conflict, _}} = Database.accept(context.name, ~s("other"))
+      assert {:ok, %{records: 10, accepted: nil}} = Database.current(context.name)
+
+      # The server has another dump by now; the saved one is meant.
+      serve(context, body: dump(2), etag: ~s("smaller"))
+      flush()
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:ok, current} = Database.accept(context.name, ~s("small"))
+          assert %{records: 3, failure: nil, accepted: accepted} = current
+          assert %{records: 3, previous_records: 10, at: %DateTime{}} = accepted
+          assert current.checked_at == refused.at
+          assert Map.has_key?(current.index, "p3") and not Map.has_key?(current.index, "p4")
+        end)
+
+      assert log =~ ~s("small" was accepted by hand: 3 records instead of 10)
+      refute_received {:request, _, _}
+      assert check_file(context)["etag"] == ~s("small")
+      assert Enum.sort(File.ls!(context.options[:folder])) == ["hex.json", "hex.zip"]
+      assert {:error, {:conflict, _}} = Database.accept(context.name, ~s("small"))
+    end
+
+    test "stays marked as accepted by hand until another dump is taken", context do
+      {:ok, %{accepted: accepted}} = Database.accept(context.name, ~s("small"))
+      flush()
+      assert {~s("small"), 304} = refresh(context.pid)
+      assert {:ok, %{accepted: ^accepted}} = Database.current(context.name)
+
+      stop()
+      pid = start(context)
+      _ = :sys.get_state(pid)
+      assert {:ok, %{accepted: ^accepted, records: 3}} = Database.current(context.name)
+
+      serve(context, body: dump(4), etag: ~s("next"))
+      refresh(pid)
+      assert {:ok, %{accepted: nil, records: 4}} = Database.current(context.name)
+    end
+
+    test "is checked in full again: a changed file is not used", context do
+      file = Path.join(context.options[:folder], "hex.refused.zip")
+
+      for content <- ["damaged", dump(9)] do
+        File.write!(file, content)
+        assert {:error, {:io, reason}} = Database.accept(context.name, ~s("small"))
+        assert reason =~ "not the dump that was refused"
+      end
+
+      File.rm!(file)
+      assert {:error, {:io, reason}} = Database.accept(context.name, ~s("small"))
+      assert reason =~ "no such file"
+      assert {:ok, %{records: 10, accepted: nil}} = Database.current(context.name)
+    end
+
+    test "has to be readable even when it is the file that was refused", context do
+      stop()
+      File.write!(Path.join(context.options[:folder], "hex.refused.zip"), "damaged")
+      hash = :sha256 |> :crypto.hash("damaged") |> Base.encode16(case: :lower)
+      rewrite_check(context, &put_in(&1, ["failure", "refused", "sha256"], hash))
+      serve(context, status: 503)
+      refreshed(start(context))
+
+      assert {:error, {:io, reason}} = Database.accept(context.name, ~s("small"))
+      assert reason =~ "not a readable zip file"
+      assert {:ok, %{records: 10, accepted: nil}} = Database.current(context.name)
+    end
+
+    test "can still be accepted after another failure, not after a good dump", context do
+      serve(context, status: 503)
+      refresh(context.pid)
+      {:ok, %{failure: failure}} = Database.current(context.name)
+      assert %{reason: "the server answered 503", refused: %{etag: ~s("small")}} = failure
+
+      serve(context, status: 200, body: dump(11), etag: ~s("good"))
+      refresh(context.pid)
+      assert {:error, {:conflict, _}} = Database.accept(context.name, ~s("small"))
+      refute File.exists?(Path.join(context.options[:folder], "hex.refused.zip"))
+    end
+
+    test "leaves the limit as it is for the next one", context do
+      {:ok, _} = Database.accept(context.name, ~s("small"))
+      serve(context, body: dump(2), etag: ~s("smaller"))
+      refresh(context.pid)
+      assert {:ok, %{records: 3, failure: failure}} = Database.current(context.name)
+      assert failure.refused.records == 2
     end
   end
 

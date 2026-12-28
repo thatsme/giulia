@@ -24,7 +24,7 @@ Giulia supports two access methods:
 | **REST API** | `http://localhost:4000/api/*` | None | curl, scripts, direct HTTP clients |
 | **MCP** | `http://localhost:4000/mcp` | Bearer token (`GIULIA_MCP_KEY`) | AI assistants with MCP support |
 
-**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token, and connect from the MCP client. All 75 skill endpoints (the 76 `@skill` routes minus the SSE stream) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
+**MCP setup:** Place a `.mcp.json` in your project root pointing to `http://localhost:4000/mcp` with the Bearer token, and connect from the MCP client. All 76 skill endpoints (the 76 `@skill` routes minus the SSE stream) become available as native tool calls (e.g., `knowledge_stats`, `index_modules`, `brief_architect`).
 
 **MCP tool naming:** `GET /api/knowledge/stats` → tool name `knowledge_stats`. Strip method, strip `/api/`, replace `/` with `_`.
 

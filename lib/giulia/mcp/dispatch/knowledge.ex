@@ -301,6 +301,20 @@ defmodule Giulia.MCP.Dispatch.Knowledge do
     end
   end
 
+  @spec dependency_audit(map()) :: {:ok, term()} | {:error, String.t()}
+  def dependency_audit(args) do
+    case Giulia.Daemon.Edge.resolve_ready(args) do
+      {:error, :missing_path} ->
+        {:error, "Missing required parameter: path"}
+
+      {:not_ready, info} ->
+        {:error, Giulia.Daemon.Edge.not_ready_message(info)}
+
+      {:ok, path} ->
+        Giulia.Knowledge.Facade.dependency_audit(path, args)
+    end
+  end
+
   @spec supervision(map()) :: {:ok, term()} | {:error, String.t()}
   def supervision(args) do
     # Thin renderer over the same facade call the REST route makes — the tree

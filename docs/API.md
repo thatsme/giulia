@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 310 · v0.5.0 · 2026-12-28
+> **Document version**: Build 311 · v0.5.0 · 2026-12-28
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -54,7 +54,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker.local",
-  "version": "v0.5.0.310",
+  "version": "v0.5.0.311",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -1902,6 +1902,130 @@ curl "http://localhost:4000/api/knowledge/call_sites?path=/projects/my_app&mfa=:
 ```
 
 ---
+
+### GET /api/knowledge/dependency_audit
+
+Known vulnerabilities of the packages in the project's `mix.lock`, from the OSV
+advisories of the Hex ecosystem. The advisories are matched on each request; no
+result is stored. Neither `mix.lock` nor `mix.exs` is evaluated.
+
+**Parameters (query string):**
+
+| Param  | Required | Description            |
+|--------|----------|------------------------|
+| `path` | Yes      | Host-side project path |
+
+**Status:**
+
+| `status` | Meaning |
+|---|---|
+| `vulnerable` | An advisory affects a locked version. It stays so whatever is in `reasons` |
+| `clean` | No advisory affects a package that was checked, and `reasons` is empty |
+| `unknown` | No match was found, but `reasons` says why that proves nothing |
+
+| Reason | Meaning |
+|---|---|
+| `no_lock`, `unreadable_lock` | There is no `mix.lock`, or it holds something other than literal values |
+| `no_database` | This node has no advisory database (the monitor never has one), or the first download failed |
+| `stale_database` | The last successful check for new advisories is more than 48 hours ago |
+| `undetermined_advisory` | An advisory for a locked package cannot be read in a way that settles the locked version; it is in `undetermined` |
+
+`coverage` is `full` when every dependency was compared with the advisories, else
+`partial`: `clean` then says nothing about the dependencies in `skipped`. Those come
+from Git, from a path (read from `mix.exs`), or from a repository other than the
+public one, such as that of a private organisation. `unread_mix_files` lists the
+`mix.exs` files whose dependency list is computed: their path dependencies are not
+known.
+
+Records of the same vulnerability (Erlang Ecosystem Foundation, GitHub) are one
+entry with all `ids`; `matched_by` names the records whose ranges hold the version.
+`severity.rating` is `unscored` when no CVSS vector can be scored.
+
+`database.last_failure` is the last refresh that failed since the last successful
+one, with its date (`at`) and `reason`. When a new dump was refused for having lost
+more than a fifth of its records, `refused` holds its `etag`, the time it was
+downloaded (`at`), its number of `records` and `present_records`; see
+[POST /api/advisories/accept](#post-apiadvisoriesaccept). `database.accepted` is set
+while the database in use is a dump accepted that way: the time (`at`), its number of
+`records` and the `previous_records` of the one it replaced.
+
+**Example:**
+
+```bash
+curl "http://localhost:4000/api/knowledge/dependency_audit?path=/projects/my_project"
+```
+
+**Response:**
+
+```json
+{
+  "status": "vulnerable",
+  "reasons": [],
+  "coverage": "partial",
+  "packages_checked": 61,
+  "vulnerabilities": [
+    {
+      "app": "plug",
+      "package": "plug",
+      "version": "1.20.6",
+      "lock": "mix.lock",
+      "ids": ["CVE-2026-155471", "EEF-CVE-2026-155471", "GHSA-98gh-x2cw-f3v8"],
+      "matched_by": ["EEF-CVE-2026-155471"],
+      "summary": "Uploaded files can be read by every local user (Plug.Upload temporary directory)",
+      "url": "https://github.com/elixir-plug/plug/security/advisories/GHSA-98gh-x2cw-f3v8",
+      "severity": {
+        "rating": "low",
+        "score": 2.0,
+        "vectors": [{"vector": "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N", "score": 2.0}]
+      },
+      "fixed_in": ["1.21.0"]
+    }
+  ],
+  "undetermined": [],
+  "skipped": [{"app": "local", "path": "../local", "file": "mix.exs", "reason": "path"}],
+  "unread_mix_files": [],
+  "database": {
+    "available": true,
+    "records": 571,
+    "checked_at": "2026-12-28T09:07:09.423513Z",
+    "dump_date": "Sat, 26 Dec 2026 23:03:40 GMT",
+    "stale": false,
+    "accepted": null,
+    "last_failure": null
+  },
+  "schema_version": 13
+}
+```
+
+### POST /api/advisories/accept
+
+Put the advisory dump that was refused for its number of records in use, when the
+loss is genuine. `etag` is `database.last_failure.refused.etag` of the audit, quotes
+included. The file saved when the dump was refused is used; nothing is downloaded.
+Only the limit on lost records is skipped: the file must be the one that was refused,
+and it is read and checked in full again. The limit stays for the next dump. The
+acceptance is logged and shown as `database.accepted` in every audit.
+
+The endpoint is hidden, not protected. It is missing from the discovery API and from
+MCP, but it asks for no key: any program that reaches the port can call it. The
+`Origin` and `Host` checks only stop web pages of other sites.
+
+```bash
+curl -X POST http://localhost:4000/api/advisories/accept \
+  -H "Content-Type: application/json" \
+  -d '{"etag": "\"b33a4c4207bda14a730f69229616eafd\""}'
+```
+
+**200** with `records`, `checked_at`, `dump_date` and `accepted` of the database now in
+use. `checked_at` is the time the accepted dump was downloaded.
+
+| Status | When |
+|---|---|
+| 403 | The request has a foreign `Origin` or an unknown `Host` |
+| 409 | No refused dump has this ETag, or this node keeps no database |
+| 415 | The body is not JSON |
+| 422 | The body is not `{"etag": "..."}` |
+| 500 | The saved file is missing, is not the dump that was refused, or cannot be read |
 
 ### GET /api/knowledge/undefined_calls
 
@@ -4720,7 +4844,7 @@ The MCP server only starts if `GIULIA_MCP_KEY` is set to a non-empty value. With
 
 ### How It Works
 
-The 80 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint and the 4 project source endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 75 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
+The 81 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint and the 4 project source endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 76 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
 
 **Tool naming convention** — endpoint path maps to tool name:
 
@@ -4774,9 +4898,9 @@ Five resource templates are available via the `giulia://` URI scheme:
 
 ### Excluded Endpoints
 
-The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model. The project source endpoints (`/api/projects/sources`) are excluded because they add code that the worker compiles and runs, and the token endpoints (`/api/projects/credentials`) because they handle secrets.
+The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model. The project source endpoints (`/api/projects/sources`) are excluded because they add code that the worker compiles and runs, and the token endpoints (`/api/projects/credentials`) because they handle secrets. `POST /api/advisories/accept` is excluded because a person has to decide it.
 
-The gap between the 86 REST endpoints and the 75 MCP tools is the 6 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint and the 4 project source endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
+The gap between the 87 REST endpoints and the 76 MCP tools is the 6 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint and the 4 project source endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
 
 ---
 
@@ -4786,14 +4910,14 @@ The gap between the 86 REST endpoints and the 75 MCP tools is the 6 core endpoin
 |--------------|-------|-----------------------|
 | Core         | 6     | `/health`, `/api/*`   |
 | Index        | 10    | `/api/index/*`        |
-| Knowledge    | 31    | `/api/knowledge/*`    |
+| Knowledge    | 32    | `/api/knowledge/*`    |
 | Intelligence | 6     | `/api/intelligence/*`, `/api/briefing/*`, `/api/brief/*`, `/api/plan/*` |
 | Runtime      | 16    | `/api/runtime/*`      |
 | Search       | 3     | `/api/search/*`       |
 | Monitor      | 5     | `/api/monitor/*`      |
 | Discovery    | 5     | `/api/discovery/*`    |
 | Projects     | 4     | `/api/projects/sources/*` |
-| MCP          | 75    | `/mcp` (tools) + `giulia://` (resources) |
-| **Total**    | **86 REST + 75 MCP tools** |                |
+| MCP          | 76    | `/mcp` (tools) + `giulia://` (resources) |
+| **Total**    | **87 REST + 76 MCP tools** |                |
 
-Note: The 86 REST total includes 6 core endpoints defined in the Endpoint module. The 8 sub-routers contribute 80 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 75 MCP tools are auto-generated from these same skills (minus the SSE endpoint and the project source endpoints; core endpoints are not exposed via MCP).
+Note: The 87 REST total includes 6 core endpoints defined in the Endpoint module. The 8 sub-routers contribute 81 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 76 MCP tools are auto-generated from these same skills (minus the SSE endpoint and the project source endpoints; core endpoints are not exposed via MCP).

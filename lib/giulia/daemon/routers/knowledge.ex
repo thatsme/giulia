@@ -892,6 +892,42 @@ defmodule Giulia.Daemon.Routers.Knowledge do
   end
 
   # -------------------------------------------------------------------
+  # GET /api/knowledge/dependency_audit — known vulnerabilities of locked packages
+  # -------------------------------------------------------------------
+  @skill %{
+    intent:
+      "Find known vulnerabilities (CVE, GHSA, EEF advisories) in the project's locked " <>
+        "Hex dependencies",
+    endpoint: "GET /api/knowledge/dependency_audit",
+    params: %{
+      path: %{required: true, in: "query", doc: "Absolute project path"}
+    },
+    returns:
+      "JSON %{status, reasons: [%{reason, detail}], coverage, packages_checked, " <>
+        "vulnerabilities: [%{app, package, version, ids, severity: %{rating, score, vectors}, " <>
+        "summary, url, fixed_in, matched_by, lock}], undetermined, skipped: [%{app, reason}], " <>
+        "unread_mix_files, database: %{checked_at, stale, last_failure}, schema_version}",
+    notes:
+      "status: vulnerable, clean or unknown (see reasons). clean with coverage partial says " <>
+        "nothing about the skipped dependencies. database.last_failure.refused needs a manual " <>
+        "decision (POST /api/advisories/accept).",
+    category: "knowledge"
+  }
+  get "/dependency_audit" do
+    case Giulia.Daemon.Edge.resolve_ready(conn.query_params) do
+      {:error, :missing_path} ->
+        send_json(conn, 400, %{error: "Missing required query param: path"})
+
+      {:not_ready, info} ->
+        send_not_ready(conn, info)
+
+      {:ok, project_path} ->
+        {:ok, result} = Giulia.Knowledge.Facade.dependency_audit(project_path, conn.query_params)
+        send_json(conn, 200, result)
+    end
+  end
+
+  # -------------------------------------------------------------------
   # GET /api/knowledge/supervision — Process architecture (Builder Pass 12)
   # -------------------------------------------------------------------
   @skill %{

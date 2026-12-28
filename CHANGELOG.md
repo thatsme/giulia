@@ -6,13 +6,24 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — known vulnerabilities of a project's dependencies (build 311)
+
+`GET /api/knowledge/dependency_audit` (MCP: `knowledge_dependency_audit`) matches the
+Hex packages in `mix.lock` against the advisories. A confirmed match is `vulnerable`.
+`clean` is given only with data checked within 48 hours, and `coverage: partial`
+says when Git, path or private dependencies were skipped; otherwise the status is
+`unknown`, with the reasons. The answer shows the last failed refresh, and
+`POST /api/advisories/accept` puts one refused dump in use by its ETag, which every
+audit then shows. See
+[API.md](docs/API.md#get-apiknowledgedependency_audit).
+
 ### Added — a local copy of the Hex vulnerability advisories (build 310)
 
 The worker downloads the OSV dump of the Hex ecosystem (about 1.5 MB) and asks for
 a newer one every six hours; no project data is sent. It is kept in `advisories/`
 in the data folder with the time of the last successful check. A dump that cannot
 be read, or that has lost more than a fifth of its records, is refused and the
-present one stays. No endpoint reads it yet.
+present one stays.
 
 ## [0.5.0 – Build 309] — 2026-12-24 — Projects cloned from GitHub, public or private, and followed automatically; test coverage and Sobelow findings; a more accurate call graph and dead-code list
 

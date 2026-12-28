@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 310 · v0.5.0 · 2026-12-28
+> **Document version**: Build 311 · v0.5.0 · 2026-12-28
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -29,7 +29,7 @@ memory across invocations.
  +-----------------------------+
  |   giulia-worker  :4000      |
  |   (Bandit + Plug.Router)    |
- |   86 API endpoints          |
+ |   87 API endpoints          |
  |   MCP server (/mcp)         |
  +-----------------------------+
 ```
@@ -59,8 +59,8 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 |  | - Property Graph           |    |   connection to worker    | |
 |  | - Semantic search           |    | - Burst detection         | |
 |  | - EmbeddingServing          |    | - High-frequency runtime  | |
-|  | - 86 API endpoints          |    |   snapshots               | |
-|  | - MCP server (75 tools)     |    | - Performance profiling   | |
+|  | - 87 API endpoints          |    |   snapshots               | |
+|  | - MCP server (76 tools)     |    | - Performance profiling   | |
 |  | - CubDB persistence         |    |                           | |
 |  | - ArcadeDB L3 snapshots     |    | Skips:                    | |
 |  |                             |    |  EmbeddingServing (~90MB) | |
@@ -644,7 +644,21 @@ from the next question on.
   whatever the date of the dump.
 - **Refusal.** A new dump replaces the present one only when the zip file and every
   record in it can be read and it has at least 80% of the present number of
-  records. Otherwise the present one stays and the reason is published with it.
+  records. Otherwise the present one stays, its ETag and the time of the last
+  successful check are left as they are, and the failure is kept with them, also
+  across a restart. A dump refused for its number of records is saved
+  (`hex.refused.zip`) and can be accepted by its ETag (`POST /api/advisories/accept`,
+  `Database.accept/2`): the saved file, checked again in full, comes into use, and
+  every audit says so until another dump is taken. The route is left out of discovery
+  and MCP but is not protected.
+- **Status** (`Advisories.audit/3`, `GET /api/knowledge/dependency_audit`). A match is
+  `vulnerable` whatever else is missing. Without one, a missing or unreadable lock
+  file, no database, stale data or an undetermined advisory turn `clean` into
+  `unknown`. `coverage` is `partial` when a dependency could not be compared.
+- **Path dependencies** (`Advisories.MixFile`) are not in a lock file. They are read
+  from `mix.exs`, parsed and never evaluated, of the project, its umbrella
+  applications and its path dependencies inside the project. A dependency list that
+  is computed is reported as unread.
 - **Index** (`Advisories.Dump`). Advisories by package, for the ecosystem `Hex`
   only. Withdrawn records are left out. Records joined by an id or alias are one
   advisory: the Erlang Ecosystem Foundation and GitHub often publish the same one,
@@ -1007,7 +1021,7 @@ directly as structured tool calls, without constructing HTTP requests.
 | Module | Responsibility |
 |--------|---------------|
 | `MCP.Server` | Anubis MCP server — handles `tools/call`, `tools/list`, `resources/read` |
-| `MCP.ToolSchema` | Auto-generates 75 MCP tool definitions from `@skill` annotations on sub-routers (76 skills minus `GET /api/monitor/stream`, an SSE event stream and so not MCP-compatible) |
+| `MCP.ToolSchema` | Auto-generates 76 MCP tool definitions from `@skill` annotations on sub-routers (76 skills minus `GET /api/monitor/stream`, an SSE event stream and so not MCP-compatible) |
 | `MCP.ResourceProvider` | 5 resource templates (`giulia://projects/`, `giulia://modules/`, `giulia://graph/`, `giulia://skills/`, `giulia://status`) |
 | `Daemon.Plugs.McpAuth` | Bearer token authentication via `GIULIA_MCP_KEY` env var (constant-time comparison) |
 | `Daemon.Plugs.McpForward` | Runtime forwarder to Anubis StreamableHTTP transport (defers init to avoid persistent_term race) |
@@ -1604,6 +1618,7 @@ returning after a few releases.
 | Build 308 (unreleased after v0.4.0) | 2026-12-24 | `Daemon.KnownHost`: the monitor interface and the project and token endpoints refuse unknown host names (Sections 13, 16). |
 | Build 309 / v0.5.0 | 2026-12-24 | Release of builds 250 to 308. |
 | Build 310 (unreleased after v0.5.0) | 2026-12-28 | `Advisories`: the OSV dump of the Hex ecosystem, the lock file reader and the matcher (Sections 3, 6). |
+| Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |
