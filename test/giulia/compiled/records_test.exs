@@ -126,6 +126,35 @@ defmodule Giulia.Compiled.RecordsTest do
   end
 
   # Criterion 5 of docs/plans/compiled-call-records.md, on a small project.
+  test "code kept at its macro's location has a line of the file that uses it", ctx do
+    write(ctx.project, "lib/kept.ex", """
+    defmodule Shop.Kept do
+      #{String.duplicate("\n", 60)}
+      defmacro __using__(_opts) do
+        quote location: :keep do
+          def tidy(text) do
+            Enum.map([text], fn t -> String.trim(t) end)
+          end
+        end
+      end
+    end
+    """)
+
+    write(ctx.project, "lib/user.ex", """
+    defmodule Shop.User do
+      use Shop.Kept
+
+      def own(text), do: String.length(text)
+    end
+    """)
+
+    assert {_output, 0} = compile(ctx)
+    {_path, record} = Enum.find(records!(ctx).files, fn {path, _} -> path =~ "user.ex" end)
+
+    lines = for {_, m, f, _, _, _, line} <- record.events, m in [String, Enum], f, do: {f, line}
+    assert Enum.sort(lines) == [length: 4, map: 2, trim: 2]
+  end
+
   test "records after single-file changes equal those of one full compile", ctx do
     write(ctx.project, "lib/a.ex", "defmodule Shop.A do\n  def a, do: Shop.B.b()\nend\n")
     write(ctx.project, "lib/b.ex", "defmodule Shop.B do\n  def b, do: 1\nend\n")

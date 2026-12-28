@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 312 · v0.5.0 · 2026-12-28
+> **Document version**: Build 313 · v0.5.0 · 2026-12-28
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1634,6 +1634,7 @@ returning after a few releases.
 | Build 309 / v0.5.0 | 2026-12-24 | Release of builds 250 to 308. |
 | Build 310 (unreleased after v0.5.0) | 2026-12-28 | `Advisories`: the OSV dump of the Hex ecosystem, the lock file reader and the matcher (Sections 3, 6). |
 | Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
+| Build 313 (unreleased after v0.5.0) | 2026-12-28 | Call records version 3: a reference from a `quote location: :keep` has the line of the file being compiled, not of the file with the macro (Section 6) |
 | Build 312 (unreleased after v0.5.0) | 2026-12-28 | `used_by` and `required_by` for each advisory found; call records version 2 hold the hash of `mix.lock` (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |

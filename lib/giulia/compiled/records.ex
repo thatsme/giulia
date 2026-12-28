@@ -28,7 +28,7 @@ defmodule Giulia.Compiled.Records do
 
   require Logger
 
-  @version 2
+  @version 3
   @folder "call_records"
   @nothing %{files: %{}, moduleless: %{}, apps: %{}}
 

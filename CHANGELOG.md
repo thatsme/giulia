@@ -6,6 +6,13 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — lines of generated code in the call records (build 313)
+
+Code from a macro with `quote location: :keep`, such as `use Plug.Router`, was recorded
+with line numbers of the file that defines the macro. `used_by` could name lines that
+the source file does not have. It now names the line that brings the code in. The
+records are version 3: the next scan compiles each project in full once.
+
 ### Added — who uses a vulnerable dependency, and what brings it in (build 312)
 
 Each advisory of the dependency audit has `used_by`, the modules that refer to the

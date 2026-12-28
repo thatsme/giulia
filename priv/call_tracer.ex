@@ -7,7 +7,7 @@ defmodule GiuliaCallTracer do
   `elixir -r`, and is not part of the daemon's own code. An event is
   `{kind, module, name, arity, caller_module, caller_function, line}`;
   `caller_function` is `nil` in a module body, `name` and `arity` are `nil`
-  for a reference to a module.
+  for a reference to a module. `line` is a line of the file being compiled.
 
   It also writes the folder and the `elixirc_paths` of each application whose
   files are compiled, as its `mix.exs` gives them for the present `MIX_ENV`.
@@ -77,7 +77,14 @@ defmodule GiuliaCallTracer do
     :ok
   end
 
-  defp line(meta, env), do: Keyword.get(meta, :line) || env.line
+  # In code from another file (`quote location: :keep`, `@file`) the metadata has
+  # the lines of that file, and `env.line` the line that brings the code in.
+  defp line(meta, env) do
+    case Process.get(@key) do
+      {file, _events} when file != env.file -> env.line
+      _ -> Keyword.get(meta, :line) || env.line
+    end
+  end
 
   defp add(event) do
     case Process.get(@key) do
