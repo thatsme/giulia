@@ -124,6 +124,10 @@ defmodule Giulia.Application do
     source_children =
       if Giulia.Projects.Sources.enabled?(), do: [Giulia.Projects.Sources], else: []
 
+    # Vulnerability advisories of Hex packages, downloaded (never on the monitor)
+    advisory_children =
+      if Giulia.Advisories.Database.enabled?(), do: [Giulia.Advisories.Database], else: []
+
     # MCP Server (Model Context Protocol) — only starts if GIULIA_MCP_KEY is
     # set to a non-empty value (compose passes an empty one by default)
     mcp_children =
@@ -136,7 +140,7 @@ defmodule Giulia.Application do
     all_children =
       base_children ++
         l3_children ++
-        heavy_children ++ tail_children ++ source_children ++ mcp_children
+        heavy_children ++ tail_children ++ source_children ++ advisory_children ++ mcp_children
 
     # The monitor serves the daemon API and its interface (/ui) through the
     # Phoenix endpoint; the worker and a standalone daemon serve the API only.

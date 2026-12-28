@@ -51,3 +51,15 @@ config :nx, :default_backend, EXLA.Backend
 # tests, where it would refresh test projects under other tests; the tests of
 # Giulia.Context.LiveReindex start their own instance.
 config :giulia, live_reindex: [enabled: config_env() != :test]
+
+# =============================================================================
+# Vulnerability advisories of Hex packages (Giulia.Advisories.Database)
+# =============================================================================
+
+# The OSV dump of the Hex ecosystem, checked for a newer one every six hours.
+# Off in tests, which start their own instance against a local server.
+config :giulia,
+  advisories: [
+    enabled: config_env() != :test,
+    url: "https://osv-vulnerabilities.storage.googleapis.com/Hex/all.zip"
+  ]

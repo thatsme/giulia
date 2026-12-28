@@ -9,7 +9,7 @@ defmodule Giulia.MixProject do
 
   @version "0.5.0"
   # Build number - increment on each release
-  @build 309
+  @build 310
 
   def project do
     [
@@ -103,6 +103,9 @@ defmodule Giulia.MixProject do
 
       # Persistent key-value store (pure Elixir, crash-safe)
       {:cubdb, "~> 2.0"},
+
+      # Scores of the CVSS vectors in vulnerability advisories
+      {:cvss, "~> 0.1.2"},
 
       # MCP (Model Context Protocol) server
       {:anubis_mcp, "~> 2.2"},

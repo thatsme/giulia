@@ -51,50 +51,32 @@ codebase. An answer is worth acting on only if it has four properties:
 
 ## Active Roadmap
 
-### 8. Dependency Vulnerabilities (mix_audit)
+### 8. Dependency Vulnerabilities
 
 **Priority:** High
+**Status:** In progress. Build 310 has the advisory database, the lock file reader
+and the matcher (ARCHITECTURE.md, Dependency Advisories); no endpoint uses them yet.
 
 **Problem.** Giulia does not say whether a project uses a dependency version
 with a known vulnerability, nor which modules call that dependency.
 
-**Approach.** The worker runs the audit itself, with mix_audit installed in the
-image as an escript: analysed projects need no change and no report is uploaded.
-It runs after a scan when `mix.lock` changed, and on a timer, because advisories
-change while the code does not. Each vulnerable package is linked to the project
-modules that call it.
+**Source.** The OSV dump of the Hex ecosystem, matched by the daemon itself.
+mix_audit 2.1.5 was tried and dropped: it reads a smaller set of advisories,
+evaluates `mix.lock`, and answers "pass" when there is no lock file or no advisory
+database.
 
-**Limits of mix_audit 2.1.5 the implementation has to cover.** It reads
-`mix.lock` only, so a project that does not compile can be audited. It answers
-`"pass": true` with exit code 0 in cases where nothing was checked:
+**Remaining.**
 
-- no `mix.lock` in the project;
-- no advisory database and no network to fetch it.
-
-With a database present and no network it uses the old copy and says so only on
-standard error. Dependencies that do not come from Hex (Git, path) are skipped
-silently. The answer therefore states what was checked: the lock file, the
-number of packages checked and skipped, and the date of the advisory database.
-An audit that could not run is reported as unknown, never as clean.
-
-**Where the result appears.**
-
-- A REST endpoint and the MCP tool generated from it: the full result for a
-  project, with vulnerable packages, severity, first patched versions and the
-  modules that call them.
-- The monitor's `/ui/projects` page: a count per project, or "unknown" when the
-  audit could not run.
-- The architect brief: one line with the same count.
-
-All projects share one copy of the advisory database in the worker, updated on a
-timer.
-
-**To decide before implementation:**
-
-- How a finding attaches to a package. Enrichment findings attach today to a
-  project module or function only.
-- What the answer says when no project call to the package is found: a package
-  used only through another dependency is still vulnerable.
+- An endpoint and the MCP tool generated from it, with a status per project.
+  A confirmed match is `vulnerable`. `clean` is given only when everything could be
+  checked with data less than 48 hours old, and says when packages were skipped;
+  otherwise the status is `unknown`, with the reasons.
+- `used_by`: the modules that refer to the package, from the compile records and
+  the module lists of the dependencies' `.app` files. No reference found is not
+  the same as unused.
+- `required_by`: the path from a direct dependency to the package.
+- A count per project on the monitor's `/ui/projects` page, and one line in the
+  architect brief.
 
 ---
 

@@ -6,6 +6,14 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — a local copy of the Hex vulnerability advisories (build 310)
+
+The worker downloads the OSV dump of the Hex ecosystem (about 1.5 MB) and asks for
+a newer one every six hours; no project data is sent. It is kept in `advisories/`
+in the data folder with the time of the last successful check. A dump that cannot
+be read, or that has lost more than a fifth of its records, is refused and the
+present one stays. No endpoint reads it yet.
+
 ## [0.5.0 – Build 309] — 2026-12-24 — Projects cloned from GitHub, public or private, and followed automatically; test coverage and Sobelow findings; a more accurate call graph and dead-code list
 
 ### Security — unknown host names are refused (build 308)

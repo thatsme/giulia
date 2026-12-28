@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 309 · v0.5.0 · 2026-12-24
+> **Document version**: Build 310 · v0.5.0 · 2026-12-28
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -139,6 +139,9 @@ Giulia.Supervisor (:one_for_one)
 |
 |-- Project sources (only if GIULIA_MANAGED_PROJECTS=true, never on the monitor)
 |   +-- Projects.Sources (clones, updates and scans listed GitHub repositories)
+|
+|-- Advisories (never on the monitor, not in MIX_ENV=test)
+|   +-- Advisories.Database (refreshes the OSV dump; :ignore without GIULIA_HOME)
 |
 |-- TIER 4: MCP (only started if GIULIA_MCP_KEY is set and not empty)
 |   +-- Giulia.MCP.Server (Anubis StreamableHTTP transport)
@@ -624,6 +627,40 @@ the port must be reachable from trusted machines only. That code runs as the
 daemon's user and can read the token file. The token serves the project's own
 repository only: private Git dependencies are not fetched, and a project that has
 them does not compile.
+
+### Dependency Advisories
+
+`Advisories` matches the packages a project locks against known vulnerabilities.
+Nothing is matched ahead of time and no result is stored: a new advisory counts
+from the next question on.
+
+- **Database.** `Advisories.Database` keeps the OSV dump of the Hex ecosystem
+  (`hex.zip` in `advisories/` of the data folder; the address is in
+  `config/config.exs`). The process only refreshes it: every six hours with
+  `If-None-Match`, after a failure from five minutes up to an hour later. The
+  parsed index is in `:persistent_term`, so readers never wait for a download.
+  `hex.json` beside it holds the ETag and the time of the last successful check; a
+  304 renews that time. The data is stale 48 hours after the last successful check,
+  whatever the date of the dump.
+- **Refusal.** A new dump replaces the present one only when the zip file and every
+  record in it can be read and it has at least 80% of the present number of
+  records. Otherwise the present one stays and the reason is published with it.
+- **Index** (`Advisories.Dump`). Advisories by package, for the ecosystem `Hex`
+  only. Withdrawn records are left out. Records joined by an id or alias are one
+  advisory: the Erlang Ecosystem Foundation and GitHub often publish the same one,
+  sometimes with different ranges.
+- **Lock file** (`Advisories.Lock`). `mix.lock` is parsed and only literals are
+  accepted; it is never evaluated, and its names do not become atoms. Advisories
+  are matched on the package name inside the entry, not on its key, which is the
+  application name. Only packages of the public repository are matched, and an entry
+  that names no repository is one of them. Packages of private organisations, other
+  repositories and Git are returned as skipped, with the reason.
+- **Matching** (`Advisories.Matcher`). A version is affected when it is listed or
+  inside a SEMVER range. An advisory is undetermined when a bound that is not a
+  version could change the answer for the locked version, or when its entry has no
+  SEMVER range and lists no versions.
+- **Severity** (`Advisories.Severity`). Scored from the CVSS vectors with the
+  `cvss` library, the highest of several; `unscored` when no vector can be scored.
 
 ### Toolchain Alignment
 
@@ -1566,6 +1603,7 @@ returning after a few releases.
 | Build 307 (unreleased after v0.4.0) | 2026-12-24 | Private repositories: token file `git_credentials.json` (`Projects.Credentials`), `/api/projects/credentials`, state `access_refused`, token part of the projects page (Sections 6, 13, 16). |
 | Build 308 (unreleased after v0.4.0) | 2026-12-24 | `Daemon.KnownHost`: the monitor interface and the project and token endpoints refuse unknown host names (Sections 13, 16). |
 | Build 309 / v0.5.0 | 2026-12-24 | Release of builds 250 to 308. |
+| Build 310 (unreleased after v0.5.0) | 2026-12-28 | `Advisories`: the OSV dump of the Hex ecosystem, the lock file reader and the matcher (Sections 3, 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |
