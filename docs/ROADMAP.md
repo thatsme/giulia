@@ -87,8 +87,7 @@ An audit that could not run is reported as unknown, never as clean.
 - The architect brief: one line with the same count.
 
 All projects share one copy of the advisory database in the worker, updated on a
-timer. The API has no login, so whoever reaches the port can read the
-vulnerabilities of a private project, as with the rest of its analysis.
+timer.
 
 **To decide before implementation:**
 
