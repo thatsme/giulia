@@ -448,4 +448,4 @@ Total ≈ 9 working days. Phases 1–2 are independently shippable; each phase l
 - Runtime deadlock *detection* (that's the observer's job; we do static *prediction*)
 - Cross-node call analysis (module resolution across releases is a different problem)
 - Mailbox growth prediction from send-rate analysis (research-grade; revisit after fusion ships)
-- Any non-BEAM language (this feature is the argument *against* the tree-sitter roadmap item)
+- Any non-BEAM language
