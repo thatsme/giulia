@@ -8,6 +8,10 @@ defmodule Giulia.Advisories do
   (`Giulia.Advisories.Matcher`); no result is stored. Path dependencies, which
   cannot be matched, come from `mix.exs` (`Giulia.Advisories.MixFile`).
 
+  Each advisory found also says which modules refer to the package
+  (`Giulia.Advisories.Usage`) and which dependency brings it in
+  (`Giulia.Advisories.Origin`).
+
   ## Status
 
     * `"vulnerable"`: an advisory affects a locked version. Nothing that is
@@ -20,7 +24,8 @@ defmodule Giulia.Advisories do
   else `"partial"`. It qualifies the status and never changes it.
   """
 
-  alias Giulia.Advisories.{Database, Dump, Lock, Matcher, MixFile}
+  alias Giulia.Advisories.{Database, Dump, Lock, Matcher, MixFile, Origin, Usage}
+  alias Giulia.Context.Indexer
 
   @type skipped :: %{
           app: String.t(),
@@ -66,24 +71,27 @@ defmodule Giulia.Advisories do
           map()
   def audit(project_path, database \\ Database.current(), now \\ DateTime.utc_now()) do
     lock = Lock.read(project_path)
-    in_mix_files = MixFile.path_dependencies(project_path)
+    mix_files = mix_files(lock, project_path)
+    {by_path, unread} = in_mix_files(mix_files)
     result = compare(lock, database)
-    skipped = result.skipped ++ Enum.map(in_mix_files.paths, &Map.put(&1, :reason, :path))
+    skipped = result.skipped ++ by_path
     reasons = lock_reasons(lock) ++ database_reasons(database, now) ++ undetermined(result)
 
     complete? =
       match?({:ok, _}, lock) and match?({:ok, _}, database) and skipped == [] and
-        in_mix_files.unread == []
+        unread == []
+
+    explained = explain(result, lock, mix_files, project_path)
 
     %{
       status: status(result.findings, reasons),
       reasons: reasons,
       coverage: if(complete?, do: "full", else: "partial"),
       packages_checked: result.checked,
-      vulnerabilities: by_severity(result.findings),
-      undetermined: by_severity(result.undetermined),
+      vulnerabilities: by_severity(explained.findings),
+      undetermined: by_severity(explained.undetermined),
       skipped: skipped,
-      unread_mix_files: in_mix_files.unread,
+      unread_mix_files: unread,
       database: database_view(database, now)
     }
   end
@@ -93,6 +101,86 @@ defmodule Giulia.Advisories do
   # What would be skipped is known without a database.
   defp compare({:ok, entries}, {:error, _}), do: %{check(entries, %{}) | checked: 0}
   defp compare({:error, _}, _), do: check([], %{})
+
+  # By folder: the project's own, and that of every other lock file whose
+  # mix.exs the project's own does not lead to.
+  defp mix_files(lock, project_path) do
+    root = MixFile.read(project_path)
+
+    for folder <- lock_folders(lock),
+        folder != ".",
+        Path.join(folder, "mix.exs") not in root.files,
+        into: %{"." => root},
+        do: {folder, MixFile.read(Path.join(project_path, folder))}
+  end
+
+  defp lock_folders({:ok, entries}),
+    do: entries |> Enum.map(&Path.dirname(&1.lock)) |> Enum.uniq()
+
+  defp lock_folders({:error, _}), do: []
+
+  # The path dependencies, and the files whose list is not known in full.
+  defp in_mix_files(mix_files) do
+    paths =
+      for {folder, mix} <- mix_files,
+          %{path: path} = dependency when path != nil <- mix.dependencies do
+        %{
+          app: dependency.app,
+          path: path,
+          file: in_folder(folder, dependency.file),
+          reason: :path
+        }
+      end
+
+    unread =
+      for {folder, mix} <- mix_files,
+          %{file: file, reason: reason} <- mix.unread,
+          do: %{file: in_folder(folder, file), reason: reason}
+
+    {Enum.sort_by(paths, &{&1.app, &1.file}), Enum.sort_by(unread, & &1.file)}
+  end
+
+  defp in_folder(".", file), do: file
+  defp in_folder(folder, file), do: Path.join(folder, file)
+
+  # Only what was found is explained: it reads the records of the last compile.
+  defp explain(%{findings: [], undetermined: []} = result, _lock, _mix_files, _project_path),
+    do: result
+
+  defp explain(result, {:ok, entries}, mix_files, project_path) do
+    compiled = Usage.compiled(project_path)
+
+    origins =
+      for {lock, entries} <- Enum.group_by(entries, & &1.lock), into: %{} do
+        {lock, origins(lock, entries, mix_files, project_path)}
+      end
+
+    explain = fn finding ->
+      Map.merge(finding, %{
+        used_by: Usage.of(compiled, finding.app, finding.lock),
+        required_by: Origin.of(origins[finding.lock], finding.app)
+      })
+    end
+
+    %{
+      result
+      | findings: Enum.map(result.findings, explain),
+        undetermined: Enum.map(result.undetermined, explain)
+    }
+  end
+
+  # The sources that the daemon fetched are those of the locked revision.
+  defp origins("mix.lock", entries, mix_files, project_path) do
+    folders = [Indexer.giulia_deps_path(project_path), Path.join(project_path, "deps")]
+    Origin.new(entries, mix_files["."], folders)
+  end
+
+  defp origins(lock, entries, mix_files, project_path) do
+    folder = Path.dirname(lock)
+    path = Path.join(project_path, folder)
+    mix = Map.get_lazy(mix_files, folder, fn -> MixFile.read(path) end)
+    Origin.new(entries, mix, [Path.join(path, "deps")])
+  end
 
   defp status([_ | _], _reasons), do: "vulnerable"
   defp status([], []), do: "clean"

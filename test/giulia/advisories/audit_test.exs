@@ -18,6 +18,7 @@ defmodule Giulia.Advisories.AuditTest do
        records: length(records),
        checked_at: DateTime.add(@now, -hours, :hour),
        dump_date: nil,
+       accepted: nil,
        failure: nil
      }}
   end
@@ -99,5 +100,22 @@ defmodule Giulia.Advisories.AuditTest do
 
     assert audit.unread_mix_files ==
              [%{file: "mix.exs", reason: "the dependency list is computed"}]
+  end
+
+  test "a lock file of a nested project is read with the mix.exs beside it", %{tmp_dir: dir} do
+    write(dir, "clean", "full")
+    nested = Path.join(dir, "apps/tool")
+    write_mix(nested, ~s|[{:user, "~> 1.0"}, {:local, path: "../../../local"}]|)
+
+    write_lock(nested, """
+    %{"leaky": {:hex, :leaky, "1.0.0", "aa", [:mix], [], "hexpm", "bb"},
+      "user": {:hex, :user, "1.0.0", "aa", [:mix], [{:leaky, "~> 1.0", [hex: :leaky]}], "hexpm", "bb"}}
+    """)
+
+    assert %{coverage: "partial", vulnerabilities: [found], skipped: [skipped]} = audit(dir)
+    assert %{app: "local", file: "apps/tool/mix.exs", reason: :path} = skipped
+    assert found.lock == "apps/tool/mix.lock"
+    assert found.required_by.paths == [%{path: ["user", "leaky"], only: nil}]
+    assert found.used_by.status == "unknown"
   end
 end

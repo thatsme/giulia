@@ -5,9 +5,11 @@ defmodule Giulia.Compiled.Records do
   `mix_compile/3` runs the project's `mix compile` with a tracer
   (`priv/call_tracer.ex`) and stores, per source file, the content hash, what
   the tracer saw and what the compiled modules hold
-  (`Giulia.Compiled.BeamReader`). No analysis reads the records: they are
-  compared with the graph by `Giulia.Compiled.Comparison`. See
-  `docs/plans/compiled-call-records.md`.
+  (`Giulia.Compiled.BeamReader`), and once the hash of the `mix.lock` it was
+  compiled with, the `elixirc_paths` of each application, and what the tracer saw
+  in files that have no module of their own. `Giulia.Advisories.Usage` reads which modules refer to a
+  package from them; `Giulia.Compiled.Comparison` compares them with the graph.
+  See `docs/plans/compiled-call-records.md`.
 
   The compile's outcome is what it would be without the records:
 
@@ -18,15 +20,17 @@ defmodule Giulia.Compiled.Records do
   Mix recompiles only what changed, and an up-to-date build traces nothing. A
   source file with no record for its present content (a build older than the
   records) therefore forces one full compile. A failed compile leaves the
-  stored records as they were.
+  stored records as they were and is kept beside them (`failure/1`) until one
+  succeeds.
   """
 
   alias Giulia.Compiled.BeamReader
 
   require Logger
 
-  @version 1
+  @version 2
   @folder "call_records"
+  @nothing %{files: %{}, moduleless: %{}, apps: %{}}
 
   @type file_record :: %{
           sha: String.t(),
@@ -36,10 +40,15 @@ defmodule Giulia.Compiled.Records do
   @type t :: %{
           version: pos_integer(),
           compiled_at: DateTime.t(),
+          lock: String.t() | nil,
           ebin_dirs: [String.t()],
           files: %{String.t() => file_record()},
+          moduleless: %{String.t() => %{sha: String.t(), events: [tuple()]}},
+          apps: %{(folder :: String.t()) => %{mix_file: String.t(), compile_paths: [String.t()]}},
           unreadable: [%{module: String.t(), reason: term()}]
         }
+
+  @type failure :: %{at: DateTime.t(), exit_code: non_neg_integer(), error: String.t() | nil}
 
   @doc """
   Run `mix compile` for the project with `env` and return its output and exit
@@ -48,7 +57,40 @@ defmodule Giulia.Compiled.Records do
   @spec mix_compile(String.t(), String.t(), [{String.t(), String.t()}]) ::
           {String.t(), non_neg_integer()}
   def mix_compile(project_path, build_path, env) do
-    previous = previous_files(build_path)
+    outcome = compile(project_path, build_path, env)
+    keep_outcome(outcome, project_path, fn -> note_failure(outcome, build_path) end)
+  end
+
+  @doc "The last compile at `build_path` if it failed, else `nil`."
+  @spec failure(String.t()) :: failure() | nil
+  def failure(build_path) do
+    case File.read(failure_file(build_path)) do
+      {:ok, binary} -> :erlang.binary_to_term(binary)
+      {:error, _reason} -> nil
+    end
+  end
+
+  defp note_failure({_output, 0} = outcome, build_path) do
+    _ = File.rm(failure_file(build_path))
+    outcome
+  end
+
+  defp note_failure({output, exit_code} = outcome, build_path) do
+    # The error itself, not the lines that Mix prints around it.
+    error =
+      case Regex.run(~r/^\*\* \(.+$/m, output) do
+        [line] -> String.slice(line, 0, 300)
+        nil -> nil
+      end
+
+    failure = %{at: DateTime.utc_now(), exit_code: exit_code, error: error}
+    File.mkdir_p!(Path.dirname(failure_file(build_path)))
+    File.write!(failure_file(build_path), :erlang.term_to_binary(failure))
+    outcome
+  end
+
+  defp compile(project_path, build_path, env) do
+    previous = previous(build_path)
 
     case traced_compile(project_path, build_path, env, []) do
       {_output, 0} = outcome ->
@@ -79,8 +121,24 @@ defmodule Giulia.Compiled.Records do
     end
   end
 
-  # The records are not part of any answer yet: whatever goes wrong with them
-  # is reported and must not turn a good compile into a failed one.
+  @doc "The hash of the project's `mix.lock` as the records hold it, `nil` without one."
+  @spec lock_hash(String.t()) :: String.t() | nil
+  def lock_hash(project_path) do
+    case file_hash(Path.join(project_path, "mix.lock")) do
+      {:ok, hash} -> hash
+      {:error, _reason} -> nil
+    end
+  end
+
+  @doc "The content hash of a file, as the records hold it."
+  @spec file_hash(String.t()) :: {:ok, String.t()} | {:error, File.posix()}
+  def file_hash(file) do
+    with {:ok, content} <- File.read(file),
+         do: {:ok, :sha256 |> :crypto.hash(content) |> Base.encode16(case: :lower)}
+  end
+
+  # Whatever goes wrong with the records is reported and must not turn a good
+  # compile into a failed one.
   defp keep_outcome(outcome, project_path, fun) do
     fun.()
   rescue
@@ -93,10 +151,10 @@ defmodule Giulia.Compiled.Records do
       outcome
   end
 
-  defp previous_files(build_path) do
+  defp previous(build_path) do
     case load(build_path) do
-      {:ok, records} -> records.files
-      {:error, _reason} -> %{}
+      {:ok, records} -> records
+      {:error, _reason} -> @nothing
     end
   end
 
@@ -104,8 +162,8 @@ defmodule Giulia.Compiled.Records do
     beams = project_beams(project_path, build_path)
     hashes = Map.new(beams, fn {_beam, source} -> {source, sha(source)} end)
 
-    if Enum.all?(hashes, fn {source, sha} -> recorded?(source, sha, previous, traces) end) do
-      store(build_path, beams, hashes, previous, traces)
+    if Enum.all?(hashes, fn {source, sha} -> recorded?(source, sha, previous.files, traces) end) do
+      store(project_path, build_path, beams, hashes, previous, traces)
       outcome
     else
       force(project_path, build_path, env, outcome)
@@ -113,7 +171,7 @@ defmodule Giulia.Compiled.Records do
   end
 
   defp recorded?(source, sha, previous, traces),
-    do: is_map_key(traces, source) or match?(%{^source => %{sha: ^sha}}, previous)
+    do: is_map_key(traces.events, source) or match?(%{^source => %{sha: ^sha}}, previous)
 
   # What a forced compile does not trace has nothing to trace: it is stored
   # with no events, and does not force again.
@@ -122,7 +180,7 @@ defmodule Giulia.Compiled.Records do
       {_output, 0} ->
         beams = project_beams(project_path, build_path)
         hashes = Map.new(beams, fn {_beam, source} -> {source, sha(source)} end)
-        store(build_path, beams, hashes, %{}, take_traces(build_path))
+        store(project_path, build_path, beams, hashes, @nothing, take_traces(build_path))
         outcome
 
       {output, exit_code} ->
@@ -160,16 +218,20 @@ defmodule Giulia.Compiled.Records do
   defp take_traces(build_path) do
     dir = trace_dir(build_path)
 
-    traces =
+    events =
       dir
-      |> Path.join("*.trace")
-      |> Path.wildcard()
-      |> Enum.map(&:erlang.binary_to_term(File.read!(&1)))
+      |> read_terms("*.trace")
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Map.new(fn {file, events} -> {file, events |> Enum.concat() |> Enum.uniq()} end)
 
+    traces = %{events: events, compile_paths: dir |> read_terms("*.paths") |> Map.new()}
     File.rm_rf!(dir)
     traces
+  end
+
+  defp read_terms(dir, pattern) do
+    for file <- dir |> Path.join(pattern) |> Path.wildcard(),
+        do: file |> File.read!() |> :erlang.binary_to_term()
   end
 
   # Every application of the build whose sources lie in the project and not in
@@ -187,22 +249,60 @@ defmodule Giulia.Compiled.Records do
         do: {beam, source}
   end
 
-  defp store(build_path, beams, hashes, previous, traces) do
+  defp store(project_path, build_path, beams, hashes, previous, traces) do
     {modules, unreadable} = read_modules(beams)
 
     files =
       Map.new(hashes, fn {source, sha} ->
-        events = Map.get(traces, source) || get_in(previous, [source, :events]) || []
+        events = Map.get(traces.events, source) || get_in(previous.files, [source, :events]) || []
         {source, %{sha: sha, events: events, modules: Map.get(modules, source, [])}}
       end)
+
+    moduleless = moduleless(project_path, hashes, previous, traces)
 
     write(build_path, %{
       version: @version,
       compiled_at: DateTime.utc_now(),
+      lock: lock_hash(project_path),
       ebin_dirs: Path.wildcard(Path.join(build_path, "lib/*/ebin")),
       files: files,
+      moduleless: moduleless,
+      apps: apps(project_path, previous, traces),
       unreadable: unreadable
     })
+  end
+
+  # An unchanged one is not compiled again, so not traced: its record is kept.
+  defp moduleless(project_path, hashes, previous, traces) do
+    root = Path.expand(project_path) <> "/"
+
+    kept =
+      for {file, %{sha: sha} = record} <- previous.moduleless,
+          file_hash(file) == {:ok, sha},
+          into: %{},
+          do: {file, record}
+
+    traced =
+      for {file, events} <- traces.events,
+          String.starts_with?(file, root),
+          {:ok, sha} <- [file_hash(file)],
+          into: %{},
+          do: {file, %{sha: sha, events: events}}
+
+    kept |> Map.merge(traced) |> Map.drop(Map.keys(hashes))
+  end
+
+  # An application of which nothing was compiled keeps its paths: Mix compiles
+  # all of it again when its mix.exs changes.
+  defp apps(project_path, previous, traces) do
+    root = Path.expand(project_path)
+    kept = Map.new(previous.apps, fn {folder, app} -> {folder, app.compile_paths} end)
+
+    for {folder, paths} <- Map.merge(kept, traces.compile_paths),
+        folder == root or String.starts_with?(folder, root <> "/"),
+        {:ok, hash} <- [file_hash(Path.join(folder, "mix.exs"))],
+        into: %{},
+        do: {folder, %{mix_file: hash, compile_paths: paths}}
   end
 
   defp read_modules(beams) do
@@ -226,9 +326,12 @@ defmodule Giulia.Compiled.Records do
     File.rename!(file <> ".new", file)
   end
 
-  defp sha(source),
-    do: :crypto.hash(:sha256, File.read!(source)) |> Base.encode16(case: :lower)
+  defp sha(source) do
+    {:ok, hash} = file_hash(source)
+    hash
+  end
 
   defp records_file(build_path), do: Path.join([build_path, @folder, "records.etf"])
+  defp failure_file(build_path), do: Path.join([build_path, @folder, "failure.etf"])
   defp trace_dir(build_path), do: Path.join([build_path, @folder, "traces"])
 end

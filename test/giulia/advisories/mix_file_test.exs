@@ -11,7 +11,8 @@ defmodule Giulia.Advisories.MixFileTest do
   @moduletag :tmp_dir
 
   defp found(dir) do
-    %{paths: paths, unread: unread} = MixFile.path_dependencies(dir)
+    %{dependencies: dependencies, unread: unread} = MixFile.read(dir)
+    paths = for %{path: path} = found when path != nil <- dependencies, do: found
     {Enum.map(paths, &{&1.app, &1.path, &1.file}), Enum.map(unread, & &1.file)}
   end
 
@@ -53,7 +54,7 @@ defmodule Giulia.Advisories.MixFileTest do
 
   test "a missing or broken file is unread, and code in it does not run", %{tmp_dir: dir} do
     assert %{unread: [%{file: "mix.exs", reason: "no such file" <> _}]} =
-             MixFile.path_dependencies(dir)
+             MixFile.read(dir)
 
     marker = Path.join(dir, "ran")
     write_mix(dir, "[]", "x: File.write!(#{inspect(marker)}, \"\"), ")
@@ -61,7 +62,7 @@ defmodule Giulia.Advisories.MixFileTest do
     refute File.exists?(marker)
 
     File.write!(Path.join(dir, "mix.exs"), "defmodule (")
-    assert %{unread: [%{reason: "syntax error" <> _}]} = MixFile.path_dependencies(dir)
+    assert %{unread: [%{reason: "syntax error" <> _}]} = MixFile.read(dir)
   end
 
   test "umbrella applications are read and are not dependencies themselves", %{tmp_dir: dir} do
@@ -84,5 +85,45 @@ defmodule Giulia.Advisories.MixFileTest do
                 {"y", "../y", "vendor/x/mix.exs"},
                 {"z", "../z", "vendor/x/mix.exs"}
               ], ["vendor/z/mix.exs"]}
+  end
+
+  test "says for which environments a dependency is, and whether it is optional", context do
+    write_mix(context.tmp_dir, """
+    [
+      {:all, "~> 1.0"},
+      {:one, "~> 1.0", only: :test},
+      {:some, only: [:dev, :test], git: "https://example.com/some.git"},
+      {:maybe, "~> 1.0", optional: true},
+      {:computed, "~> 1.0", only: envs()}
+    ]
+    """)
+
+    assert %{dependencies: dependencies, unread: []} = MixFile.read(context.tmp_dir)
+
+    assert Enum.map(dependencies, &{&1.app, &1.only, &1.optional}) == [
+             {"all", nil, false},
+             {"computed", :unknown, false},
+             {"maybe", nil, true},
+             {"one", ["test"], false},
+             {"some", ["dev", "test"], false}
+           ]
+  end
+
+  test "what can be read of a list is kept beside the file that is unread", %{tmp_dir: dir} do
+    write_mix(dir, ~s|[{:a, "~> 1.0"}, {:b, version()}] ++ Enum.map([], & &1)|)
+
+    assert %{dependencies: [%{app: "a"}, %{app: "b", only: :unknown}], unread: [_]} =
+             MixFile.read(dir)
+  end
+
+  test "names the path dependency that declares another one", %{tmp_dir: dir} do
+    write_mix(dir, ~s|[{:x, path: "vendor/x"}, {:out, path: "../out"}]|)
+    write_mix(Path.join(dir, "vendor/x"), ~s|[{:y, "~> 1.0"}]|)
+
+    assert %{dependencies: dependencies, files: ["mix.exs", "vendor/x/mix.exs"]} =
+             MixFile.read(dir)
+
+    assert Enum.map(dependencies, &{&1.app, &1.from, &1.followed}) ==
+             [{"out", nil, false}, {"x", nil, true}, {"y", "x", false}]
   end
 end

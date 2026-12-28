@@ -55,10 +55,11 @@ codebase. An answer is worth acting on only if it has four properties:
 
 **Priority:** High
 **Status:** In progress. `GET /api/knowledge/dependency_audit` answers which locked
-packages are vulnerable (builds 310 and 311; ARCHITECTURE.md, Dependency Advisories).
+packages are vulnerable, which modules use them and what brings them in (builds 310 to
+312; ARCHITECTURE.md, Dependency Advisories).
 
-**Problem.** The audit does not say which modules use a vulnerable package, nor
-which dependency brings it in.
+**Problem.** The result of the audit is seen only by asking for it, project by
+project.
 
 **Source.** The OSV dump of the Hex ecosystem, matched by the daemon itself.
 mix_audit 2.1.5 was tried and dropped: it reads a smaller set of advisories,
@@ -67,10 +68,6 @@ database.
 
 **Remaining.**
 
-- `used_by`: the modules that refer to the package, from the compile records and
-  the module lists of the dependencies' `.app` files. No reference found is not
-  the same as unused.
-- `required_by`: the path from a direct dependency to the package.
 - A count per project on the monitor's `/ui/projects` page, and one line in the
   architect brief.
 
@@ -108,6 +105,61 @@ these failures in one run and 2 in another. The failures examined are
 **Open question.** Is the graph late, or never sent (for example, broadcast before the
 page subscribes)? A graph that is never sent would also leave the page empty in use.
 The item is not closed by a longer timeout before this is answered.
+
+---
+
+### 11. The Freshness Report Has No Maximum Age
+
+**Priority:** Medium
+
+**Problem.** `Context.Freshness` caches its comparison of the index with the files on
+disk. A report older than 15 seconds is still answered while a new check runs in the
+background. After a pause, the first answer can therefore come from a report of any
+age. This affects the REST header `x-giulia-index-stale`, `giulia/index_freshness` in
+MCP results, and `freshness` in `GET /api/index/status`. The live re-index poller
+hides it for projects in use. `used_by` in the dependency audit does not read this
+report.
+
+**To decide.** Wait for a new check above a maximum age (5 to 13 seconds for about 330
+files on a folder shared from a Windows host), or state the age of the report in the
+answer.
+
+---
+
+### 12. Projects That Need a Newer Elixir Than the Image
+
+**Priority:** Medium
+
+**Problem.** Projects are compiled with the daemon's Elixir, 1.19.7. One that needs a
+newer version can fail to compile: Plausible Analytics pins 1.20.5, and with 1.19.7 its
+files wait for each other until the compile stops. The index status names the versions
+(`toolchain`) and the failure (`compile`). The scan goes on without compiled code.
+
+**What is lost.**
+
+| Endpoint | Without a compile |
+|---|---|
+| `knowledge/dependency_audit` | `used_by` is `unknown`, reason `compile_failed` |
+| `knowledge/undefined_calls` | Every call is resolved from source, as for files without a fresh `.beam` file |
+| `index/call_records/comparison` | 404, no records |
+| The answers that read the graph: `stats`, `dependents`, `dependencies`, `centrality`, `impact`, `path`, `logic_flow`, `cycles`, `fan_in_out`, `god_modules`, `change_risk`, `heatmap`, `unprotected_hubs`, `topology`, `audit` and `pre_impact_check` under `knowledge/`, the architect brief, preflight and plan validation | The `calls:xref` edges are missing: calls that only compiled code shows, such as those a macro of a dependency generates. The edges read from source remain |
+
+After an earlier successful compile, its `.beam` files and records stay in use and can
+be older than the source.
+
+**What an upgrade to 1.20.5 takes.** Tried on build 312 with Elixir 1.20.5 and OTP 28,
+the OTP release of the present image:
+
+- All dependencies and Giulia compile. The compile of Giulia gives 11 warnings:
+  five for an unused `require Logger`, five for clauses that are never used and one
+  for a type named like a built-in one.
+- The tests under `test/giulia/` for `ast`, `knowledge`, `compiled`, `advisories` and
+  `context` pass. The rest of the suite was not run.
+- To change: the base image (`elixir:1.20-otp-28-slim` exists), `.tool-versions`, and
+  the warnings. The build volumes and the build of every analysed project are made
+  again.
+- Projects that pin 1.19 are then the ones with a mismatch: the image has one Elixir
+  version for all projects.
 
 ---
 

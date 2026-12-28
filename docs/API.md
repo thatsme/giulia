@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 311 · v0.5.0 · 2026-12-28
+> **Document version**: Build 312 · v0.5.0 · 2026-12-28
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -54,7 +54,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker.local",
-  "version": "v0.5.0.311",
+  "version": "v0.5.0.312",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -1941,6 +1941,34 @@ Records of the same vulnerability (Erlang Ecosystem Foundation, GitHub) are one
 entry with all `ids`; `matched_by` names the records whose ranges hold the version.
 `severity.rating` is `unscored` when no CVSS vector can be scored.
 
+`used_by` says which of the project's modules refer to the package, with file and
+lines, from the compile of the last scan. The modules of a package are those its
+`.app` file lists. `module` is `null` for code outside a module, and `lines` is empty
+for a behaviour that is an Erlang module.
+
+| `used_by.status` | Meaning |
+|---|---|
+| `references_found` | `modules` lists them. References in changed files are left out and the files are in `stale_files` |
+| `no_static_reference_found` | No compiled file refers to the package. This does not mean unused: a module named in the configuration or only at run time is not seen, nor is an Erlang module in a tuple such as `{module, function, args}`, nor `.exs` files and source files outside the compile paths |
+| `unknown` | `reason` says why: `compile_failed` (the project does not compile; `detail` has the error and any Elixir or OTP version the project asks for that the daemon does not run), `no_records` (no compile by a scan of this version), `changed_lock` (`mix.lock` is not the one compiled with), `not_built` (the build is made with `MIX_ENV=test`), `other_lock` (a nested project) and `stale_files` (nothing found, but source files are not as compiled) |
+
+`stale_files` compares the files on disk with those of the last successful compile, at
+the time of the request and without a cache: `changed`, `deleted`, `new` (in the
+`elixirc_paths` of the project or of an umbrella application, not compiled yet) or
+`not_compiled` (in a path that only `:dev` compiles). Source files outside these paths,
+such as fixtures, are not among them; `detail` gives their number.
+
+`required_by` says how the package gets into the project. `direct` is true when a
+`mix.exs` of the project declares it, with the environments of `only:` in `only`
+(`null` for all). `paths` holds a shortest path from every direct dependency that
+brings it in. Optional dependencies of a package bring nothing in.
+
+| `required_by.status` | Meaning |
+|---|---|
+| `found` | The package is a direct dependency or `paths` is not empty |
+| `not_reached_from_mix_exs` | Every list of dependencies was read and none leads to the package, usually an entry left over in the lock file |
+| `unknown` | No path was found, but `unread` names packages or files whose dependencies are not known |
+
 `database.last_failure` is the last refresh that failed since the last successful
 one, with its date (`at`) and `reason`. When a new dump was refused for having lost
 more than a fifth of its records, `refused` holds its `etag`, the time it was
@@ -1978,7 +2006,21 @@ curl "http://localhost:4000/api/knowledge/dependency_audit?path=/projects/my_pro
         "score": 2.0,
         "vectors": [{"vector": "CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N", "score": 2.0}]
       },
-      "fixed_in": ["1.21.0"]
+      "fixed_in": ["1.21.0"],
+      "used_by": {
+        "status": "references_found",
+        "reason": null,
+        "detail": null,
+        "modules": [{"module": "MyApp.Router", "file": "lib/my_app/router.ex", "lines": [2, 14]}],
+        "stale_files": []
+      },
+      "required_by": {
+        "status": "found",
+        "direct": true,
+        "only": null,
+        "paths": [{"path": ["bandit", "plug"], "only": null}],
+        "unread": []
+      }
     }
   ],
   "undetermined": [],

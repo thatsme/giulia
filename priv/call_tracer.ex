@@ -8,6 +8,9 @@ defmodule GiuliaCallTracer do
   `{kind, module, name, arity, caller_module, caller_function, line}`;
   `caller_function` is `nil` in a module body, `name` and `arity` are `nil`
   for a reference to a module.
+
+  It also writes the folder and the `elixirc_paths` of each application whose
+  files are compiled, as its `mix.exs` gives them for the present `MIX_ENV`.
   """
 
   @remote [:remote_function, :remote_macro, :imported_function, :imported_macro]
@@ -27,7 +30,7 @@ defmodule GiuliaCallTracer do
   @spec trace(tuple() | atom(), Macro.Env.t()) :: :ok
   def trace(:start, env) do
     Process.put(@key, {env.file, []})
-    :ok
+    write_paths()
   end
 
   def trace(:stop, _env) do
@@ -58,6 +61,21 @@ defmodule GiuliaCallTracer do
     do: add({kind, module, nil, nil, env.module, env.function, line(meta, env)})
 
   def trace(_event, _env), do: :ok
+
+  # The application being compiled is the current Mix project, and its folder
+  # the current one.
+  defp write_paths do
+    folder = File.cwd!()
+    name = :sha256 |> :crypto.hash(folder) |> Base.encode16()
+    file = "GIULIA_TRACE_DIR" |> System.fetch_env!() |> Path.join(name <> ".paths")
+
+    unless File.exists?(file) do
+      paths = Enum.map(Mix.Project.config()[:elixirc_paths], &Path.expand(&1, folder))
+      File.write!(file, :erlang.term_to_binary({folder, paths}))
+    end
+
+    :ok
+  end
 
   defp line(meta, env), do: Keyword.get(meta, :line) || env.line
 

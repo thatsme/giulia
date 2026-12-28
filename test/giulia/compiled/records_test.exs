@@ -195,6 +195,18 @@ defmodule Giulia.Compiled.RecordsTest do
     assert records!(ctx).files == %{}
   end
 
+  # Protects the audit: records are not read beside a lock file they were not
+  # made with.
+  test "the records hold the hash of the lock file of the last compile", ctx do
+    assert {_output, 0} = compile(ctx)
+    assert records!(ctx).lock == nil
+
+    write(ctx.project, "mix.lock", "%{}")
+    assert Records.lock_hash(ctx.project) != nil
+    assert {_output, 0} = compile(ctx)
+    assert records!(ctx).lock == Records.lock_hash(ctx.project)
+  end
+
   test "records of another version, or none, are not returned", ctx do
     assert Records.load(ctx.build) == {:error, :none}
     File.mkdir_p!(Path.join(ctx.build, "call_records"))

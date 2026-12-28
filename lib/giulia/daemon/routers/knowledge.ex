@@ -905,11 +905,15 @@ defmodule Giulia.Daemon.Routers.Knowledge do
     returns:
       "JSON %{status, reasons: [%{reason, detail}], coverage, packages_checked, " <>
         "vulnerabilities: [%{app, package, version, ids, severity: %{rating, score, vectors}, " <>
-        "summary, url, fixed_in, matched_by, lock}], undetermined, skipped: [%{app, reason}], " <>
+        "summary, url, fixed_in, matched_by, lock, " <>
+        "used_by: %{status, reason, modules: [%{module, file, lines}], stale_files}, " <>
+        "required_by: %{status, direct, only, paths: [%{path, only}], unread}}], " <>
+        "undetermined, skipped: [%{app, reason}], " <>
         "unread_mix_files, database: %{checked_at, stale, last_failure}, schema_version}",
     notes:
       "status: vulnerable, clean or unknown (see reasons). clean with coverage partial says " <>
-        "nothing about the skipped dependencies. database.last_failure.refused needs a manual " <>
+        "nothing about the skipped dependencies. used_by no_static_reference_found does not " <>
+        "mean unused. database.last_failure.refused needs a manual " <>
         "decision (POST /api/advisories/accept).",
     category: "knowledge"
   }

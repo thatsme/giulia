@@ -6,6 +6,17 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — who uses a vulnerable dependency, and what brings it in (build 312)
+
+Each advisory of the dependency audit has `used_by`, the modules that refer to the
+package with file and lines, and `required_by`, the path from each direct dependency
+that leads to it. Both say `unknown`, with the reason, when the compile, the lock file
+or a dependency list does not allow an answer. For a project that does not compile the
+reason has the error and the Elixir version the project asks for, when the daemon runs
+another one. The stored call records have a new
+version: the next compile of each project compiles its own files in full once, and
+`used_by` is `unknown` until then.
+
 ### Added — known vulnerabilities of a project's dependencies (build 311)
 
 `GET /api/knowledge/dependency_audit` (MCP: `knowledge_dependency_audit`) matches the

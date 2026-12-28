@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 311 · v0.5.0 · 2026-12-28
+> **Document version**: Build 312 · v0.5.0 · 2026-12-28
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -489,8 +489,11 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
      `call_records/records.etf` of the build folder. A source file without a
      record for its present content forces one full compile of the project's own
      files. A compile that fails with the tracer is repeated without it, and that
-     outcome counts; a failed compile leaves the records as they were. No
-     analysis reads them yet (`docs/plans/compiled-call-records.md`).
+     outcome counts; a failed compile leaves the records as they were. They also
+     hold the hash of `mix.lock` at compile time and the `elixirc_paths` of each
+     application, which the tracer reads from the running Mix project. A failed
+     compile is kept beside them with its error until one succeeds. `Advisories.Usage` reads from
+     them which modules refer to a package (`docs/plans/compiled-call-records.md`).
      `Compiled.Edges` derives a graph from them, which only the temporary
      `Compiled.Comparison` (`GET /api/index/call_records/comparison`) uses. That
      endpoint alone can compile a project for `dev`, into a build folder of its own.
@@ -659,6 +662,18 @@ from the next question on.
   from `mix.exs`, parsed and never evaluated, of the project, its umbrella
   applications and its path dependencies inside the project. A dependency list that
   is computed is reported as unread.
+- **Users of a package** (`Advisories.Usage`), for the packages with an advisory only.
+  The targets of the traced events are compared with the module list of the package's
+  `.app` file. Nothing is said when `mix.lock` is not the one compiled with. Each audit
+  that found an advisory hashes the compiled files on disk and compares them with the
+  records, not with the index: a scan can be newer than the last compile that
+  succeeded. A file in the compile paths without a record is new; files outside them,
+  such as fixtures, are only counted. Files that differ are left out and listed; with any of them, no reference
+  found is `unknown`.
+- **Origin of a package** (`Advisories.Origin`): paths from the direct dependencies
+  through the dependency lists of the lock file. For Git packages, which have none
+  there, the `mix.exs` of the fetched source is parsed. An unreached package is
+  reported as left over only when every list was read.
 - **Index** (`Advisories.Dump`). Advisories by package, for the ecosystem `Hex`
   only. Withdrawn records are left out. Records joined by an id or alias are one
   advisory: the Erlang Ecosystem Foundation and GitHub often publish the same one,
@@ -1619,6 +1634,7 @@ returning after a few releases.
 | Build 309 / v0.5.0 | 2026-12-24 | Release of builds 250 to 308. |
 | Build 310 (unreleased after v0.5.0) | 2026-12-28 | `Advisories`: the OSV dump of the Hex ecosystem, the lock file reader and the matcher (Sections 3, 6). |
 | Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
+| Build 312 (unreleased after v0.5.0) | 2026-12-28 | `used_by` and `required_by` for each advisory found; call records version 2 hold the hash of `mix.lock` (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |
 | Build 297 (unreleased after v0.4.0) | 2026-12-24 | Pass 10: `:logger.add_handler` gets edges (`:logger_handler`) to the handler callbacks of the module it names; dead-code detection reads them. |
 | Build 296 (unreleased after v0.4.0) | 2026-12-24 | `dispatch_patterns.json`: release scripts in the project root, and `eval "Mod.fun()"` with quotes and parentheses, name functions in use. |
