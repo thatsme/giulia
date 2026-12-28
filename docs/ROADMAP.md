@@ -77,6 +77,19 @@ silently. The answer therefore states what was checked: the lock file, the
 number of packages checked and skipped, and the date of the advisory database.
 An audit that could not run is reported as unknown, never as clean.
 
+**Where the result appears.**
+
+- A REST endpoint and the MCP tool generated from it: the full result for a
+  project, with vulnerable packages, severity, first patched versions and the
+  modules that call them.
+- The monitor's `/ui/projects` page: a count per project, or "unknown" when the
+  audit could not run.
+- The architect brief: one line with the same count.
+
+All projects share one copy of the advisory database in the worker, updated on a
+timer. The API has no login, so whoever reaches the port can read the
+vulnerabilities of a private project, as with the rest of its analysis.
+
 **To decide before implementation:**
 
 - How a finding attaches to a package. Enrichment findings attach today to a
