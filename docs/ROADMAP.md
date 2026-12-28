@@ -51,6 +51,60 @@ codebase. An answer is worth acting on only if it has four properties:
 
 ## Active Roadmap
 
+### 8. Dependency Vulnerabilities (mix_audit)
+
+**Priority:** High
+
+**Problem.** Giulia does not say whether a project uses a dependency version
+with a known vulnerability, nor which modules call that dependency.
+
+**Approach.** The worker runs the audit itself, with mix_audit installed in the
+image as an escript: analysed projects need no change and no report is uploaded.
+It runs after a scan when `mix.lock` changed, and on a timer, because advisories
+change while the code does not. Each vulnerable package is linked to the project
+modules that call it.
+
+**Limits of mix_audit 2.1.5 the implementation has to cover.** It reads
+`mix.lock` only, so a project that does not compile can be audited. It answers
+`"pass": true` with exit code 0 in cases where nothing was checked:
+
+- no `mix.lock` in the project;
+- no advisory database and no network to fetch it.
+
+With a database present and no network it uses the old copy and says so only on
+standard error. Dependencies that do not come from Hex (Git, path) are skipped
+silently. The answer therefore states what was checked: the lock file, the
+number of packages checked and skipped, and the date of the advisory database.
+An audit that could not run is reported as unknown, never as clean.
+
+**To decide before implementation:**
+
+- How a finding attaches to a package. Enrichment findings attach today to a
+  project module or function only.
+- What the answer says when no project call to the package is found: a package
+  used only through another dependency is still vulnerable.
+
+---
+
+### 9. Compiler Warnings
+
+**Priority:** Medium
+
+**Problem.** Giulia compiles each project for its cross-reference data, but the
+warnings of that compile are not available as findings.
+
+**Approach.** Collect the warnings and attach them to modules and functions as an
+enrichment source, with no report to produce or upload.
+
+**To decide before implementation:**
+
+- How to keep the set complete when a compile covers only the changed files.
+- How to mark warnings that come from the compile environment: the compile uses
+  the daemon's Elixir version (see `toolchain` in the index status) and
+  `MIX_ENV=test`.
+
+---
+
 ### 3. Graph Answers That State Their Own Gaps (parked)
 
 **Problem.** The graph adds an edge only when the target vertex exists, and
@@ -92,17 +146,6 @@ Migration: dual-write during transition, migrate query functions one by one.
 
 ---
 
-### 7. Multi-Language Support via Tree-sitter Sidecar
-
-**Priority:** Low
-**Status:** Idea
-
-Sourceror handles Elixir natively. For Python/TypeScript/Go analysis,
-add tree-sitter as an optional sidecar (separate container or NIF).
-The Property Graph schema is language-agnostic — only the parser changes.
-
----
-
 ## Dropped
 
 | Item | Reason |
@@ -112,6 +155,7 @@ The Property Graph schema is language-agnostic — only the parser changes.
 
 ## Out of Scope
 
+- Languages other than Elixir.
 - Type inference beyond specs and ingested Dialyzer findings.
 - Analysis of dependency internals beyond their exported API and `__using__`
   bodies.
