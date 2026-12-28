@@ -46,7 +46,7 @@ codebase. An answer is worth acting on only if it has four properties:
 | Dead-code accuracy for Phoenix code | 253 | Calls in inline `~H` templates, `as:` aliases, calls through imports (explicit and injected by `use`), `embed_templates` folders, function plugs, `__using__` and `__before_compile__`. On Giulia 125 → 54 reported functions, on a Phoenix application 47 → 43, none added |
 | Sobelow enrichment | 254 | `mix sobelow --format json` findings attached to functions (severity from confidence) |
 | Coverage enrichment | 255 | ExCoveralls JSON: `uncovered` and `partially_covered` findings per function, with line counts |
-| Dependency vulnerabilities | 310–314 | `GET /api/knowledge/dependency_audit`: locked packages matched by the daemon against the OSV dump of the Hex ecosystem, with the modules that use them and what brings them in; one line in the architect brief and on `/ui/projects`. mix_audit 2.1.5 was tried and dropped: it reads a smaller set of advisories, evaluates `mix.lock`, and answers "pass" when there is no lock file or no advisory database |
+| Dependency vulnerabilities | 310–315 | `GET /api/knowledge/dependency_audit`: locked packages matched by the daemon against the OSV dump of the Hex ecosystem, with the modules that use them and what brings them in; one line in the architect brief and on `/ui/projects`. mix_audit 2.1.5 was tried and dropped: it reads a smaller set of advisories, evaluates `mix.lock`, and answers "pass" when there is no lock file or no advisory database |
 
 ---
 

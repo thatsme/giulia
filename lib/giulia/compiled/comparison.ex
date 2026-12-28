@@ -216,7 +216,7 @@ defmodule Giulia.Compiled.Comparison do
 
   defp macro_lines(events) do
     for {kind, _m, _f, _a, caller, _function, line} <- events,
-        kind in @macros,
+        kind in @macros and line != nil,
         into: MapSet.new(),
         do: {inspect(caller), line}
   end
@@ -415,11 +415,12 @@ defmodule Giulia.Compiled.Comparison do
 
   defp named_in_template?(name, ctx), do: MapSet.member?(ctx.template_names, name)
 
-  # The tracer recorded a macro call on a line the call was made from.
+  # The tracer recorded a macro call on a line the call was made from, or no
+  # line, as for code that only a macro has.
   defp at_macro_call?(pair, caller, ctx) do
     ctx.call_lines
     |> Map.get(pair, [])
-    |> Enum.any?(&MapSet.member?(ctx.macro_lines, {caller, &1}))
+    |> Enum.any?(&(&1 == nil or MapSet.member?(ctx.macro_lines, {caller, &1})))
   end
 
   # ---------------------------------------------------------------------------

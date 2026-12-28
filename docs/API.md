@@ -1,6 +1,6 @@
 # Giulia REST API Reference
 
-> **Document version**: Build 314 · v0.5.0 · 2026-12-28
+> **Document version**: Build 315 · v0.5.0 · 2026-12-28
 
 Complete reference for all REST API endpoints exposed by the Giulia daemon on port 4000.
 
@@ -54,7 +54,7 @@ curl http://localhost:4000/health
 {
   "status": "ok",
   "node": "worker@giulia-worker.local",
-  "version": "v0.5.0.314",
+  "version": "v0.5.0.315",
   "paths": {
     "in_container": true,
     "mappings": [
@@ -1943,8 +1943,23 @@ entry with all `ids`; `matched_by` names the records whose ranges hold the versi
 
 `used_by` says which of the project's modules refer to the package, with file and
 lines, from the compile of the last scan. The modules of a package are those its
-`.app` file lists. `module` is `null` for code outside a module, and `lines` is empty
-for a behaviour that is an Erlang module.
+`.app` file lists. `module` is `null` for code outside a module.
+
+`lines` holds only lines that contain a reference or what brings it in: a `use`,
+`import` or `alias`, another macro call, or HEEx. When the line of a reference cannot
+be determined, it is left out and `note` is `generated code`; `lines` is `null` when no
+line is known. This is so for code that a macro adds at the end of a module or to a
+function head. `note` is `behaviour`, without lines, for a behaviour that is an Erlang
+module.
+
+`templates` holds the file and line of references inside the project's templates, for
+those that the compiler names, such as the `.heex` files of `embed_templates` and
+Phoenix views. A reference made for the template as a whole has its first line. Some
+libraries compile a template without giving its file to the compiler, `MjmlEEx` for
+example: such a reference has only the line of the `use`.
+
+A remote type such as `Plug.Conn.t()` in a `@type` or `@spec` is not a reference, as
+the compiler does not report it. A struct in a type is one.
 
 | `used_by.status` | Meaning |
 |---|---|
@@ -1955,7 +1970,10 @@ for a behaviour that is an Erlang module.
 `stale_files` compares the files on disk with those of the last successful compile, at
 the time of the request and without a cache: `changed`, `deleted`, `new` (in the
 `elixirc_paths` of the project or of an umbrella application, not compiled yet) or
-`not_compiled` (in a path that only `:dev` compiles). Source files outside these paths,
+`not_compiled` (in a path that only `:dev` compiles). The templates and other
+`@external_resource` files that a source file was compiled with count as well: when
+one changed, the references of that source file are left out. A template added to the
+folder of a compiled one is `new`. Source files outside these paths,
 such as fixtures, are not among them; `detail` gives their number.
 
 `required_by` says how the package gets into the project. `direct` is true when a
@@ -2011,7 +2029,7 @@ curl "http://localhost:4000/api/knowledge/dependency_audit?path=/projects/my_pro
         "status": "references_found",
         "reason": null,
         "detail": null,
-        "modules": [{"module": "MyApp.Router", "file": "lib/my_app/router.ex", "lines": [2, 14]}],
+        "modules": [{"module": "MyApp.Router", "file": "lib/my_app/router.ex", "lines": [2, 14], "note": null, "templates": []}],
         "stale_files": []
       },
       "required_by": {

@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 314 · v0.5.0 · 2026-12-28
+> **Document version**: Build 315 · v0.5.0 · 2026-12-28
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -487,8 +487,13 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
      `Compiled.Records` stores per source file the content hash, the traced
      events and what `Compiled.BeamReader` reads from the compiled modules, in
      `call_records/records.etf` of the build folder. A source file without a
-     record for its present content forces one full compile of the project's own
-     files. A compile that fails with the tracer is repeated without it, and that
+     record for its present content, or compiled with a template that changed since,
+     forces one full compile of the project's own files. A record also has the
+     hashes of the `@external_resource` files and templates inside the project
+     that the file was compiled with, and the places in templates that the
+     compiler gives. The line of an event is `nil` where the compiler gives one
+     that is not of the source file and the call that brings the code in cannot
+     be told. A compile that fails with the tracer is repeated without it, and that
      outcome counts; a failed compile leaves the records as they were. They also
      hold the hash of `mix.lock` at compile time and the `elixirc_paths` of each
      application, which the tracer reads from the running Mix project. A failed
@@ -671,7 +676,8 @@ from the next question on.
   `.app` file. Nothing is said when `mix.lock` is not the one compiled with. Each audit
   that found an advisory hashes the compiled files on disk and compares them with the
   records, not with the index: a scan can be newer than the last compile that
-  succeeded. A file in the compile paths without a record is new; files outside them,
+  succeeded. Templates and external resources are compared too, and a changed one
+  leaves out the source files compiled with it. A file in the compile paths without a record is new; files outside them,
   such as fixtures, are only counted. Files that differ are left out and listed; with any of them, no reference
   found is `unknown`.
 - **Origin of a package** (`Advisories.Origin`): paths from the direct dependencies
@@ -1641,6 +1647,7 @@ returning after a few releases.
 | Build 310 (unreleased after v0.5.0) | 2026-12-28 | `Advisories`: the OSV dump of the Hex ecosystem, the lock file reader and the matcher (Sections 3, 6). |
 | Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
 | Build 314 (unreleased after v0.5.0) | 2026-12-28 | Known vulnerabilities in one line (`Advisories.summary/3`): in the architect brief and, for each project the worker knows, on the projects page (Section 6) |
+| Build 315 (unreleased after v0.5.0) | 2026-12-28 | Call records version 4: lines only where they hold what brings the reference in, places in templates, hashes of templates and external resources, structs in types (Section 6) |
 | Build 313 (unreleased after v0.5.0) | 2026-12-28 | Call records version 3: a reference from a `quote location: :keep` has the line of the file being compiled, not of the file with the macro (Section 6) |
 | Build 312 (unreleased after v0.5.0) | 2026-12-28 | `used_by` and `required_by` for each advisory found; call records version 2 hold the hash of `mix.lock` (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |

@@ -6,7 +6,8 @@ defmodule Giulia.Compiled.Records do
   (`priv/call_tracer.ex`) and stores, per source file, the content hash, what
   the tracer saw and what the compiled modules hold
   (`Giulia.Compiled.BeamReader`), and once the hash of the `mix.lock` it was
-  compiled with, the `elixirc_paths` of each application, and what the tracer saw
+  compiled with, the templates and other `@external_resource` files each source
+  file was compiled with, the `elixirc_paths` of each application, and what the tracer saw
   in files that have no module of their own. `Giulia.Advisories.Usage` reads which modules refer to a
   package from them; `Giulia.Compiled.Comparison` compares them with the graph.
   See `docs/plans/compiled-call-records.md`.
@@ -28,13 +29,17 @@ defmodule Giulia.Compiled.Records do
 
   require Logger
 
-  @version 3
+  @version 4
   @folder "call_records"
+  @templates [".heex", ".eex", ".leex"]
+  @untraced %{events: [], templates: [], resources: %{}}
   @nothing %{files: %{}, moduleless: %{}, apps: %{}}
 
   @type file_record :: %{
           sha: String.t(),
           events: [tuple()],
+          templates: [{target :: module(), caller :: module(), String.t(), pos_integer()}],
+          resources: %{String.t() => String.t() | nil},
           modules: [BeamReader.module_info()]
         }
   @type t :: %{
@@ -43,8 +48,9 @@ defmodule Giulia.Compiled.Records do
           lock: String.t() | nil,
           ebin_dirs: [String.t()],
           files: %{String.t() => file_record()},
-          moduleless: %{String.t() => %{sha: String.t(), events: [tuple()]}},
+          moduleless: %{String.t() => map()},
           apps: %{(folder :: String.t()) => %{mix_file: String.t(), compile_paths: [String.t()]}},
+          template_files: [String.t()],
           unreadable: [%{module: String.t(), reason: term()}]
         }
 
@@ -137,6 +143,23 @@ defmodule Giulia.Compiled.Records do
          do: {:ok, :sha256 |> :crypto.hash(content) |> Base.encode16(case: :lower)}
   end
 
+  @doc "The templates on disk in the folders of those that the sources were compiled with."
+  @spec template_files(%{files: map(), moduleless: map()}) :: [String.t()]
+  def template_files(records) do
+    folders =
+      for {_file, record} <- Enum.concat(records.files, records.moduleless),
+          {resource, _sha} <- record.resources,
+          Path.extname(resource) in @templates,
+          uniq: true,
+          do: Path.dirname(resource)
+
+    for folder <- folders,
+        {:ok, names} <- [File.ls(folder)],
+        name <- names,
+        Path.extname(name) in @templates,
+        do: Path.join(folder, name)
+  end
+
   # Whatever goes wrong with the records is reported and must not turn a good
   # compile into a failed one.
   defp keep_outcome(outcome, project_path, fun) do
@@ -170,8 +193,22 @@ defmodule Giulia.Compiled.Records do
     end
   end
 
-  defp recorded?(source, sha, previous, traces),
-    do: is_map_key(traces.events, source) or match?(%{^source => %{sha: ^sha}}, previous)
+  # Mix does not compile a source again for a template that it does not declare
+  # as an external resource.
+  defp recorded?(source, sha, previous, traces) do
+    is_map_key(traces.events, source) or
+      case previous do
+        %{^source => %{sha: ^sha, resources: resources}} -> Enum.all?(resources, &unchanged?/1)
+        _ -> false
+      end
+  end
+
+  defp unchanged?({file, sha}) do
+    case file_hash(file) do
+      {:ok, now} -> now == sha
+      {:error, _reason} -> sha == nil
+    end
+  end
 
   # What a forced compile does not trace has nothing to trace: it is stored
   # with no events, and does not force again.
@@ -222,11 +259,17 @@ defmodule Giulia.Compiled.Records do
       dir
       |> read_terms("*.trace")
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Map.new(fn {file, events} -> {file, events |> Enum.concat() |> Enum.uniq()} end)
+      |> Map.new(fn {file, traces} -> {file, join(traces)} end)
 
     traces = %{events: events, compile_paths: dir |> read_terms("*.paths") |> Map.new()}
     File.rm_rf!(dir)
     traces
+  end
+
+  defp join(traces) do
+    for key <- [:events, :templates, :resources],
+        into: %{},
+        do: {key, traces |> Enum.flat_map(& &1[key]) |> Enum.uniq()}
   end
 
   defp read_terms(dir, pattern) do
@@ -254,13 +297,15 @@ defmodule Giulia.Compiled.Records do
 
     files =
       Map.new(hashes, fn {source, sha} ->
-        events = Map.get(traces.events, source) || get_in(previous.files, [source, :events]) || []
-        {source, %{sha: sha, events: events, modules: Map.get(modules, source, [])}}
+        record =
+          traced(traces.events[source], project_path) || previous.files[source] || @untraced
+
+        {source, Map.merge(record, %{sha: sha, modules: Map.get(modules, source, [])})}
       end)
 
     moduleless = moduleless(project_path, hashes, previous, traces)
 
-    write(build_path, %{
+    records = %{
       version: @version,
       compiled_at: DateTime.utc_now(),
       lock: lock_hash(project_path),
@@ -269,7 +314,30 @@ defmodule Giulia.Compiled.Records do
       moduleless: moduleless,
       apps: apps(project_path, previous, traces),
       unreadable: unreadable
-    })
+    }
+
+    write(build_path, Map.put(records, :template_files, template_files(records)))
+  end
+
+  # The files are hashed when the source is compiled and not at a later compile
+  # that left it alone: Mix does not know of a template that is not declared as
+  # an external resource. The daemon's copy of the dependencies is outside the
+  # project and does not change without mix.lock.
+  defp traced(nil, _project_path), do: nil
+
+  defp traced(trace, project_path) do
+    root = Path.expand(project_path) <> "/"
+
+    resources =
+      for file <- trace.resources, String.starts_with?(file, root), into: %{} do
+        case file_hash(file) do
+          {:ok, sha} -> {file, sha}
+          {:error, _reason} -> {file, nil}
+        end
+      end
+
+    templates = Enum.filter(trace.templates, &is_map_key(resources, elem(&1, 2)))
+    %{events: trace.events, templates: templates, resources: resources}
   end
 
   # An unchanged one is not compiled again, so not traced: its record is kept.
@@ -283,11 +351,11 @@ defmodule Giulia.Compiled.Records do
           do: {file, record}
 
     traced =
-      for {file, events} <- traces.events,
+      for {file, trace} <- traces.events,
           String.starts_with?(file, root),
           {:ok, sha} <- [file_hash(file)],
           into: %{},
-          do: {file, %{sha: sha, events: events}}
+          do: {file, Map.put(traced(trace, project_path), :sha, sha)}
 
     kept |> Map.merge(traced) |> Map.drop(Map.keys(hashes))
   end

@@ -6,6 +6,18 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — places and freshness in `used_by` (build 315)
+
+`used_by` gives a line only when it contains the reference or what brings it in, else
+`null` with `note: "generated code"`. Before, code from macros and templates could have
+line 0, the `defmodule` line, or a line after the end of the file. References inside a
+template that the compiler names have its file and line in `templates`. An edited, new
+or deleted template and an edited `@external_resource` file are now in `stale_files`,
+and nothing found is then `unknown`. A module that refers to a package only by a struct
+in a type is now reported. `lines` is `null`, no longer empty, for a behaviour that is
+an Erlang module. The records are version 4: the next scan compiles each project in
+full once.
+
 ### Added — known vulnerabilities at a glance (build 314)
 
 The architect brief has `vulnerabilities`, the dependency audit in one line, and the

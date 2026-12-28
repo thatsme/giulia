@@ -84,6 +84,18 @@ defmodule Giulia.Advisories.UsageTest do
     end
     """)
 
+    write(dir, "lib/templates/page.eex", "a\n<%= MoxLike.run(1) %>\n")
+    write(dir, "lib/words.txt", "word\n")
+
+    write(dir, "lib/page.ex", """
+    defmodule Audited.Page do
+      require EEx
+      @external_resource Path.join(__DIR__, "words.txt")
+      @external_resource Path.join(__DIR__, "templates/page.eex")
+      EEx.function_from_file(:def, :page, Path.join(__DIR__, "templates/page.eex"), [])
+    end
+    """)
+
     write(dir, "lib/plain.ex", "defmodule Audited.Plain do\nend\n")
     # Compiled, and leaves no module.
     write(dir, "lib/comment.ex", "# nothing\n")
@@ -169,25 +181,44 @@ defmodule Giulia.Advisories.UsageTest do
   test "a reference belongs to the package that has the module, not to a prefix", %{dir: dir} do
     used = used_by(dir)
     assert %{status: "references_found", stale_files: []} = used["plug"]
-    assert used["plug"].modules == [%{module: "Audited.Web", file: "lib/web.ex", lines: [2, 4]}]
+
+    assert used["plug"].modules == [
+             %{module: "Audited.Web", file: "lib/web.ex", lines: [2, 4], note: nil, templates: []}
+           ]
 
     assert used["plug_cowboy"].modules ==
-             [%{module: "Audited.Server", file: "lib/server.ex", lines: [2]}]
+             [
+               %{
+                 module: "Audited.Server",
+                 file: "lib/server.ex",
+                 lines: [2],
+                 note: nil,
+                 templates: []
+               }
+             ]
   end
 
   test "a behaviour that is an Erlang module is a reference", %{dir: dir} do
     assert %{status: "references_found", modules: [found]} = used_by(dir)["gen_cycle"]
-    assert found == %{module: "Audited.Cycle", file: "lib/cycle.ex", lines: []}
+
+    assert found == %{
+             module: "Audited.Cycle",
+             file: "lib/cycle.ex",
+             lines: nil,
+             note: "behaviour",
+             templates: []
+           }
   end
 
   test "a file without a module has references too, also when it did not change", %{dir: dir} do
-    found = %{module: nil, file: "lib/setup.ex", lines: [1]}
-    assert %{modules: [^found]} = used_by(dir)["mox_like"]
+    found = %{module: nil, file: "lib/setup.ex", lines: [1], note: nil, templates: []}
+    assert found in used_by(dir)["mox_like"].modules
 
     on_exit(fn -> assert scan(dir) == "ok" end)
     change(dir, "lib/plain.ex", "defmodule Audited.Plain do\n  def f, do: 1\nend\n")
     assert scan(dir) == "ok"
-    assert %{modules: [^found], stale_files: []} = used_by(dir)["mox_like"]
+    assert %{modules: modules, stale_files: []} = used_by(dir)["mox_like"]
+    assert found in modules
   end
 
   test "a package named only in the configuration is direct, without a reference", %{dir: dir} do
@@ -209,6 +240,48 @@ defmodule Giulia.Advisories.UsageTest do
 
     assert %{status: "unknown", reason: "stale_files", stale_files: ^stale} =
              used_by(dir)["unused"]
+  end
+
+  # Protects: a template is code of the project, so an audit made after an edit
+  # does not answer from the compile before it.
+  test "an edited, new or deleted template is stale at once", %{dir: dir} do
+    # Runs last, when the template is as it was.
+    on_exit(fn -> scan(dir) end)
+    template = "lib/templates/page.eex"
+    used = used_by(dir)
+    assert %{status: "no_static_reference_found", stale_files: []} = used["unused"]
+    assert [page] = Enum.filter(used["mox_like"].modules, &(&1.file == "lib/page.ex"))
+    assert page.lines == [5]
+    assert page.templates == [%{file: template, line: 2}]
+
+    change(dir, template, "<%= Unused.run(1) %>\n")
+    stale = [%{file: template, reason: "changed"}]
+    used = used_by(dir)
+    assert %{status: "unknown", reason: "stale_files", stale_files: ^stale} = used["unused"]
+    refute Enum.any?(used["mox_like"].modules, &(&1.file == "lib/page.ex"))
+
+    change(dir, template, nil)
+    assert %{status: "unknown", stale_files: [%{reason: "deleted"}]} = used_by(dir)["unused"]
+
+    change(dir, template, "<%= Unused.run(1) %>\n")
+    assert scan(dir) == "ok"
+
+    assert %{status: "references_found", modules: [page], stale_files: []} =
+             used_by(dir)["unused"]
+
+    assert page.templates == [%{file: template, line: 1}]
+  end
+
+  test "a template added beside the compiled ones is new", %{dir: dir} do
+    change(dir, "lib/templates/more.eex", "<%= Unused.run(1) %>\n")
+    stale = [%{file: "lib/templates/more.eex", reason: "new"}]
+    assert %{status: "unknown", stale_files: ^stale} = used_by(dir)["unused"]
+  end
+
+  test "another file that a module declares as its resource is stale when edited", %{dir: dir} do
+    change(dir, "lib/words.txt", "other\n")
+    stale = [%{file: "lib/words.txt", reason: "changed"}]
+    assert %{status: "unknown", stale_files: ^stale} = used_by(dir)["unused"]
   end
 
   test "another mix.exs may compile other paths", %{dir: dir} do

@@ -47,7 +47,15 @@ defmodule Giulia.Advisories.Usage do
           status: String.t(),
           reason: String.t() | nil,
           detail: String.t() | nil,
-          modules: [%{module: String.t() | nil, file: String.t(), lines: [pos_integer()]}],
+          modules: [
+            %{
+              module: String.t() | nil,
+              file: String.t(),
+              lines: [pos_integer()] | nil,
+              note: String.t() | nil,
+              templates: [%{file: String.t(), line: pos_integer()}]
+            }
+          ],
           stale_files: [stale_file()]
         }
 
@@ -62,24 +70,27 @@ defmodule Giulia.Advisories.Usage do
          :ok <- same_lock(records, project_path) do
       {new, outside} = unrecorded(records, project_path)
       stale = stale_files(records, new, project_path)
-      stale_names = MapSet.new(stale, & &1.file)
-
-      files =
-        for {file, record} <- sources(records),
-            name = Path.relative_to(file, project_path),
-            name not in stale_names,
-            into: %{},
-            do: {name, references(record)}
 
       {:ok,
        %{
-         files: files,
+         files: unchanged(records, stale, project_path),
          stale_files: stale,
          outside: outside,
          failure: failure,
          build_path: build_path
        }}
     end
+  end
+
+  # A source file is left out with the template or resource it was compiled with.
+  defp unchanged(records, stale, project_path) do
+    stale = MapSet.new(stale, & &1.file)
+    name = &Path.relative_to(&1, project_path)
+
+    for {file, record} <- sources(records),
+        not Enum.any?([file | Map.keys(record.resources)], &(name.(&1) in stale)),
+        into: %{},
+        do: {name.(file), references(record, project_path)}
   end
 
   @doc "The modules that refer to the package locked as `app` in the file `lock`."
@@ -132,30 +143,57 @@ defmodule Giulia.Advisories.Usage do
 
   defp sources(records), do: Map.merge(records.files, records.moduleless)
 
-  # The tracer sees no reference in `@behaviour :erlang_module`: the behaviours
-  # come from the compiled modules.
-  defp references(record) do
+  # As {target, module that refers to it, place}. The tracer sees no reference in
+  # `@behaviour :erlang_module`: the behaviours come from the compiled modules.
+  defp references(record, project_path) do
     traced =
       for {_kind, target, _name, _arity, caller, _function, line} <- record.events,
-          do: {target, caller && inspect(caller), line}
+          do: {target, name(caller), line || :generated}
 
     behaviours =
       for %{module: module, behaviours: behaviours} <- Map.get(record, :modules, []),
           behaviour <- behaviours,
-          do: {behaviour, module, nil}
+          do: {behaviour, module, :behaviour}
 
-    traced ++ behaviours
+    traced ++ in_templates(record, project_path) ++ behaviours
   end
 
+  defp in_templates(record, project_path) do
+    for {target, caller, file, line} <- record.templates,
+        do: {target, name(caller), %{file: Path.relative_to(file, project_path), line: line}}
+  end
+
+  defp name(nil), do: nil
+  defp name(module), do: inspect(module)
+
   defp users(files, modules) do
-    for {file, references} <- files, {target, user, line} <- references, target in modules do
-      {{file, user}, line}
+    for {file, references} <- files, {target, user, place} <- references, target in modules do
+      {{file, user}, place}
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.map(fn {{file, user}, lines} ->
-      %{module: user, file: file, lines: lines |> Enum.filter(& &1) |> Enum.uniq() |> Enum.sort()}
-    end)
+    |> Enum.map(fn {{file, user}, places} -> user(file, user, places) end)
     |> Enum.sort_by(&{&1.file, &1.module})
+  end
+
+  defp user(file, module, places) do
+    places = places |> Enum.uniq() |> Enum.sort()
+    lines = Enum.filter(places, &is_integer/1)
+
+    %{
+      module: module,
+      file: file,
+      lines: if(lines == [], do: nil, else: lines),
+      note: note(places, lines),
+      templates: Enum.filter(places, &is_map/1)
+    }
+  end
+
+  defp note(places, lines) do
+    cond do
+      :generated in places -> "generated code"
+      lines == [] -> "behaviour"
+      true -> nil
+    end
   end
 
   # The atoms this creates are the names of modules that the compile loaded, of
@@ -215,8 +253,8 @@ defmodule Giulia.Advisories.Usage do
   defp stale_files(records, new, project_path) do
     recorded =
       records
-      |> sources()
-      |> Task.async_stream(fn {file, %{sha: sha}} -> {file, reason(file, sha)} end,
+      |> compiled_files()
+      |> Task.async_stream(fn {file, sha} -> {file, reason(file, sha)} end,
         max_concurrency: @readers,
         timeout: :infinity
       )
@@ -225,11 +263,24 @@ defmodule Giulia.Advisories.Usage do
         {:ok, stale} -> [stale]
       end)
 
-    (recorded ++ mix_files(records) ++ new)
+    (recorded ++ mix_files(records) ++ new_templates(records) ++ new)
     |> Enum.map(fn {file, reason} ->
       %{file: Path.relative_to(file, project_path), reason: reason}
     end)
     |> Enum.sort_by(& &1.file)
+  end
+
+  # Each source file, and what it was compiled with.
+  defp compiled_files(records) do
+    for {file, record} <- sources(records),
+        entry <- [{file, record.sha} | Map.to_list(record.resources)],
+        uniq: true,
+        do: entry
+  end
+
+  # A template beside the compiled ones may be one that the next compile adds.
+  defp new_templates(records) do
+    for file <- Records.template_files(records) -- records.template_files, do: {file, "new"}
   end
 
   # Another mix.exs can compile other paths.
@@ -289,7 +340,9 @@ defmodule Giulia.Advisories.Usage do
   defp reason(file, sha) do
     case Records.file_hash(file) do
       {:ok, ^sha} -> nil
+      {:ok, _new} when sha == nil -> "new"
       {:ok, _other} -> "changed"
+      {:error, _} when sha == nil -> nil
       {:error, _} -> "deleted"
     end
   end

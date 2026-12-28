@@ -155,6 +155,220 @@ defmodule Giulia.Compiled.RecordsTest do
     assert Enum.sort(lines) == [length: 4, map: 2, trim: 2]
   end
 
+  # A line of the macro's file that the using file also has looks right, so a
+  # check that the line exists does not see it.
+  test "the line of a kept macro is not taken for the same line of the using file", ctx do
+    write(ctx.project, "lib/kept.ex", """
+    defmodule Shop.Kept do
+      defmacro __using__(_opts) do
+        quote location: :keep do
+          def tidy(text), do: String.trim(text)
+        end
+      end
+    end
+    """)
+
+    write(ctx.project, "lib/user.ex", """
+    defmodule Shop.User do
+      use Shop.Kept
+
+      def four, do: :nothing_of_string
+      def own(text), do: String.length(text)
+    end
+    """)
+
+    assert {_output, 0} = compile(ctx)
+    {_path, record} = Enum.find(records!(ctx).files, fn {path, _} -> path =~ "user.ex" end)
+
+    lines = for {_, String, f, _, _, _, line} <- record.events, f, do: {f, line}
+    assert Enum.sort(lines) == [length: 5, trim: 2]
+  end
+
+  # The compiler expands types in another process than the module.
+  test "a struct in a type is a reference, at its line", ctx do
+    write(ctx.project, "lib/typed.ex", """
+    defmodule Shop.Typed do
+      @type t :: %{
+              where: %URI{}
+            }
+    end
+    """)
+
+    assert {_output, 0} = compile(ctx)
+    [record] = for {file, record} <- records!(ctx).files, file =~ "typed", do: record
+    references = for {kind, URI, _, _, caller, _, line} <- record.events, do: {kind, caller, line}
+    assert {:alias_reference, Shop.Typed, 3} in references
+  end
+
+  describe "a line that is not one of the compiled file" do
+    defp lines(ctx, file) do
+      {_path, record} = Enum.find(records!(ctx).files, fn {path, _} -> path =~ file end)
+      Enum.sort(for {_, String, f, _, _, _, line} <- record.events, f, do: {f, line})
+    end
+
+    test "is not given as 0", ctx do
+      write(ctx.project, "lib/zero.ex", """
+      defmodule Shop.Zero do
+        defmacro shout(text), do: quote(line: 0, do: String.upcase(unquote(text)))
+      end
+      """)
+
+      write(ctx.project, "lib/user.ex", """
+      defmodule Shop.User do
+        require Shop.Zero
+        def own(text), do: String.length(text)
+        def loud(text), do: Shop.Zero.shout(text)
+      end
+      """)
+
+      assert {_output, 0} = compile(ctx)
+      assert lines(ctx, "user.ex") == [length: 3, upcase: nil]
+    end
+
+    test "is not that of a function or module when nothing there brings the code in", ctx do
+      write(ctx.project, "lib/kept.ex", """
+      defmodule Shop.Kept do
+        defmacro __using__(_), do: quote(do: @before_compile(Shop.Kept))
+
+        defmacro __before_compile__(_env) do
+          quote location: :keep do
+            def tidy(text), do: String.trim(text)
+          end
+        end
+      end
+      """)
+
+      write(ctx.project, "lib/user.ex", """
+      defmodule Shop.User do
+        use Shop.Kept
+        def own(text), do: String.length(text)
+        def other, do: 1
+        def last, do: 2
+      end
+      """)
+
+      assert {_output, 0} = compile(ctx)
+      assert lines(ctx, "user.ex") == [length: 3, trim: nil]
+    end
+
+    # The first definition of `tidy/1` is the `use`'s, and is replaced.
+    test "is that of the use for a function that the file defines again", ctx do
+      write(ctx.project, "lib/kept.ex", """
+      defmodule Shop.Kept do
+        defmacro __using__(_) do
+          quote do
+            def tidy(text), do: String.trim(text)
+            defoverridable tidy: 1
+          end
+        end
+      end
+      """)
+
+      write(ctx.project, "lib/user.ex", """
+      defmodule Shop.User do
+        use Shop.Kept
+
+        def tidy(text), do: String.length(text)
+      end
+      """)
+
+      assert {_output, 0} = compile(ctx)
+      assert lines(ctx, "user.ex") == [length: 4, trim: 2]
+    end
+
+    # The hook is called for each function, at the function's line.
+    test "is not that of a definition for its @on_definition hook", ctx do
+      write(ctx.project, "lib/hook.ex", """
+      defmodule Shop.Hook do
+        def __on_definition__(_env, _kind, _name, _args, _guards, _body), do: :ok
+      end
+      """)
+
+      write(ctx.project, "lib/user.ex", """
+      defmodule Shop.User do
+        @on_definition Shop.Hook
+        def own(text), do: String.length(text)
+      end
+      """)
+
+      assert {_output, 0} = compile(ctx)
+      [record] = for {file, record} <- records!(ctx).files, file =~ "user", do: record
+      hooks = for {_, Shop.Hook, :__on_definition__, _, _, _, line} <- record.events, do: line
+      assert hooks == [nil]
+    end
+
+    # The template is longer than the file that uses it, and some of its lines
+    # are also lines of that file.
+    test "in a template without a file name is that of the use", ctx do
+      write(ctx.project, "lib/page.eex", """
+      <%= String.trim("a") %>
+      <%= String.trim("b") %>
+      <%= String.trim("c") %>
+      <%= String.trim("d") %>
+      <%= String.trim("e") %>
+      <%= String.trim("f") %>
+      <%= String.upcase("g") %>
+      """)
+
+      template(ctx, "quote do\n      def render, do: unquote(code)\n    end")
+      assert lines(ctx, "user.ex") == [length: 4, trim: 2, upcase: 2]
+      assert [%{templates: []}] = for({file, r} <- records!(ctx).files, file =~ "user", do: r)
+    end
+
+    test "in a template that the compiler names is that of the use, beside the template's", ctx do
+      write(ctx.project, "lib/page.eex", "a\nb\nc\n<%= String.trim(\"d\") %>\n")
+
+      template(ctx, """
+      quote do
+            @file unquote(path)
+            def render, do: unquote(code)
+          end
+      """)
+
+      assert lines(ctx, "user.ex") == [length: 4, trim: 2]
+      page = Path.join(ctx.project, "lib/page.eex")
+      assert [record] = for({file, r} <- records!(ctx).files, file =~ "user", do: r)
+      assert {String, Shop.User, page, 4} in record.templates
+      assert Map.keys(record.resources) == [page]
+
+      # The template is not declared, so Mix alone would not compile again.
+      write(ctx.project, "lib/page.eex", "a\nb\n<%= String.upcase(\"d\") %>\n")
+      assert {_output, 0} = compile(ctx)
+      assert lines(ctx, "user.ex") == [length: 4, upcase: 2]
+    end
+
+    defp template(ctx, quoted) do
+      write(ctx.project, "lib/templates.ex", """
+      defmodule Shop.Templates do
+        defmacro __using__(_opts) do
+          path = Path.join(__DIR__, "page.eex")
+          code = path |> File.read!() |> EEx.compile_string(line: 1)
+          _ = {path, code}
+          #{quoted}
+        end
+      end
+      """)
+
+      write(ctx.project, "lib/user.ex", """
+      defmodule Shop.User do
+        use Shop.Templates
+
+        def own(text), do: String.length(text)
+      end
+      """)
+
+      write(ctx.project, "mix.exs", """
+      defmodule Shop.MixProject do
+        use Mix.Project
+        def project, do: [app: :shop, version: "0.1.0"]
+        def application, do: [extra_applications: [:eex]]
+      end
+      """)
+
+      assert {_output, 0} = compile(ctx)
+    end
+  end
+
   test "records after single-file changes equal those of one full compile", ctx do
     write(ctx.project, "lib/a.ex", "defmodule Shop.A do\n  def a, do: Shop.B.b()\nend\n")
     write(ctx.project, "lib/b.ex", "defmodule Shop.B do\n  def b, do: 1\nend\n")
