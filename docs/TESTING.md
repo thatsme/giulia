@@ -64,24 +64,17 @@ container path is not rewritten.
 
 ## Verifying changes don't break tests
 
-Always follow this workflow when making code changes:
+1. **During a change**: only the test files that the change affects.
+2. **Comparisons with other tools** (`:xref`, `mix hex.audit`) come before the full
+   suite, because their results can still change the code.
+3. **Full suite once**, last, just before the push. It ends with 0 failures.
+4. **A small fix after a clean full run** needs only its affected tests, unless it
+   changes shared code: the compile tracer, the graph builder, the stores or the
+   supervision tree. Then the full suite runs again.
 
-1. **Baseline first**: `git stash`, run the full test suite, record the exact failures by name
-2. **Restore and test**: `git stash pop`, run the full test suite again
-3. **Compare test by test**: the same failures before and after = zero regressions
-4. **Never assume**: a failure is pre-existing only if the baseline shows it
-
-```bash
-# Step 1: Baseline
-git stash
-docker compose -f docker-compose.test.yml run --rm giulia-test 2>&1 | tail -5
-
-# Step 2: After changes
-git stash pop
-docker compose -f docker-compose.test.yml run --rm giulia-test 2>&1 | tail -5
-
-# Step 3: Compare (same failing tests, same counts)
-```
+A failing test counts as older than the change only if it also fails without the
+change. That takes a run of that one test on the previous commit, not of the full
+suite.
 
 ## Why Tests Only Work in Docker
 
@@ -145,8 +138,8 @@ The last line of a full run gives the current totals, for example:
 ```
 
 Test files: `find test -name "*_test.exs" | wc -l`. A full run is expected to
-end with 0 failures; any failure is a regression until the baseline procedure
-above shows otherwise.
+end with 0 failures; any failure is a regression until the same test is seen to
+fail on the previous commit.
 
 ## Call Graph Against the Compiled Code
 
