@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 315 · v0.5.0 · 2026-12-28
+> **Document version**: Build 316 · v0.5.0 · 2026-12-29
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -1648,6 +1648,7 @@ returning after a few releases.
 | Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
 | Build 314 (unreleased after v0.5.0) | 2026-12-28 | Known vulnerabilities in one line (`Advisories.summary/3`): in the architect brief and, for each project the worker knows, on the projects page (Section 6) |
 | Build 315 (unreleased after v0.5.0) | 2026-12-28 | Call records version 4: lines only where they hold what brings the reference in, places in templates, hashes of templates and external resources, structs in types (Section 6) |
+| Build 316 (unreleased after v0.5.0) | 2026-12-29 | Call records version 5: a line names a reference only by a whole word, and never where a module starts (Section 6) |
 | Build 313 (unreleased after v0.5.0) | 2026-12-28 | Call records version 3: a reference from a `quote location: :keep` has the line of the file being compiled, not of the file with the macro (Section 6) |
 | Build 312 (unreleased after v0.5.0) | 2026-12-28 | `used_by` and `required_by` for each advisory found; call records version 2 hold the hash of `mix.lock` (Section 6). |
 | Build 298 (unreleased after v0.4.0) | 2026-12-24 | Pass 13: the `body_reader:` option of a plug gets an edge (`:body_reader`) to the function it names; dead-code detection reads it. |

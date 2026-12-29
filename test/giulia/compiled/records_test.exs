@@ -251,6 +251,40 @@ defmodule Giulia.Compiled.RecordsTest do
       assert lines(ctx, "user.ex") == [length: 3, trim: nil]
     end
 
+    # `String` is a part of the first module's name and the last word of the second's.
+    test "is not that of a module whose name has the reference's", ctx do
+      write(ctx.project, "lib/kept.ex", """
+      defmodule Shop.Kept do
+        defmacro __using__(_), do: quote(do: @before_compile(Shop.Kept))
+        defmacro __before_compile__(_env), do: quote(do: _ = {String, String.Chars})
+      end
+      """)
+
+      for name <- ["Strings", "String"] do
+        write(ctx.project, "lib/#{Macro.underscore(name)}.ex", """
+        defmodule Shop.#{name} do
+          use Shop.Kept
+        end
+        """)
+      end
+
+      write(ctx.project, "lib/named.ex", """
+      defimpl String.Chars, for: Shop.Kept do
+        def to_string(_kept), do: "kept"
+      end
+      """)
+
+      assert {_output, 0} = compile(ctx)
+      assert references(ctx, "/strings.ex", String) == [nil]
+      assert references(ctx, "/string.ex", String) == [nil]
+      assert 1 in references(ctx, "/named.ex", String.Chars)
+    end
+
+    defp references(ctx, file, module) do
+      {_path, record} = Enum.find(records!(ctx).files, fn {path, _} -> path =~ file end)
+      for {:alias_reference, ^module, _, _, _, _, line} <- record.events, uniq: true, do: line
+    end
+
     # The first definition of `tidy/1` is the `use`'s, and is replaced.
     test "is that of the use for a function that the file defines again", ctx do
       write(ctx.project, "lib/kept.ex", """

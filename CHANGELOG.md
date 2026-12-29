@@ -6,6 +6,13 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — `defmodule` lines in `used_by` (build 316)
+
+A line was taken to name a reference when it had the name as a part of another word:
+`defmodule MyApp.Routers.Users do` was given for `Plug.Router`. The name must now be a
+whole word, and the line where a module starts is never given. The records are version
+5: the next scan compiles each project in full once.
+
 ### Fixed — places and freshness in `used_by` (build 315)
 
 `used_by` gives a line only when it contains the reference or what brings it in, else

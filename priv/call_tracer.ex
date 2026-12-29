@@ -21,8 +21,9 @@ defmodule GiuliaCallTracer do
       of the call, which the compiler keeps with the definition; always the
       latter when one of the function's lines is after the end of the file;
     * never one that brings nothing in: the start of a module
-      (`@before_compile`), a function head with only variables, a definition
-      for its `@on_definition` hook, a lone `end`;
+      (`@before_compile`) or a comment, also when it has the name; a function
+      head with only variables; a definition for its `@on_definition` hook; a
+      lone `end`;
     * never one of another file.
 
   Beside the events it writes the files a module is made of: its
@@ -191,16 +192,18 @@ defmodule GiuliaCallTracer do
   defp own_line(line, begins, state) do
     text = text(line, state)
     before? = begins != [] and line < Enum.min(begins) and not (text =~ ~r/^\s*use\b/)
-    if before? or nothing_there?(text), do: nil, else: line
+    if before? or text =~ ~r/^\s*defimpl\b/ or nothing_there?(text), do: nil, else: line
   end
 
   # The start of a module, the head of a function with only variables, a
   # comment, or a line without a word but `end`.
   defp nothing_there?(text) do
-    text =~ ~r/^\s*(def(module|impl|protocol)\b|#)/ or
+    module_or_comment?(text) or
       text =~ ~r/^\s*def(p|macrop?)?\s+\w+[?!]?(\([\w\s,]*\))?(\s+do)?\s*$/ or
       text =~ ~r/^\W*(end\b\W*)*$/
   end
+
+  defp module_or_comment?(text), do: text =~ ~r/^\s*(def(module|protocol)\b.*\bdo\s*(#.*)?$|#)/
 
   defp call_line(line, begins, state) do
     before = Enum.filter(begins, &(&1 <= line and line <= tuple_size(state.lines)))
@@ -218,10 +221,21 @@ defmodule GiuliaCallTracer do
   defp text(line, %{lines: lines}) when line in 1..tuple_size(lines)//1, do: elem(lines, line - 1)
   defp text(_line, _state), do: ""
 
+  # The line has the name as a whole word (`Router` is not in `Routers`), and not
+  # as the name of what the line defines.
   defp names?(text, module, nil),
-    do: String.contains?(text, module |> inspect() |> String.split(".") |> List.last())
+    do: word?(text, module |> inspect() |> String.split(".") |> List.last())
 
-  defp names?(text, _module, name), do: String.contains?(text, to_string(name))
+  defp names?(text, _module, name), do: word?(text, to_string(name))
+
+  defp word?(text, name) do
+    before = if name =~ ~r/^\w/, do: "(?<!\\w)", else: ""
+    behind = if name =~ ~r/\w$/, do: "(?![\\w?!])", else: ""
+    text = Regex.replace(~r/^(\s*def(p|macrop?)?\s+)\w+[?!]?/, text, "\\1")
+
+    not module_or_comment?(text) and
+      text =~ Regex.compile!(before <> Regex.escape(name) <> behind)
+  end
 
   # The references in files that are not Elixir modules: templates.
   defp in_templates(state) do

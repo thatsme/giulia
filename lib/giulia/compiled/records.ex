@@ -29,7 +29,7 @@ defmodule Giulia.Compiled.Records do
 
   require Logger
 
-  @version 4
+  @version 5
   @folder "call_records"
   @templates [".heex", ".eex", ".leex"]
   @untraced %{events: [], templates: [], resources: %{}}
