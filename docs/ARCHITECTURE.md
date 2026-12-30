@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 316 · v0.5.0 · 2026-12-29
+> **Document version**: Build 317 · v0.5.0 · 2026-12-30
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -923,7 +923,7 @@ coordinator, but the actual logic is split across purpose-built modules:
 The graph is built in 15 sequential passes over the file-keyed AST data
 map. The files are read and parsed once, before the first pass
 (`AST.SourceTree`), and the passes share the trees. Each pass is a pure function that takes a graph and returns a graph;
-all intermediate state lives in the function arguments. Passes 7-11 and 13-15
+all intermediate state lives in the function arguments. Passes 7-11 and 13-16
 synthesize edges for runtime-dispatched call sites that the static AST
 walker cannot resolve directly.
 
@@ -944,6 +944,7 @@ walker cannot resolve directly.
 | 13. Route-body and plug edges | A `Plug.Router` route body (`get "/x" do ... end`) compiles into a generated function that is no vertex, so the router module is the caller of what the body calls or references. Names resolve as in passes 4, 10 and 11. A module is a router through `use Plug.Router`, directly or in the `__using__` of a project module it uses. `plug :name` at module level or in a `pipeline` block, with or without options or a `when` guard, is a call to `name/2` whose caller is the module; `plug Mod`, and in a `Plug.Router` a route or `forward` with `to: Mod`, is a call to `Mod.init/1` and `Mod.call/2` where the source defines them. `pipe_through` with a plug, alone or in a list, is the same call. A mount hook (`on_mount Mod` in a LiveView, `live_session ..., on_mount:` in a router; `Mod`, `{Mod, arg}` or a list) is a call to `Mod.on_mount/4`. `live_dashboard ..., metrics:` with `Mod` or `{Mod, :name}` is a call to `Mod.metrics/0` or `Mod.name/0`. The option `body_reader: {Mod, :name, args}` of a plug is a call to `Mod.name` with the connection and the options before `args`. Dead-code detection takes the targets of plugs, hooks, dashboards and body readers as used | `{:calls, :route_body \| :function_plug \| :module_plug \| :on_mount \| :live_dashboard \| :body_reader}` |
 | 14. Injected-def edges | A `def` in the quote of a project's `__using__` is compiled into each module that uses it and is no vertex there, so the using module is the caller of what the body calls or references. Names of the quote resolve in the scope of the module that defines the macro, local calls in the using module. Functions the using module defines itself are skipped; `__before_compile__` is not read | `{:calls, :injected_def}` |
 | 15. Template-render edges | `render(conn, :name)` in a module named `XController`, piped or not, with or without assigns, is a call from the function that holds it to `XHTML.name/1` and `XJSON.name/1`, the view modules Phoenix derives from the controller's name, where the source defines them. A view set with `put_view`, a template named by a string or a variable, and `.heex` files behind `embed_templates` get no edge. Dead-code detection takes the targets as used | `{:calls, :view_render}` |
+| 16. Test-block edges | `test`, `property`, `setup` and `setup_all` blocks are compiled by ExUnit into functions the source does not define. Each block that calls or references a project function is a vertex named as ExUnit names it, with the label `:test`. Names resolve as in passes 4, 10 and 11; an alias inside a block holds in that block, and modules defined in it are left out. The label keeps blocks out of what is computed from function and module vertices: dead code, coupling, `pre_impact_check`, L3. Imports injected by the `using` of an `ExUnit.CaseTemplate` are not read | `{:calls, :test_block}` |
 
 Pass 12 only ever *adds*. It never re-labels an existing vertex, because
 `Topology.stats/1`, `Topology.blast_radius/3` and `Insights` filter with exact
@@ -1648,6 +1649,7 @@ returning after a few releases.
 | Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
 | Build 314 (unreleased after v0.5.0) | 2026-12-28 | Known vulnerabilities in one line (`Advisories.summary/3`): in the architect brief and, for each project the worker knows, on the projects page (Section 6) |
 | Build 315 (unreleased after v0.5.0) | 2026-12-28 | Call records version 4: lines only where they hold what brings the reference in, places in templates, hashes of templates and external resources, structs in types (Section 6) |
+| Build 317 (unreleased after v0.5.0) | 2026-12-30 | Builder pass 16: test blocks are callers in the graph (Section 8) |
 | Build 316 (unreleased after v0.5.0) | 2026-12-29 | Call records version 5: a line names a reference only by a whole word, and never where a module starts (Section 6) |
 | Build 313 (unreleased after v0.5.0) | 2026-12-28 | Call records version 3: a reference from a `quote location: :keep` has the line of the file being compiled, not of the file with the macro (Section 6) |
 | Build 312 (unreleased after v0.5.0) | 2026-12-28 | `used_by` and `required_by` for each advisory found; call records version 2 hold the hash of `mix.lock` (Section 6). |

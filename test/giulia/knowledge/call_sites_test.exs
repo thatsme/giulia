@@ -98,6 +98,32 @@ defmodule Giulia.Knowledge.CallSitesTest do
              find(@source, ":supervisor.which_children/1").sites
   end
 
+  # A capture names the function, so an answer without it is not complete.
+  test "captures are sites of the captured arity, with no argument" do
+    source = """
+    defmodule Proj.Y do
+      alias Proj.Cart
+      import Proj.Cart, only: [total: 1]
+      def a(l), do: Enum.map(l, &Cart.add/1)
+      def b(l), do: Enum.map(l, &Cart.add(&1))
+      def c(l), do: Enum.map(l, &total/1)
+      def d(l), do: Enum.map(l, &(&1.size / 2))
+    end
+    """
+
+    result = find(source, "Proj.Cart.add/1,Proj.Cart.total")
+
+    assert Enum.map(result.sites, &{&1.line, &1.call, &1.form}) == [
+             {4, "Proj.Cart.add/1", "capture"},
+             {5, "Proj.Cart.add/1", "remote"},
+             {6, "Proj.Cart.total/1", "capture"}
+           ]
+
+    assert "capture: " <> _ = hd(result.sites).argument.reason
+    assert result.unresolved_by_reason["capture"] == 2
+    assert find(source, "Proj.Cart.add/0").total == 0
+  end
+
   test "another argument position, and a position the call does not have" do
     assert [%{argument: %{resolved: true, value: ":connections"}}] =
              find(@source, ":ranch.procs/2", 1).sites

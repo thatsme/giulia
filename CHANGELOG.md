@@ -6,6 +6,15 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — callers in tests, and captures (build 317)
+
+`function_edges` of `GET /api/knowledge/impact` left out calls made in `test`, `property`,
+`setup` and `setup_all` blocks, so a function that only tests call seemed to have no
+caller. Each block is now listed, under the name ExUnit gives it. `call_sites` now finds
+captures (`&Mod.fun/n`, `&fun/n`), with `form: "capture"`; `&Mod.fun/n` was counted as a
+call of `Mod.fun/0`. Dead code, coupling, `pre_impact_check` and the module graph are as
+before. Graphs have more vertices and edges, and take longer to build.
+
 ### Fixed — `defmodule` lines in `used_by` (build 316)
 
 A line was taken to name a reference when it had the name as a part of another word:

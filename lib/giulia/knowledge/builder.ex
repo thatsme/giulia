@@ -221,11 +221,17 @@ defmodule Giulia.Knowledge.Builder do
     #
     # Pass 15: Template-render edges. `render(conn, :show)` in a controller
     # calls show/1 of the view module named after it, `{:calls, :view_render}`.
+    #
+    # Pass 16: Test-block edges. ExUnit compiles `test "x" do ... end` to a
+    # function that the source does not define. It is a vertex with the label
+    # `:test`, not `:function`, and `{:calls, :test_block}` edges: what counts
+    # functions, dead code and coupling does not see it.
     graph
     |> add_supervision_edges(ast_data)
     |> add_plug_edges(ast_data, all_modules, use_injections)
     |> add_injected_def_edges(ast_data, all_modules, use_injections)
     |> add_render_edges(ast_data)
+    |> add_test_block_edges(ast_data, all_modules, use_injections)
   end
 
   # ============================================================================
@@ -2567,4 +2573,86 @@ defmodule Giulia.Knowledge.Builder do
 
     templates
   end
+
+  # ============================================================================
+  # Pass 16: Test-block edges
+  # ============================================================================
+
+  @test_blocks [:test, :property, :setup, :setup_all]
+  @test_line ~r/^\s*(?:test|property|setup|setup_all)[ (]/m
+
+  defp add_test_block_edges(graph, ast_data, all_modules, use_injections) do
+    Enum.reduce(ast_data, graph, fn {path, data}, g ->
+      with {:ok, source} <- SourceTree.source(path, data),
+           true <- source =~ @test_line,
+           {:ok, ast} <- SourceTree.tree(path, data) do
+        ast
+        |> name_test_blocks()
+        |> reduce_with_scope(first_module_name(data), g, &test_visits/3, fn acc, d ->
+          targets = test_targets(d, graph, all_modules, use_injections)
+          add_test_block(acc, "#{d.module}.#{d.name}/#{d.arity}", targets)
+        end)
+      else
+        _ -> g
+      end
+    end)
+  end
+
+  defp add_test_block(graph, _block, []), do: graph
+
+  defp add_test_block(graph, block, targets) do
+    edges = Enum.map(targets, &{block, &1, label: {:calls, :test_block}})
+    graph |> Graph.add_vertex(block, :test) |> Graph.add_edges(edges)
+  end
+
+  defp test_targets(d, graph, all_modules, use_injections) do
+    scope = LexicalScope.with_body_directives(d.scope, d.body)
+    {templates, _unparsed} = template_calls(d.body, d.module, scope, all_modules)
+
+    (Map.keys(templates) ++ body_targets(d, d.module, graph, all_modules, use_injections))
+    |> Enum.uniq()
+    |> Enum.filter(&Graph.has_vertex?(graph, &1))
+  end
+
+  # Each block becomes `{:test, meta, [name, %{body: body}]}` with the name
+  # ExUnit gives its function. The walk does not enter a map, so an alias
+  # inside one block does not reach the next.
+  defp name_test_blocks(ast) do
+    Macro.prewalk(ast, fn
+      {:describe, meta, [name, body]} ->
+        prefix = if text = literal_text(name), do: text <> " ", else: ""
+        {:describe, meta, [name, Macro.prewalk(body, &name_test_block(&1, prefix))]}
+
+      node ->
+        name_test_block(node, "")
+    end)
+  end
+
+  defp name_test_block({kind, meta, [_ | _] = args} = node, prefix) when kind in @test_blocks do
+    body = List.last(args)
+
+    if do_block?(body) do
+      text = if kind in [:test, :property], do: literal_text(hd(args))
+      name = if text, do: "#{kind} #{prefix}#{text}", else: "#{kind} at line #{meta[:line]}"
+      {:test, meta, [name, %{body: without_modules(body)}]}
+    else
+      node
+    end
+  end
+
+  defp name_test_block(node, _prefix), do: node
+
+  # A module defined in a test has its own functions, visited by Pass 4.
+  defp without_modules(body) do
+    Macro.prewalk(body, fn
+      {:defmodule, _, _} -> nil
+      node -> node
+    end)
+  end
+
+  defp literal_text({:__block__, _, [text]}) when is_binary(text), do: text
+  defp literal_text(_name), do: nil
+
+  defp test_visits({:test, _, [name, %{body: body}]}, _scope, true), do: [{name, 1, body}]
+  defp test_visits(_node, _scope, _module_level?), do: []
 end

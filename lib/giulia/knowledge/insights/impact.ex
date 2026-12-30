@@ -168,7 +168,7 @@ defmodule Giulia.Knowledge.Insights.Impact do
 
           orphaned =
             Enum.filter(callees, fn callee ->
-              callers_of_callee = Graph.in_neighbors(graph, callee)
+              callers_of_callee = Enum.reject(Graph.in_neighbors(graph, callee), &test?(graph, &1))
               callers_of_callee == [mfa] or callers_of_callee == []
             end)
 
@@ -251,8 +251,13 @@ defmodule Giulia.Knowledge.Insights.Impact do
     |> Graph.in_edges(mfa)
     |> Enum.filter(&(String.contains?(&1.v1, "/") or match?({:calls, _}, &1.label)))
     |> Enum.map(& &1.v1)
+    |> Enum.reject(&test?(graph, &1))
     |> Enum.uniq()
   end
+
+  # A test block is no function of the source: the risk of a change does not
+  # count it.
+  defp test?(graph, vertex), do: :test in Graph.vertex_labels(graph, vertex)
 
   # A module caller without a file (GenServer) is outside the project, so
   # there is nothing to update in it.

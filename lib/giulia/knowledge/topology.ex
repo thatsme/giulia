@@ -304,8 +304,11 @@ defmodule Giulia.Knowledge.Topology do
     Graph.vertices(graph)
     |> Enum.filter(fn v ->
       is_binary(v) and String.starts_with?(v, module_name <> ".") and
-        own_function?(v, module_name) and
-        Graph.vertex_labels(graph, v) == [:function]
+        case Graph.vertex_labels(graph, v) do
+          [:function] -> own_function?(v, module_name)
+          [:test] -> own_test?(v, module_name)
+          _ -> false
+        end
     end)
     |> Enum.map(fn func_vertex ->
       targets = Graph.out_neighbors(graph, func_vertex)
@@ -313,6 +316,12 @@ defmodule Giulia.Knowledge.Topology do
       {short_name, targets}
     end)
     |> Enum.reject(fn {_name, targets} -> targets == [] end)
+  end
+
+  # A test's name can hold dots and slashes, a module's name no space.
+  defp own_test?(vertex, module_name) do
+    [first | _] = vertex |> String.replace_prefix(module_name <> ".", "") |> String.split(" ")
+    not String.contains?(first, ".")
   end
 
   defp own_function?(vertex, module_name) do
