@@ -113,6 +113,7 @@ defmodule Giulia.MonitorWeb.ProjectsLiveTest do
       assert add(view, "app") =~ "app added"
       eventually(view, String.slice(first, 0, 8))
       eventually(view, "up to date")
+      assert view |> element("#source-app") |> render() =~ "main (default)"
       refute view |> element("#add-form") |> render() =~ "acme/app"
 
       second = GitHubStandIn.commit(hub, "app", %{"lib/b.ex" => "defmodule PageSrc.B do\nend\n"})
@@ -179,6 +180,27 @@ defmodule Giulia.MonitorWeb.ProjectsLiveTest do
       assert File.dir?(path)
     end
 
+    test "a project is paused and resumed", %{conn: conn, hub: hub} do
+      GitHubStandIn.commit(hub, "app", @files)
+      path = Path.join(hub.root, "app")
+      view = open(conn)
+      add(view, "app")
+      eventually(view, "up to date")
+      GitHubStandIn.wait_until(fn -> path in Giulia.Knowledge.Store.list_projects() end)
+
+      pause = element(view, "#source-app button", "Pause")
+      assert render(pause) =~ "data-confirm"
+      render_click(pause)
+      eventually(view, "app paused")
+      GitHubStandIn.wait_until(fn -> has_element?(view, "#source-app button", "Resume") end)
+      refute has_element?(view, "#source-app button", "Update now")
+      refute File.exists?(path)
+
+      view |> element("#source-app button", "Resume") |> render_click()
+      eventually(view, "up to date")
+      assert File.dir?(path)
+    end
+
     test "removal with the files deletes the clone", %{conn: conn, hub: hub} do
       GitHubStandIn.commit(hub, "app", @files)
       path = Path.join(hub.root, "app")
@@ -191,6 +213,64 @@ defmodule Giulia.MonitorWeb.ProjectsLiveTest do
       view |> element("#remove-form") |> render_submit(%{"delete_files" => "true"})
       eventually(view, "No project yet.")
       refute File.exists?(path)
+    end
+
+    defp choose(view, name, text) do
+      view
+      |> file_input("#load-form", :list, [%{name: name, content: text, type: "application/json"}])
+      |> render_upload(name)
+
+      render_async(view, 5_000)
+    end
+
+    # Protects: choosing a file adds nothing until that is confirmed, and the
+    # page names the token to store.
+    test "a file is previewed, then loaded, and the page saves the same list",
+         %{conn: conn, hub: hub} do
+      GitHubStandIn.commit(hub, "app", @files)
+
+      list = [
+        %{name: "app", url: "https://github.com/acme/app.git", branch: nil, credential: nil},
+        %{name: "bad", url: "https://example.org/x", branch: nil, credential: nil},
+        %{name: "own", url: "https://github.com/acme/own.git", branch: "a b&é", credential: nil},
+        %{name: "own", url: "https://github.com/acme/own.git", branch: "x/y", credential: "team"}
+      ]
+
+      view = open(conn)
+      refute has_element?(view, "#save-projects")
+      choose(view, "projects.json", Jason.encode!(%{sources: list}))
+      report = view |> element("#load-report") |> render()
+      assert report =~ ~r/Will be added:\s*app, own/
+      assert report =~ "bad: url must be"
+      assert report =~ ~r/Tokens to store, by these names:\s*team/
+      assert {:ok, []} = Sources.list()
+
+      view |> element("#load-report button", "Load") |> render_click()
+      assert render_async(view, 5_000) =~ ~r/Added:\s*app, own/
+      refute has_element?(view, ~s(button[phx-click="load"]))
+      eventually(view, "The token team is not stored; needed by own")
+      eventually(view, "team (not stored)")
+
+      [_, data] =
+        Regex.run(
+          ~r/href="data:application\/json;charset=utf-8,([^"]*)"/,
+          view |> element("#save-projects") |> render()
+        )
+
+      saved = data |> URI.decode() |> Jason.decode!()
+      assert Enum.map(saved["sources"], & &1["name"]) == ["app", "own"]
+      assert List.last(saved["sources"])["branch"] == "x/y"
+    end
+
+    test "a file that is no saved list is refused, and a preview can be cancelled",
+         %{conn: conn} do
+      view = open(conn)
+      assert choose(view, "a.json", "[{") =~ "a.json: not a JSON file"
+      assert choose(view, "b.json", "[]") =~ "a saved list is a JSON object"
+      choose(view, "c.json", ~s({"sources": []}))
+      refute has_element?(view, ~s(button[phx-click="load"]))
+      view |> element("#load-report button", "Cancel") |> render_click()
+      refute has_element?(view, "#load-report")
     end
 
     test "a list the worker cannot read is reported", %{conn: conn, hub: hub} do

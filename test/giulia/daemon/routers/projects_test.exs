@@ -50,6 +50,10 @@ defmodule Giulia.Daemon.Routers.ProjectsTest do
 
       for {method, path} <- [
             {:get, @base},
+            {:get, @base <> "/save"},
+            {:post, @base <> "/load"},
+            {:post, @base <> "/app/pause"},
+            {:post, @base <> "/app/resume"},
             {:put, @base <> "/app"},
             {:post, @base <> "/app/update"},
             {:delete, @base <> "/app?delete_files=true"}
@@ -100,9 +104,37 @@ defmodule Giulia.Daemon.Routers.ProjectsTest do
       assert {202, _} = request(:post, @base <> "/app/update")
       GitHubStandIn.wait_until(fn -> GitHubStandIn.source("app").state == "failed" end)
 
+      assert {200, %{"source" => paused}} = request(:post, @base <> "/app/pause")
+      assert %{"state" => "paused", "paused" => true} = paused
+      assert {409, _} = request(:post, @base <> "/app/update")
+      assert {202, _} = request(:post, @base <> "/app/resume")
+      assert {404, _} = request(:post, @base <> "/none/pause")
+      GitHubStandIn.wait_until(fn -> GitHubStandIn.source("app").state == "failed" end)
+
       assert {200, %{"files_deleted" => false}} = request(:delete, @base <> "/app")
       assert {404, _} = request(:delete, @base <> "/app")
       assert {404, _} = request(:post, @base <> "/app/update")
+    end
+
+    test "the list is saved, and loaded after a dry run" do
+      list = ~s({"sources": [{"name": "app", "url": "https://github.com/acme/app"}]})
+      assert {200, %{"added" => ["app"]}} = request(:post, @base <> "/load?dry_run=true", list)
+      assert {200, %{"sources" => []}} = request(:get, @base <> "/save")
+      assert {202, %{"added" => ["app"]}} = request(:post, @base <> "/load", list)
+      assert {202, %{"skipped" => ["app"]}} = request(:post, @base <> "/load", list)
+
+      assert {200, %{"sources" => [source]}} = request(:get, @base <> "/save")
+
+      assert source == %{
+               "name" => "app",
+               "url" => "https://github.com/acme/app.git",
+               "branch" => nil,
+               "credential" => nil
+             }
+
+      assert {422, _} = request(:post, @base <> "/load?dry_run=yes", list)
+      assert {422, _} = request(:post, @base <> "/load", "[]")
+      assert {422, _} = request(:post, @base <> "/load")
     end
 
     test "errors have the documented status", %{hub: hub} do
@@ -126,6 +158,8 @@ defmodule Giulia.Daemon.Routers.ProjectsTest do
         assert {403, _} = request(:put, @base <> "/app", @body, headers)
         assert {403, _} = request(:post, @base <> "/app/update", nil, headers)
         assert {403, _} = request(:delete, @base <> "/app", nil, headers)
+        assert {403, _} = request(:post, @base <> "/app/pause", nil, headers)
+        assert {403, _} = request(:post, @base <> "/load", ~s({"sources": []}), headers)
       end
 
       own = [{"host", "localhost:4000"}, {"origin", "http://localhost:4000"}]
@@ -150,7 +184,7 @@ defmodule Giulia.Daemon.Routers.ProjectsTest do
   # worker is not offered to MCP clients.
   test "the routes are in discovery and are not MCP tools" do
     {200, %{"count" => count}} = request(:get, "/api/discovery/skills?category=projects")
-    assert count == 4
+    assert count == 8
     tools = Giulia.MCP.ToolSchema.all_tools()
     refute Enum.any?(tools, &(inspect(&1) =~ "projects_sources"))
   end

@@ -455,7 +455,7 @@ defmodule Giulia.MonitorWeb.PanelComponents do
     </a>
     <span :if={@node.key not in @modules}>{@node.key}</span>
     <span class="muted">{sup_flags(@node, @strategies)}</span>
-    <span :if={@node[:children_unresolved]} class="warn" title="The child list is built at run time">
+    <span :if={@node[:children_unresolved]} class="warn" title="Some children could not be read from the source">
       children not resolved
     </span>
     """

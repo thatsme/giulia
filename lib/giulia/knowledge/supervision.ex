@@ -29,10 +29,19 @@ defmodule Giulia.Knowledge.Supervision do
   Child lists are rarely literal arguments — the common idiom builds tiers in
   separate variables and concatenates them. Resolution is deliberately bounded
   to single-assignment variables, literal lists, `++` chains and `if`/`case`
-  branches, all within the enclosing function. Anything else (function calls,
-  `Enum.*`, config-driven lists) yields `children_unresolved: true` and **no**
-  child edges: a partial child list presented as complete would become a false
-  negative in every downstream check that reasons over this tree.
+  branches, all within the enclosing function, plus `Enum.concat/2`,
+  `[child | list]` and `Enum.map(list, &helper/1)`. Anything else (function
+  calls, comprehensions, config-driven lists) yields `children_unresolved: true`.
+
+  A child spec may be built by a function of the same module, when that function
+  has one clause and is one expression (`worker(Mod, args)`), or takes a spec and
+  returns it changed with `Map.put/3` and the like. `Mod.child_spec(args)` is a
+  child of module `Mod`. Names resolve through the file's aliases.
+
+  An entry of the list that cannot be read also sets `children_unresolved: true`,
+  beside the children that were read: a partial child list presented as complete
+  would become a false negative in every downstream check that reasons over this
+  tree.
 
   ## Union per registered name
 
@@ -43,6 +52,7 @@ defmodule Giulia.Knowledge.Supervision do
   flagged `conditional: true`.
   """
 
+  alias Giulia.AST.LexicalScope
   alias Giulia.AST.SourceTree
 
   # Recursion bound, not a modelling limit: it exists to stop runaway descent on
@@ -198,18 +208,72 @@ defmodule Giulia.Knowledge.Supervision do
     # standard AST keeps those as plain terms.
     with {:ok, source} <- SourceTree.source(path, data),
          {:ok, ast} <- Code.string_to_quoted(source) do
-      call_site_declarations =
-        ast
-        |> function_bodies()
-        |> Enum.flat_map(fn {module, body} -> declarations_in_body(body, module) end)
+      ast = expand_names(ast, LexicalScope.new())
+      functions = function_bodies(ast)
+      helpers = helpers_by_module(functions)
 
-      call_site_declarations ++ init_return_declarations(ast)
+      call_site_declarations =
+        Enum.flat_map(functions, fn {module, _head, body} ->
+          declarations_in_body(body, module, Map.get(helpers, module, %{}))
+        end)
+
+      call_site_declarations ++ init_return_declarations(ast, helpers)
     else
       _ -> []
     end
   end
 
-  # Every `def`/`defp` body in the file, paired with its innermost enclosing
+  # Module names written in full: aliases, `__MODULE__` and the names of nested
+  # modules. A directive holds for the statements after it.
+  defp expand_names({:__block__, meta, statements}, scope) do
+    {statements, _scope} =
+      Enum.map_reduce(statements, scope, fn statement, scope ->
+        if LexicalScope.directive?(statement) do
+          {statement, LexicalScope.apply_directive(statement, scope)}
+        else
+          {expand_names(statement, scope), LexicalScope.alias_nested_module(statement, scope)}
+        end
+      end)
+
+    {:__block__, meta, statements}
+  end
+
+  defp expand_names({:defmodule, meta, [{:__aliases__, _, _} = name, body]}, scope) do
+    full = [scope.module, render_module(name)] |> Enum.reject(&is_nil/1) |> Enum.join(".")
+    {:defmodule, meta, [module_ast(full), expand_names(body, %{scope | module: full})]}
+  end
+
+  defp expand_names({:quote, _meta, _args} = node, _scope), do: node
+
+  defp expand_names({:__MODULE__, _meta, ctx}, %{module: module})
+       when is_atom(ctx) and is_binary(module),
+       do: module_ast(module)
+
+  defp expand_names({:__aliases__, _meta, [first | rest]} = node, scope) do
+    own? = match?({:__MODULE__, _, _}, first)
+
+    if Enum.all?(rest, &is_atom/1) and (own? or is_atom(first)) do
+      first = if own?, do: :__MODULE__, else: first
+      [first | rest] |> Enum.join(".") |> LexicalScope.expand(scope) |> module_ast()
+    else
+      node
+    end
+  end
+
+  defp expand_names({form, meta, args}, scope),
+    do: {expand_names(form, scope), meta, expand_names(args, scope)}
+
+  defp expand_names({left, right}, scope),
+    do: {expand_names(left, scope), expand_names(right, scope)}
+
+  defp expand_names(list, scope) when is_list(list), do: Enum.map(list, &expand_names(&1, scope))
+  defp expand_names(other, _scope), do: other
+
+  # Every segment comes from the parsed source, so its atom exists.
+  defp module_ast(name),
+    do: {:__aliases__, [], name |> String.split(".") |> Enum.map(&String.to_existing_atom/1)}
+
+  # Every `def`/`defp` head and body in the file, with its innermost enclosing
   # module. Binding resolution never crosses one of these boundaries — that is
   # the whole point of the bound.
   #
@@ -226,10 +290,10 @@ defmodule Giulia.Knowledge.Supervision do
           {:defmodule, _meta, [alias_ast | _rest]} = node, {stack, acc} ->
             {node, {[render_module(alias_ast) | stack], acc}}
 
-          {def_kind, _meta, [_head, body_kw]} = node, {stack, acc}
+          {def_kind, _meta, [head, body_kw]} = node, {stack, acc}
           when def_kind in [:def, :defp] and is_list(body_kw) ->
             case Keyword.fetch(body_kw, :do) do
-              {:ok, body} -> {node, {stack, [{List.first(stack), body} | acc]}}
+              {:ok, body} -> {node, {stack, [{List.first(stack), head, body} | acc]}}
               :error -> {node, {stack, acc}}
             end
 
@@ -245,12 +309,42 @@ defmodule Giulia.Knowledge.Supervision do
     bodies
   end
 
+  # The functions a module's child specs may go through, under
+  # `{:function, name, arity}`, beside the variables of a body: one clause, no
+  # choice to make.
+  defp helpers_by_module(functions) do
+    functions
+    |> Enum.group_by(&elem(&1, 0), fn {_module, head, body} -> helper(head, body) end)
+    |> Map.new(fn {module, helpers} ->
+      single =
+        helpers
+        |> Enum.reject(&is_nil/1)
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+        |> Enum.flat_map(fn
+          {key, [helper]} -> [{key, helper}]
+          {_key, _clauses} -> []
+        end)
+
+      {module, Map.new(single)}
+    end)
+  end
+
+  defp helper({:when, _meta, [head | _guards]}, body), do: helper(head, body)
+
+  defp helper({name, _meta, ctx}, body) when is_atom(name) and is_atom(ctx),
+    do: {{:function, name, 0}, {[], body}}
+
+  defp helper({name, _meta, params}, body) when is_atom(name) and is_list(params),
+    do: {{:function, name, length(params)}, {params, body}}
+
+  defp helper(_head, _body), do: nil
+
   # ============================================================================
   # Call-site discovery
   # ============================================================================
 
-  defp declarations_in_body(body, module) do
-    bindings = collect_bindings(body)
+  defp declarations_in_body(body, module, helpers) do
+    bindings = Map.merge(collect_bindings(body), helpers)
 
     {_ast, calls} =
       Macro.prewalk(body, [], fn
@@ -283,7 +377,7 @@ defmodule Giulia.Knowledge.Supervision do
   # module that declares the supervisor behaviour. Only the module's own
   # top-level statements are read for the behaviour and `init/1`; nested
   # modules are visited as modules in their own right.
-  defp init_return_declarations(ast) do
+  defp init_return_declarations(ast, helpers) do
     {_ast, modules} =
       Macro.prewalk(ast, [], fn
         {:defmodule, _meta, [alias_ast, [do: body]]} = node, acc ->
@@ -300,7 +394,7 @@ defmodule Giulia.Knowledge.Supervision do
     |> Enum.flat_map(fn {module, statements} ->
       statements
       |> Enum.flat_map(&init_body/1)
-      |> Enum.flat_map(&declarations_from_init(&1, module))
+      |> Enum.flat_map(&declarations_from_init(&1, module, Map.get(helpers, module, %{})))
     end)
   end
 
@@ -318,8 +412,8 @@ defmodule Giulia.Knowledge.Supervision do
   # Only values `init/1` returns are read — its last expression, through
   # `if`/`case` branches — so an `{:ok, {a, b}}` pattern elsewhere in the
   # body is never mistaken for a supervisor spec.
-  defp declarations_from_init(body, module) do
-    bindings = collect_bindings(body)
+  defp declarations_from_init(body, module, helpers) do
+    bindings = Map.merge(collect_bindings(body), helpers)
 
     body
     |> returned_expressions()
@@ -353,15 +447,7 @@ defmodule Giulia.Knowledge.Supervision do
   defp returned_expressions(expression), do: [expression]
 
   defp init_return_declaration(flags_expr, children_expr, bindings, module) do
-    {specs, unresolved?} = resolve_children(children_expr, bindings)
-
-    children =
-      specs
-      |> Enum.with_index()
-      |> Enum.map(fn {{spec, conditional?}, order} ->
-        child_from_spec(spec, order, conditional?)
-      end)
-      |> Enum.reject(&is_nil/1)
+    {children, unresolved?} = read_children(children_expr, bindings)
 
     %{
       key: module,
@@ -415,17 +501,7 @@ defmodule Giulia.Knowledge.Supervision do
         # Absent children are correct here, not an unresolved list.
         {[], false}
       else
-        {specs, unresolved?} = resolve_children(children_expr, bindings)
-
-        children =
-          specs
-          |> Enum.with_index()
-          |> Enum.map(fn {{spec, conditional?}, order} ->
-            child_from_spec(spec, order, conditional?)
-          end)
-          |> Enum.reject(&is_nil/1)
-
-        {children, unresolved?}
+        read_children(children_expr, bindings)
       end
 
     %{
@@ -494,16 +570,158 @@ defmodule Giulia.Knowledge.Supervision do
 
   defp resolve_expr(other, _bindings, _depth), do: other
 
+  # The children of a list expression. An entry that cannot be read leaves the
+  # list unresolved: the supervisor has a child that is not shown.
+  defp read_children(expr, bindings) do
+    {specs, unresolved?} = resolve_children(expr, bindings)
+
+    children =
+      specs
+      |> Enum.with_index()
+      |> Enum.map(fn {{spec, conditional?}, order} ->
+        spec |> resolve_spec(bindings, 0) |> child_from_spec(order, conditional?)
+      end)
+
+    {Enum.reject(children, &is_nil/1), unresolved? or Enum.any?(children, &is_nil/1)}
+  end
+
+  # A child spec behind a variable, a function of the module or `child_spec`.
+  # What cannot be followed is returned as it is.
+  defp resolve_spec(spec, _bindings, depth) when depth > @max_binding_depth, do: spec
+
+  defp resolve_spec(
+         {{:., _, [{:__aliases__, _, [:Supervisor]}, :child_spec]} = fun, meta,
+          [inner, overrides]},
+         bindings,
+         depth
+       ),
+       do: {fun, meta, [resolve_spec(inner, bindings, depth + 1), overrides]}
+
+  defp resolve_spec({{:., _, [{:__aliases__, _, _} = mod, :child_spec]}, _meta, args}, _, _)
+       when length(args) < 2,
+       do: {mod, List.first(args) || []}
+
+  defp resolve_spec({var, _meta, ctx} = spec, bindings, depth)
+       when is_atom(var) and is_atom(ctx) do
+    case Map.fetch(bindings, var) do
+      {:ok, rhs} -> resolve_spec(rhs, bindings, depth + 1)
+      :error -> spec
+    end
+  end
+
+  defp resolve_spec({name, _meta, args} = spec, bindings, depth)
+       when is_atom(name) and is_list(args) do
+    with {:ok, {params, body}} <- Map.fetch(bindings, {:function, name, length(args)}),
+         {:ok, spec} <- apply_helper(params, body, args) do
+      resolve_spec(spec, bindings, depth + 1)
+    else
+      _ -> spec
+    end
+  end
+
+  defp resolve_spec(spec, _bindings, _depth), do: spec
+
+  # The spec a helper returns: its argument, when it only adds to it, or its one
+  # expression with the arguments in place of the parameters.
+  defp apply_helper(params, body, args) do
+    names = Enum.map(params, &param_name/1)
+
+    cond do
+      match?([name] when is_atom(name) and name != nil, names) and adds_to?(body, hd(names)) and
+          not mentions?(body, :restart) ->
+        {:ok, hd(args)}
+
+      Enum.all?(params, &variable?/1) and not match?({:__block__, _, _}, body) ->
+        values = Map.new(Enum.zip(names, args))
+
+        {:ok,
+         Macro.postwalk(body, fn
+           {var, _, ctx} = node when is_atom(var) and is_atom(ctx) -> Map.get(values, var, node)
+           node -> node
+         end)}
+
+      true ->
+        :error
+    end
+  end
+
+  defp variable?({name, _meta, ctx}), do: is_atom(name) and is_atom(ctx)
+  defp variable?(_param), do: false
+
+  # `spec` or `%{id: id} = spec`.
+  defp param_name({:=, _meta, [left, right]}), do: param_name(right) || param_name(left)
+  defp param_name({name, _meta, ctx}) when is_atom(name) and is_atom(ctx), do: name
+  defp param_name(_param), do: nil
+
+  defp adds_to?({name, _meta, ctx}, name) when is_atom(ctx), do: true
+  defp adds_to?({:%{}, _meta, [{:|, _, [spec, _changes]}]}, name), do: adds_to?(spec, name)
+
+  defp adds_to?({:|>, _meta, [spec, {fun, meta, args}]}, name) when is_list(args),
+    do: adds_to?({fun, meta, [spec | args]}, name)
+
+  defp adds_to?({{:., _, [{:__aliases__, _, [mod]}, fun]}, _meta, [spec | _]}, name)
+       when {mod, fun} in [
+              {:Map, :put},
+              {:Map, :put_new},
+              {:Map, :merge},
+              {:Supervisor, :child_spec}
+            ],
+       do: adds_to?(spec, name)
+
+  defp adds_to?(_body, _name), do: false
+
+  defp mentions?(body, atom) do
+    {_body, found?} = Macro.prewalk(body, false, &{&1, &2 or &1 == atom})
+    found?
+  end
+
   # Resolve a child-list expression into ordered child specs.
-  # `{children, unresolved?}` — unresolved? true means "emit no child edges".
+  # `{children, unresolved?}` — unresolved? true means the list is not complete.
   defp resolve_children(expr, bindings), do: do_resolve_children(expr, bindings, 0)
 
   defp do_resolve_children(_expr, _bindings, depth) when depth > @max_binding_depth,
     do: {[], true}
 
   # Literal list — the base case.
-  defp do_resolve_children(list, _bindings, _depth) when is_list(list) do
-    {Enum.map(list, &{&1, false}), false}
+  defp do_resolve_children(list, bindings, depth) when is_list(list) do
+    case List.last(list) do
+      # `[a, b | rest]`
+      {:|, _meta, [head, tail]} ->
+        {rest, unresolved?} = do_resolve_children(tail, bindings, depth + 1)
+        first = Enum.drop(list, -1) ++ [head]
+        {Enum.map(first, &{&1, false}) ++ rest, unresolved?}
+
+      _ ->
+        {Enum.map(list, &{&1, false}), false}
+    end
+  end
+
+  # `list |> Enum.map(f)`
+  defp do_resolve_children({:|>, _meta, [left, {fun, meta, args}]}, bindings, depth)
+       when is_list(args),
+       do: do_resolve_children({fun, meta, [left | args]}, bindings, depth + 1)
+
+  defp do_resolve_children(
+         {{:., _, [{:__aliases__, _, [:Enum]}, :concat]}, meta, [left, right]},
+         bindings,
+         depth
+       ),
+       do: do_resolve_children({:++, meta, [left, right]}, bindings, depth)
+
+  # `Enum.map(list, &helper/1)`: each entry goes through the helper.
+  defp do_resolve_children(
+         {{:., _, [{:__aliases__, _, [:Enum]}, :map]}, _meta, [list, mapper]},
+         bindings,
+         depth
+       ) do
+    case mapper do
+      {:&, _, [{:/, _, [{name, _, ctx}, 1]}]} when is_atom(name) and is_atom(ctx) ->
+        {specs, unresolved?} = do_resolve_children(list, bindings, depth + 1)
+        {Enum.map(specs, fn {spec, cond?} -> {{name, [], [spec]}, cond?} end), unresolved?}
+
+      _ ->
+        {[], true}
+    end
   end
 
   # `a ++ b` — concatenation of two resolvable lists.

@@ -10,7 +10,9 @@ defmodule Giulia.Projects.SourceRulesTest do
   @url "https://github.com/acme/app"
 
   test "an address is stored in one form, with or without .git" do
-    expected = {:ok, %{name: "app", url: @url <> ".git", branch: nil, credential: nil}}
+    expected =
+      {:ok, %{name: "app", url: @url <> ".git", branch: nil, credential: nil, paused: false}}
+
     assert SourceRules.parse("app", %{"url" => @url}) == expected
     assert SourceRules.parse("app", %{"url" => @url <> ".git"}) == expected
 

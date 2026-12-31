@@ -7,6 +7,8 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
 
   use Phoenix.Component
 
+  alias Giulia.Projects.Sources
+
   @doc "The form that adds a project, with the warnings that belong to it."
   attr(:draft, :map, required: true)
   attr(:credentials, :list, required: true)
@@ -84,7 +86,7 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
             <.link navigate={"/ui?" <> URI.encode_query(%{"project" => s.path})}>{s.name}</.link>
           </td>
           <td><a href={s.url} target="_blank" rel="noreferrer">{repository(s.url)}</a></td>
-          <td>{s.branch || "default"}</td>
+          <td>{branch(s)}</td>
           <td>
             <form id={"credential-" <> s.name} phx-change="credential">
               <input type="hidden" name="name" value={s.name} />
@@ -103,14 +105,28 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
           </td>
           <td>
             <div :if={@removing != s.name} class="row">
-              <button type="button" phx-click="update" phx-value-name={s.name}>Update now</button>
+              <button :if={!s.paused} type="button" phx-click="update" phx-value-name={s.name}>
+                Update now
+              </button>
+              <button
+                :if={!s.paused}
+                type="button"
+                phx-click="pause"
+                phx-value-name={s.name}
+                data-confirm={"Delete the files, the index and the compiled code of #{s.name}? It stays in this list, and Resume clones and scans it again."}
+              >
+                Pause
+              </button>
+              <button :if={s.paused} type="button" phx-click="resume" phx-value-name={s.name}>
+                Resume
+              </button>
               <button type="button" phx-click="ask_remove" phx-value-name={s.name}>Remove</button>
             </div>
             <form :if={@removing == s.name} id="remove-form" phx-submit="remove">
               <p>Stop updating {s.name}?</p>
               <label>
                 <input type="checkbox" name="delete_files" value="true" />
-                also delete its files and its index
+                also delete its files, its index and its compiled code
               </label>
               <div class="row">
                 <button type="submit">Remove</button>
@@ -124,7 +140,65 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
     """
   end
 
-  @doc "The stored tokens by name, and the form that stores one."
+  @doc "Saving the list of projects to a file, and loading one."
+  attr(:sources, :list, required: true)
+  attr(:upload, :any, required: true)
+  attr(:loading, :map, default: nil)
+
+  @spec transfer_panel(map()) :: Phoenix.LiveView.Rendered.t()
+  def transfer_panel(assigns) do
+    ~H"""
+    <section id="panel-transfer" class="panel plain projects">
+      <h2>Save and load projects</h2>
+      <p class="muted">
+        The file holds each project's name, address, branch and token name. It holds no
+        token: after a load, the tokens have to be stored again.
+      </p>
+      <p :if={@sources != []}>
+        <a id="save-projects" href={saved_list(@sources)} download="giulia_projects.json">Save projects</a>
+      </p>
+      <form id="load-form" phx-change="choose_list" class="row">
+        <label>Load projects from a file <.live_file_input upload={@upload} /></label>
+      </form>
+      <p :for={error <- upload_errors(@upload)} class="error">{upload_error(error)}</p>
+      <%= for entry <- @upload.entries, error <- upload_errors(@upload, entry) do %>
+        <p class="error">{entry.client_name}: {upload_error(error)}</p>
+      <% end %>
+      <div :if={@loading} id="load-report">
+        <p class={if @loading.done?, do: "ok"}>
+          {if @loading.done?, do: "Added", else: "Will be added"}: {names(@loading.report.added)}
+        </p>
+        <p :if={@loading.report.skipped != []} class="muted">
+          Already listed, left as they are: {names(@loading.report.skipped)}
+        </p>
+        <p :for={r <- @loading.report.refused} class="error">
+          {r.name || "An entry"}: {r.error}
+        </p>
+        <p :if={@loading.report.missing_tokens != []} class="warn">
+          Tokens to store, by these names: {names(@loading.report.missing_tokens)}
+        </p>
+        <p :if={!@loading.done? and @loading.report.added != []} class="warn">
+          Loading runs the code of these repositories: the worker compiles them.
+        </p>
+        <div class="row">
+          <button
+            :if={!@loading.done? and @loading.report.added != []}
+            type="button"
+            phx-click="load"
+          >
+            Load
+          </button>
+          <button type="button" phx-click="close_load">
+            {if @loading.done?, do: "Close", else: "Cancel"}
+          </button>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  @doc "The stored tokens by name, those missing, and the form that stores one."
+  attr(:sources, :list, required: true)
   attr(:credentials, :list, required: true)
   attr(:field, :integer, required: true)
 
@@ -159,6 +233,9 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
         <button type="submit">Store</button>
         <span class="muted">A name already stored gets the new token.</span>
       </form>
+      <p :for={{name, users} <- missing_tokens(@sources, @credentials)} class="error">
+        The token {name} is not stored; needed by {names(users)}
+      </p>
       <table :if={@credentials != []} class="table">
         <tr>
           <th>Name</th>
@@ -234,6 +311,9 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
       <option :for={c <- @credentials} value={c.name} selected={c.name == @selected}>
         {c.name}
       </option>
+      <option :if={@selected && !stored?(@credentials, @selected)} value={@selected} selected>
+        {@selected} (not stored)
+      </option>
     </select>
     """
   end
@@ -242,9 +322,35 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
   # Text
   # ---------------------------------------------------------------------------
 
+  defp saved_list(sources) do
+    text = sources |> Sources.saved() |> Jason.encode!(pretty: true)
+    "data:application/json;charset=utf-8," <> URI.encode(text, &URI.char_unreserved?/1)
+  end
+
+  defp missing_tokens(sources, credentials) do
+    sources
+    |> Enum.reject(&(&1.credential == nil or stored?(credentials, &1.credential)))
+    |> Enum.group_by(& &1.credential, & &1.name)
+    |> Enum.sort()
+  end
+
+  defp stored?(credentials, name), do: Enum.any?(credentials, &(&1.name == name))
+
+  defp names([]), do: "none"
+  defp names(names), do: Enum.join(names, ", ")
+
+  defp upload_error(:too_large), do: "the file is larger than 1 MB"
+  defp upload_error(:not_accepted), do: "choose a .json file"
+  defp upload_error(:too_many_files), do: "choose one file"
+  defp upload_error(_error), do: "the file could not be read"
+
   defp repository(url),
     do:
       url |> String.replace_prefix("https://github.com/", "") |> String.replace_suffix(".git", "")
+
+  defp branch(%{branch: nil, followed_branch: nil}), do: "default"
+  defp branch(%{branch: nil, followed_branch: name}), do: name <> " (default)"
+  defp branch(%{branch: name}), do: name
 
   defp short(nil), do: "–"
   defp short(commit), do: String.slice(commit, 0, 8)
@@ -257,6 +363,7 @@ defmodule Giulia.MonitorWeb.ProjectsComponents do
   defp state_text(state), do: state
 
   defp state_class("up_to_date"), do: "ok"
+  defp state_class("paused"), do: "muted"
   defp state_class(state) when state in ["failed", "access_refused"], do: "error"
   defp state_class(_state), do: "warn"
 

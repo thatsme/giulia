@@ -123,7 +123,8 @@ defmodule Giulia.Knowledge.Insights.Impact do
              risk_level: risk_level(risk),
              phases: phases,
              warnings: warnings
-           }}
+           }
+           |> with_tests(graph, project_path, mfa)}
         else
           {:error, {:not_found, mfa}}
         end
@@ -184,7 +185,8 @@ defmodule Giulia.Knowledge.Insights.Impact do
              risk_level: risk_level(risk),
              phases: phases,
              warnings: warnings
-           }}
+           }
+           |> with_tests(graph, project_path, mfa)}
         else
           {:error, {:not_found, mfa}}
         end
@@ -253,6 +255,56 @@ defmodule Giulia.Knowledge.Insights.Impact do
     |> Enum.map(& &1.v1)
     |> Enum.reject(&test?(graph, &1))
     |> Enum.uniq()
+  end
+
+  # The test blocks that call `mfa` break with it, so they are listed and get
+  # a phase of their own. They do not count in the risk.
+  defp with_tests(result, graph, project_path, mfa) do
+    tests =
+      graph
+      |> Graph.in_neighbors(mfa)
+      |> Enum.filter(&test?(graph, &1))
+      |> Enum.sort()
+      |> Enum.map(&describe_test(&1, project_path))
+
+    modules = tests |> Enum.map(& &1.module) |> Enum.uniq()
+
+    Map.merge(result, %{
+      test_callers: tests,
+      test_caller_count: length(tests),
+      warnings: result.warnings ++ test_warning(mfa, tests, modules),
+      phases: result.phases ++ test_phase(result.phases, modules),
+      notes: [
+        "Callers are functions, modules and test blocks, each counted once. Calls outside " <>
+          "them (an attribute's value) and in guards are not counted; " <>
+          "GET /api/knowledge/call_sites lists every call."
+      ]
+    })
+  end
+
+  defp test_warning(_mfa, [], _modules), do: []
+
+  defp test_warning(mfa, tests, modules) do
+    ["TESTS: #{length(tests)} test blocks in #{length(modules)} modules call #{mfa}"]
+  end
+
+  defp test_phase(phases, modules) do
+    case modules -- Enum.flat_map(phases, & &1.modules) do
+      [] -> []
+      rest -> [%{phase: length(phases) + 1, description: "Update tests", modules: rest}]
+    end
+  end
+
+  # `Shop.CartTest.test adds v1.2/1`: a test's name can hold dots and slashes,
+  # a module's name no space.
+  defp describe_test(vertex, project_path) do
+    [head | _] = String.split(vertex, " ", parts: 2)
+    module = String.replace(head, ~r/\.[^.]*$/, "")
+
+    name =
+      vertex |> String.replace_prefix(module <> ".", "") |> String.replace(~r"/\d+$", "")
+
+    %{mfa: vertex, module: module, test: name, file: module_file(project_path, module)}
   end
 
   # A test block is no function of the source: the risk of a change does not

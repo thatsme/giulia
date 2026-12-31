@@ -14,7 +14,7 @@ defmodule Giulia.Projects.Git do
 
   ## Tokens
 
-  Only `fetch` is given a token, through the environment of that one process;
+  Only `fetch` and `ls-remote` are given a token, through the environment of that one process;
   `priv/git_askpass.sh` answers Git's question for a password with it, for the
   host of the remote base address only. The token is never in an argument, the
   remote address or the clone's configuration. Git's credential helpers, which
@@ -35,6 +35,7 @@ defmodule Giulia.Projects.Git do
   @type outcome :: {:cloned | :updated | :unchanged, commit :: String.t()}
 
   @mark "giulia.source"
+  @default_branch "giulia.defaultbranch"
   @kill_after_s 10
   @max_message 500
   @traces ~w(GIT_TRACE GIT_TRACE_CURL GIT_TRACE_PACKET GIT_TRACE_SETUP GIT_CURL_VERBOSE
@@ -86,6 +87,18 @@ defmodule Giulia.Projects.Git do
     case git(config, path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) do
       {:ok, commit} -> commit
       {:error, _} -> nil
+    end
+  end
+
+  @doc """
+  The name of the remote's default branch when the clone at `path` was last
+  updated by it, or `nil`.
+  """
+  @spec default_branch(config(), String.t()) :: String.t() | nil
+  def default_branch(config, path) do
+    case git(config, path, ["config", "--local", "--get", @default_branch]) do
+      {:ok, name} when name != "" -> name
+      _ -> nil
     end
   end
 
@@ -154,7 +167,26 @@ defmodule Giulia.Projects.Git do
 
     with {:ok, token} <- token(config, source),
          {:ok, _} <- git(config, path, ["fetch"] ++ options ++ ["--", remote, ref], token),
+         :ok <- keep_default_branch(config, path, source, remote, token),
          do: git(config, path, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"])
+  end
+
+  # `fetch` does not tell which branch HEAD is. A remote whose HEAD is no
+  # branch names none, and an empty name is kept.
+  defp keep_default_branch(_config, _path, %{branch: branch}, _remote, _token) when branch != nil,
+    do: :ok
+
+  defp keep_default_branch(config, path, _source, remote, token) do
+    with {:ok, output} <-
+           git(config, path, ["ls-remote", "--symref", "--", remote, "HEAD"], token) do
+      name =
+        case Regex.run(~r{^ref: refs/heads/(\S+)\tHEAD$}m, output) do
+          [_, name] -> name
+          nil -> ""
+        end
+
+      with {:ok, _} <- git(config, path, ["config", "--local", @default_branch, name]), do: :ok
+    end
   end
 
   defp token(_config, %{credential: nil}), do: {:ok, nil}

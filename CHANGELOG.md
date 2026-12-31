@@ -6,6 +6,43 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Fixed — call sites, supervised children and callers in tests (build 319)
+
+`call_sites` missed calls whose result is read by a field (`Mod.fun(x).field`), calls on a
+module attribute that holds a module (`@m.fun()`), and calls in the guards, patterns and
+default values of a function head. It counted typespecs as calls, and for `Mod.*` also the
+operators and syntax inside `Mod`. The answer has a new field, `not_scanned`: the source
+files Git tracks that are not in the index, per folder.
+
+`supervision` showed a supervisor as childless, with no mark, when its child specs were built
+by a function of the module. Such functions are now followed, with `Enum.map(list, &helper/1)`,
+`Enum.concat/2`, `[child | list]`, `Mod.child_spec(args)` and aliases. A child list with an
+entry that cannot be read has `children_unresolved: true`, beside the children that were read.
+
+`pre_impact_check` lists the test blocks that call the function in `test_callers`, with a
+warning and an `Update tests` phase; a function that only tests call was reported as having no
+caller. `affected_callers` and the risk score are as before.
+
+### Added — pause a project (build 318)
+
+*Pause* on `/ui/projects`, or `POST /api/projects/sources/:name/pause`, frees the space
+of a project from GitHub and keeps it in the list: its clone, index, compiled files and
+dependencies are deleted, and it is not updated. *Resume* (`.../resume`) clones and
+scans it again. Removing a project with its files now deletes its compiled files and
+dependencies too; before, they stayed in the `giulia_build` volume.
+
+### Added — save and load the list of projects (build 318)
+
+`/ui/projects` saves the list of projects from GitHub to a file and loads one, after
+showing what it would add. `GET /api/projects/sources/save` and
+`POST /api/projects/sources/load` (`?dry_run=true`) do the same. A listed project is
+never changed by a load, and an entry that cannot be added does not stop the others.
+The file has the names of the access tokens, never a token: a project whose token is
+not stored is added, and starts when the token is. The page names the missing tokens.
+
+A project added without a branch shows the name of the one it follows, `main (default)`
+instead of `default`; `/api/projects/sources` has it as `followed_branch`.
+
 ### Fixed — callers in tests, and captures (build 317)
 
 `function_edges` of `GET /api/knowledge/impact` left out calls made in `test`, `property`,

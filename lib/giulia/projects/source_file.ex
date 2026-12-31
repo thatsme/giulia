@@ -38,9 +38,10 @@ defmodule Giulia.Projects.SourceFile do
   @spec write(String.t(), [SourceRules.source()]) :: :ok | {:error, String.t()}
   def write(path, sources) do
     temporary = path <> ".tmp"
+    entries = Enum.map(sources, &SourceRules.entry/1)
 
     with :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- File.write(temporary, Jason.encode!(sources, pretty: true)),
+         :ok <- File.write(temporary, Jason.encode!(entries, pretty: true)),
          :ok <- File.rename(temporary, path) do
       :ok
     else
@@ -50,14 +51,12 @@ defmodule Giulia.Projects.SourceFile do
 
   defp parse_all(entries) do
     Enum.reduce_while(entries, {:ok, []}, fn entry, {:ok, sources} ->
-      with %{"name" => name} <- entry,
-           {:ok, source} <- SourceRules.parse(name, Map.delete(entry, "name")),
+      with {:ok, source} <- SourceRules.parse_entry(entry),
            false <- Enum.any?(sources, &same_name?(&1, source)) do
         {:cont, {:ok, sources ++ [source]}}
       else
         {:error, {:invalid, message}} -> {:halt, {:error, message}}
         true -> {:halt, {:error, "two sources with the same name"}}
-        _ -> {:halt, {:error, "an entry without a name"}}
       end
     end)
   end

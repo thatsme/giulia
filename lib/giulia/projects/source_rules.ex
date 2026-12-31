@@ -2,7 +2,9 @@ defmodule Giulia.Projects.SourceRules do
   @moduledoc """
   What a project source may contain: its name (a folder directly under the
   projects root), the address of its GitHub repository and, optionally, the
-  branch to follow and the name of the token to read it with. Everything is checked before Git is given any of it.
+  branch to follow and the name of the token to read it with. Everything is
+  checked before Git is given any of it. A paused source has no files until it
+  is resumed.
   """
 
   alias Giulia.Projects.{Credentials, Git}
@@ -17,7 +19,8 @@ defmodule Giulia.Projects.SourceRules do
           name: String.t(),
           url: String.t(),
           branch: String.t() | nil,
-          credential: String.t() | nil
+          credential: String.t() | nil,
+          paused: boolean()
         }
   @type invalid :: {:error, {:invalid, String.t()}}
 
@@ -36,11 +39,39 @@ defmodule Giulia.Projects.SourceRules do
          {:ok, url} <- address(fields["url"]),
          :ok <- check_branch(fields["branch"]),
          :ok <- check_credential(fields["credential"]) do
-      {:ok, %{name: name, url: url, branch: fields["branch"], credential: fields["credential"]}}
+      {:ok,
+       %{
+         name: name,
+         url: url,
+         branch: fields["branch"],
+         credential: fields["credential"],
+         paused: false
+       }}
     end
   end
 
   def parse(_name, _fields), do: invalid("a source is a JSON object with a url")
+
+  @doc "The source of one entry of a list on disk or of a saved one, as `entry/1` gives it."
+  @spec parse_entry(term()) :: {:ok, source()} | invalid()
+  def parse_entry(%{"name" => name} = entry) do
+    {paused, fields} = entry |> Map.delete("name") |> Map.pop("paused", false)
+
+    with {:ok, source} <- parse(name, fields) do
+      if is_boolean(paused),
+        do: {:ok, %{source | paused: paused}},
+        else: invalid("paused must be true or false")
+    end
+  end
+
+  def parse_entry(_entry), do: invalid("an entry without a name")
+
+  @doc "The entry of `source` in a list; `paused` is there only when true."
+  @spec entry(map()) :: map()
+  def entry(source) do
+    entry = Map.take(source, [:name, :url, :branch, :credential])
+    if source.paused, do: Map.put(entry, :paused, true), else: entry
+  end
 
   @doc "True when both addresses name the same repository; GitHub ignores letter case."
   @spec same_repository?(String.t(), String.t()) :: boolean()

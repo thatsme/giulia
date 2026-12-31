@@ -183,6 +183,153 @@ defmodule Giulia.Knowledge.CallSitesTest do
     end
   end
 
+  describe "calls the walk used to miss or invent (build 319)" do
+    defp calls(result), do: Enum.map(result.sites, &{&1.line, &1.call})
+
+    # The result of the call is read by a field: the call is on the left of a dot.
+    test "a call followed by a field or by another call is a site" do
+      source = """
+      defmodule Shop.CartTest do
+        test "x" do
+          assert Shop.Cart.info(1).total == 2
+          Shop.Cart.info(1).items.first
+          Shop.Cart.builder().run(3)
+        end
+      end
+      """
+
+      assert calls(find(source, "Shop.Cart.*")) == [
+               {3, "Shop.Cart.info/1"},
+               {4, "Shop.Cart.info/1"},
+               {5, "Shop.Cart.builder/0"}
+             ]
+    end
+
+    test "a call on an attribute that holds a module is a site, whatever its formatting" do
+      source = """
+      defmodule Shop.CartTest do
+        alias Shop.Cart, as: C
+        @m C
+        @erl :ranch
+        @list [C]
+
+        test "x" do
+          @m.add(1)
+          2 |> @m.add()
+          Enum.map([3], &@m.add/1)
+          @erl.info()
+          @list.add(4)
+          @unset.add(5)
+        end
+      end
+      """
+
+      result = find(source, "Shop.Cart.add,:ranch.info")
+
+      assert calls(result) == [
+               {8, "Shop.Cart.add/1"},
+               {9, "Shop.Cart.add/1"},
+               {10, "Shop.Cart.add/1"},
+               {11, ":ranch.info/0"}
+             ]
+    end
+
+    test "a typespec is not a call" do
+      source = """
+      defmodule Shop.Cart do
+        @spec total(term()) :: integer()
+        @callback total(term()) :: integer()
+        @doc "total"
+        @limit total([])
+        def total(items), do: items
+      end
+      """
+
+      assert calls(find(source, "Shop.Cart.total")) == [{5, "Shop.Cart.total/1"}]
+    end
+
+    test "guards, patterns and default values of a function head are sites" do
+      source = """
+      defmodule Shop.Cart do
+        defguardp is_id(id) when is_integer(id)
+        defguard is_item(item) when is_id(item)
+        defp limit, do: 3
+        def get(id, max \\\\ limit()) when is_id(id) and max > 0, do: id
+      end
+      """
+
+      assert calls(find(source, "Shop.Cart.is_id/1,Shop.Cart.limit/0")) == [
+               {3, "Shop.Cart.is_id/1"},
+               {5, "Shop.Cart.limit/0"},
+               {5, "Shop.Cart.is_id/1"}
+             ]
+    end
+
+    # In the AST operators, maps and module names are calls too.
+    test "Mod.* counts the functions Mod defines, not operators and syntax" do
+      source = """
+      defmodule Shop.Cart do
+        import Shop.Money
+
+        def total(items) do
+          if items == [], do: %{sum: 0 + 1}, else: {sum(items), format(1), Shop.Tax}
+        end
+
+        defp sum([head | _]), do: head
+      end
+      """
+
+      assert calls(find(source, "Shop.Cart.*")) == [{5, "Shop.Cart.sum/1"}]
+      assert calls(find(source, "Shop.Money.*")) == [{5, "Shop.Money.format/1"}]
+    end
+  end
+
+  describe "files outside the index" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "giulia_sites_#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(dir) end)
+
+      for {file, source} <- [
+            {"mix.exs", ""},
+            {"lib/a.ex", "defmodule A do\n  def f, do: B.g(1)\nend\n"},
+            {"interop/s.exs", "B.g(2)\n"},
+            {"test/old.erl", "-module(old).\n"}
+          ] do
+        path = Path.join(dir, file)
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, source)
+      end
+
+      path = Path.join(dir, "lib/a.ex")
+      {:ok, data} = Giulia.AST.Processor.analyze_file(path)
+      Giulia.Context.Store.put_ast(dir, path, data)
+      %{dir: dir}
+    end
+
+    test "the answer counts the tracked files it did not read", %{dir: dir} do
+      {_, 0} = System.cmd("git", ["init", "-q", dir])
+      {_, 0} = System.cmd("git", ["-C", dir, "add", "."])
+
+      {:ok, result} = CallSites.check_project(dir, %{"mfa" => "B.g"})
+
+      assert result.total == 1
+
+      assert result.not_scanned == [
+               %{folder: ".", files: 1},
+               %{folder: "interop", files: 1},
+               %{folder: "test", files: 1}
+             ]
+
+      assert Enum.any?(result.notes, &(&1 =~ "interop: 1, test: 1"))
+    end
+
+    test "without a Git repository it says that it does not know", %{dir: dir} do
+      {:ok, result} = CallSites.check_project(dir, %{"mfa" => "B.g"})
+      assert result.not_scanned == nil
+      assert result.total == 1
+    end
+  end
+
   describe "adversarial input" do
     test "invalid and empty patterns are errors" do
       assert {:error, "missing mfa"} = CallSites.parse_patterns(nil)

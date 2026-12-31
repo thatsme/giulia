@@ -139,6 +139,47 @@ defmodule Giulia.Knowledge.TestBlockEdgesTest do
     for e <- Graph.edges(graph), module?.(e.v1), module?.(e.v2), do: {e.v1, e.v2, e.label}
   end
 
+  # A function that only tests call was "low risk, 0 callers" with no word about them.
+  test "pre_impact_check lists the tests that call the function, outside the risk" do
+    graph =
+      graph("""
+      defmodule Shop.CartTest do
+        use ExUnit.Case
+        test "v1.2 adds a/b", do: Shop.Cart.add(1)
+        setup do: Shop.Cart.add(2)
+      end
+      """)
+
+    check = fn target ->
+      {:ok, result} =
+        Giulia.Knowledge.Insights.pre_impact_check(graph, "/no/project", %{
+          "action" => "remove_function",
+          "module" => "Shop.Cart",
+          "target" => target
+        })
+
+      result
+    end
+
+    result = check.("add/1")
+    assert result.test_caller_count == 2
+
+    assert Enum.map(result.test_callers, &{&1.module, &1.test}) == [
+             {"Shop.CartTest", "setup at line 4"},
+             {"Shop.CartTest", "test v1.2 adds a/b"}
+           ]
+
+    assert result.warnings == ["TESTS: 2 test blocks in 1 modules call Shop.Cart.add/1"]
+
+    assert List.last(result.phases) ==
+             %{phase: 2, description: "Update tests", modules: ["Shop.CartTest"]}
+
+    assert {result.affected_count, result.risk_score} == {0, 0}
+
+    unused = check.("unused/0")
+    assert {unused.test_callers, unused.warnings, length(unused.phases)} == {[], [], 1}
+  end
+
   test "a file with no blocks, or with an empty one, adds no vertex" do
     graph =
       graph("""

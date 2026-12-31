@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 317 · v0.5.0 · 2026-12-30
+> **Document version**: Build 319 · v0.5.0 · 2026-12-31
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -29,7 +29,7 @@ memory across invocations.
  +-----------------------------+
  |   giulia-worker  :4000      |
  |   (Bandit + Plug.Router)    |
- |   87 API endpoints          |
+ |   91 API endpoints          |
  |   MCP server (/mcp)         |
  +-----------------------------+
 ```
@@ -59,7 +59,7 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 |  | - Property Graph           |    |   connection to worker    | |
 |  | - Semantic search           |    | - Burst detection         | |
 |  | - EmbeddingServing          |    | - High-frequency runtime  | |
-|  | - 87 API endpoints          |    |   snapshots               | |
+|  | - 91 API endpoints          |    |   snapshots               | |
 |  | - MCP server (76 tools)     |    | - Performance profiling   | |
 |  | - CubDB persistence         |    |                           | |
 |  | - ArcadeDB L3 snapshots     |    | Skips:                    | |
@@ -601,6 +601,8 @@ the endpoints (403) or by the monitor's projects page (Section 16).
   doubles the wait, up to an hour; a manual update resets it.
 - **Clone.** Into a temporary folder beside the destination, renamed when
   complete. Then a forced scan. Only the newest commit is fetched.
+- **Default branch.** For a source without a branch, `git ls-remote --symref` gives the
+  name of the default one at every update; it is kept in the clone's Git configuration.
 - **Update.** `git fetch`, then `git reset --hard` to the fetched commit. When
   neither the commit nor a tracked file changed, nothing else happens;
   otherwise a refresh is requested. Files never change while the project is
@@ -610,12 +612,21 @@ the endpoints (403) or by the monitor's projects page (Section 16).
   configuration (`giulia.source`). A folder without that mark, or a symbolic
   link, is never updated or deleted, even when its name is on the list. Adding
   a name whose folder exists is refused.
+- **Pause.** The entry stays on the list with `paused`, and the schedule leaves it out.
+  Pausing, and removing with files, delete the clone, the index and the folders under
+  `/tmp/giulia_build` of both nodes, while holding the project's compile lock
+  (`Indexer.unless_compiling/2`): a project being updated, scanned or compiled is
+  refused with nothing deleted.
+- **Saved list.** `Sources.saved/1` keeps the name, address, branch and token name of
+  each source; `Sources.load/2` adds those not listed yet, in one write of the list,
+  and changes none that is. A source whose token is not stored is accepted here,
+  unlike in `put/2`, and waits for it.
 - **Git** (`Projects.Git`) runs through `timeout` with an argument list, without
   prompts, over HTTPS only, without submodules.
 - **Tokens** of private repositories are in `git_credentials.json` in the data
   folder (`Projects.Credentials`, mode `0600`, replaced by rename). The list and
   the process hold token names only. The task that fetches reads the token from the
-  file and passes it in the environment of that one `git fetch`, where
+  file and passes it in the environment of that one `git fetch` or `git ls-remote`, where
   `priv/git_askpass.sh` answers Git's password question with it, for the GitHub
   host only. Git's credential helpers and traces are off and its output is filtered
   for the token. Elsewhere it travels as a `Projects.Token`, which inspects without
@@ -902,7 +913,7 @@ coordinator, but the actual logic is split across purpose-built modules:
 | `Knowledge.Behaviours` | Behaviour integrity checking (callback validation, macro-aware) |
 | `Knowledge.Conventions` | Convention violation detection via AST (Tier 1 metadata + Tier 2 patterns) |
 | `Knowledge.Insights` | High-level code insights: orphan specs, logic flow, style oracle |
-| `Knowledge.CallSites` | Call sites of any remote function (Elixir, OTP, dependencies, project) in any formatting, with one argument resolved through aliases, `__MODULE__`, module attributes and block-local variables |
+| `Knowledge.CallSites` | Call sites of any remote function (Elixir, OTP, dependencies, project) in any formatting, with one argument resolved through aliases, `__MODULE__`, module attributes and block-local variables; counts the tracked source files outside the index |
 | `Knowledge.UndefinedCalls` | Undefined-call detection: compiled route (`UndefinedCalls.Compiled`, `:xref` over the project's BEAMs; a module is fresh when its `.beam` is newer than its source, or when the source was last modified before the start of the project's last successful compile) and source route (`Walker` call collection with enclosing-call ids, `Scope` definition table, `Using`/`Expansions` for `use` and `@before_compile`, `Dependencies` for dependency modules read from the project's dependency source, never run; a call inside a dependency macro's arguments is unverified, never a finding) |
 | `Knowledge.Otp` | OTP process-architecture checks (`GET /api/knowledge/otp_risks`) |
 | `Knowledge.Supervision` | Supervision topology extraction from source (backs Builder Pass 12; `GET /api/knowledge/supervision` builds its tree from these declarations) |
@@ -944,7 +955,7 @@ walker cannot resolve directly.
 | 13. Route-body and plug edges | A `Plug.Router` route body (`get "/x" do ... end`) compiles into a generated function that is no vertex, so the router module is the caller of what the body calls or references. Names resolve as in passes 4, 10 and 11. A module is a router through `use Plug.Router`, directly or in the `__using__` of a project module it uses. `plug :name` at module level or in a `pipeline` block, with or without options or a `when` guard, is a call to `name/2` whose caller is the module; `plug Mod`, and in a `Plug.Router` a route or `forward` with `to: Mod`, is a call to `Mod.init/1` and `Mod.call/2` where the source defines them. `pipe_through` with a plug, alone or in a list, is the same call. A mount hook (`on_mount Mod` in a LiveView, `live_session ..., on_mount:` in a router; `Mod`, `{Mod, arg}` or a list) is a call to `Mod.on_mount/4`. `live_dashboard ..., metrics:` with `Mod` or `{Mod, :name}` is a call to `Mod.metrics/0` or `Mod.name/0`. The option `body_reader: {Mod, :name, args}` of a plug is a call to `Mod.name` with the connection and the options before `args`. Dead-code detection takes the targets of plugs, hooks, dashboards and body readers as used | `{:calls, :route_body \| :function_plug \| :module_plug \| :on_mount \| :live_dashboard \| :body_reader}` |
 | 14. Injected-def edges | A `def` in the quote of a project's `__using__` is compiled into each module that uses it and is no vertex there, so the using module is the caller of what the body calls or references. Names of the quote resolve in the scope of the module that defines the macro, local calls in the using module. Functions the using module defines itself are skipped; `__before_compile__` is not read | `{:calls, :injected_def}` |
 | 15. Template-render edges | `render(conn, :name)` in a module named `XController`, piped or not, with or without assigns, is a call from the function that holds it to `XHTML.name/1` and `XJSON.name/1`, the view modules Phoenix derives from the controller's name, where the source defines them. A view set with `put_view`, a template named by a string or a variable, and `.heex` files behind `embed_templates` get no edge. Dead-code detection takes the targets as used | `{:calls, :view_render}` |
-| 16. Test-block edges | `test`, `property`, `setup` and `setup_all` blocks are compiled by ExUnit into functions the source does not define. Each block that calls or references a project function is a vertex named as ExUnit names it, with the label `:test`. Names resolve as in passes 4, 10 and 11; an alias inside a block holds in that block, and modules defined in it are left out. The label keeps blocks out of what is computed from function and module vertices: dead code, coupling, `pre_impact_check`, L3. Imports injected by the `using` of an `ExUnit.CaseTemplate` are not read | `{:calls, :test_block}` |
+| 16. Test-block edges | `test`, `property`, `setup` and `setup_all` blocks are compiled by ExUnit into functions the source does not define. Each block that calls or references a project function is a vertex named as ExUnit names it, with the label `:test`. Names resolve as in passes 4, 10 and 11; an alias inside a block holds in that block, and modules defined in it are left out. The label keeps blocks out of what is computed from function and module vertices: dead code, coupling, L3, and the callers and risk score of `pre_impact_check`, which lists them apart. Imports injected by the `using` of an `ExUnit.CaseTemplate` are not read | `{:calls, :test_block}` |
 
 Pass 12 only ever *adds*. It never re-labels an existing vertex, because
 `Topology.stats/1`, `Topology.blast_radius/3` and `Insights` filter with exact
@@ -1211,7 +1222,7 @@ Sub-routers and their domains:
 | /api/monitor        | Routers.Monitor        | 5      | SSE stream, history, observe start/stop/status |
 | /api/discovery      | Routers.Discovery      | 5      | Skill introspection, search, report rules, client documentation |
 | /api/projects/credentials | Routers.Credentials | 3 | Access tokens by name: list, store, delete (in neither discovery nor MCP) |
-| /api/projects/sources | Routers.Projects     | 4      | Project sources: list, add or change, update, remove (not offered over MCP). Both routers share `Daemon.ProjectRequests`: error statuses, and the refusal of requests a web page could send: another `Origin`, or a `Host` unknown to `Daemon.KnownHost` |
+| /api/projects/sources | Routers.Projects     | 8      | Project sources: list, save, load, add or change, update, pause, resume, remove (not offered over MCP). Both routers share `Daemon.ProjectRequests`: error statuses, and the refusal of requests a web page could send: another `Origin`, or a `Host` unknown to `Daemon.KnownHost` |
 | *(core endpoint)*   | Endpoint               | 7      | health, ping, status, projects, init, debug, favicon |
 
 Note: `/api/briefing`, `/api/brief`, and `/api/plan` all forward to
@@ -1387,7 +1398,9 @@ on the worker through `MonitorWeb.Remote`, in the background, and shows the answ
 The worker publishes `:sources_changed` (`Monitor.Notices`, topic
 `project_sources:<node>`) whenever a source or its state changes; the page then
 reads the list again, as it does after a graph-ready notice and every 10 seconds.
-When the worker manages no projects the page says so and offers no action. The known
+When the worker manages no projects the page says so and offers no action. Since Build
+318 it saves the list as a link holding the file, and loads one: the upload is sent to
+the worker as a dry run, shown, and loaded when confirmed. The known
 vulnerabilities of every project the worker knows (`Panels.vulnerabilities/0`) are shown
 in both cases; they are read when a graph is ready and one minute after each answer.
 
@@ -1559,7 +1572,7 @@ this section names what remains, deliberately, so consumers know where
 | Pattern | Example | Why it's invisible | Mitigation |
 |---|---|---|---|
 | DynamicSupervisor children | `DynamicSupervisor.start_child(sup, spec)` | Children are started at runtime, never declared | Supervisor vertex emitted with `dynamic: true`; an empty child list here is correct, not unresolved |
-| Child list built by a function call, `Enum.*` or comprehension | `Supervisor.start_link(List.flatten(children), opts)` — Plausible's actual shape | Outside the bounded binding resolution (single-assignment vars, literal lists, `++` chains, enclosing function only) | Supervisor emitted with `children_unresolved: true` and **no** child edges — an explicit gap, surfaced on the supervisor node in `/api/knowledge/supervision`. A partial list presented as complete would become a false negative in every check reasoning over the tree |
+| Child list built by a function call, comprehension or config | `Supervisor.start_link(List.flatten(children), opts)` — Plausible's actual shape | Outside the bounded resolution: single-assignment variables, literal lists, `++`, `Enum.concat/2`, `[child \| list]` and `Enum.map(list, &helper/1)` in the enclosing function; child specs through a one-clause function of the same module, or `Mod.child_spec(args)` | Supervisor emitted with `children_unresolved: true` — an explicit gap, surfaced on the supervisor node in `/api/knowledge/supervision`, beside the children that were read. A partial list presented as complete would become a false negative in every check reasoning over the tree |
 | Children of external supervisors | `{Registry, …}`, `{Bandit, …}` | Defined in dependency source, outside the scanned project | Vertex emitted with `external: true`; the tree stops there rather than descending into deps |
 | Registry-based via-tuples | `{:via, Registry, {R, id}}` | Process identity is runtime data | Module-level resolution only; dependent checks carry a confidence flag |
 | Process identity vs module identity | one module started N times | A module started repeatedly is one vertex | `cross_process_call_cycle` reports `high` confidence only when every endpoint is a `name: __MODULE__` singleton, `medium` otherwise |
@@ -1649,6 +1662,8 @@ returning after a few releases.
 | Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
 | Build 314 (unreleased after v0.5.0) | 2026-12-28 | Known vulnerabilities in one line (`Advisories.summary/3`): in the architect brief and, for each project the worker knows, on the projects page (Section 6) |
 | Build 315 (unreleased after v0.5.0) | 2026-12-28 | Call records version 4: lines only where they hold what brings the reference in, places in templates, hashes of templates and external resources, structs in types (Section 6) |
+| Build 319 (unreleased after v0.5.0) | 2026-12-31 | `CallSites` follows calls on attributes, before a field and in function heads, and counts tracked files outside the index; `Supervision` reads child specs built by functions of the module; `pre_impact_check` lists test callers. Sections 8 and 18. |
+| Build 318 (unreleased after v0.5.0) | 2026-12-30 | The list of project sources can be saved and loaded, and a source paused, over REST and on the projects page; removing a source with its files deletes its compiled files too (Sections 6, 13, 16) |
 | Build 317 (unreleased after v0.5.0) | 2026-12-30 | Builder pass 16: test blocks are callers in the graph (Section 8) |
 | Build 316 (unreleased after v0.5.0) | 2026-12-29 | Call records version 5: a line names a reference only by a whole word, and never where a module starts (Section 6) |
 | Build 313 (unreleased after v0.5.0) | 2026-12-28 | Call records version 3: a reference from a `quote location: :keep` has the line of the file being compiled, not of the file with the macro (Section 6) |

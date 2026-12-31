@@ -1427,6 +1427,27 @@ defmodule Giulia.Context.Indexer do
     Path.join(["/tmp/giulia_build", "locks", project_key(project_path)])
   end
 
+  @doc """
+  The answer of `fun`, run while no node can compile the project, or
+  `:in_progress` at once when one is compiling it.
+  """
+  @spec unless_compiling(String.t(), (-> result)) :: result | :in_progress when result: term()
+  def unless_compiling(project_path, fun) do
+    dir = compile_lock_path(project_path)
+
+    if File.dir?(dir) and not held_by_earlier_boot?(dir) and not compile_lock_stale?(dir),
+      do: :in_progress,
+      else: with_compile_lock(project_path, fun)
+  end
+
+  @doc "The folders with the project's compiled files and fetched dependencies, of every node."
+  @spec compiled_folders(String.t()) :: [String.t()]
+  def compiled_folders(project_path) do
+    Enum.flat_map(["targets", "deps"], fn kind ->
+      Path.wildcard(Path.join(["/tmp/giulia_build", kind, project_key(project_path) <> "*"]))
+    end)
+  end
+
   defp acquire_compile_lock(dir, project_path, waiting?) do
     case File.mkdir(dir) do
       :ok ->

@@ -140,6 +140,20 @@ chosen for the project.
   project whose own Git dependencies are private cannot be compiled, so the answers
   that need compiled modules are missing for it.
 
+### Freeing disk space
+
+*Pause* on the *Projects* page deletes a project's clone, index, compiled files and
+dependencies and keeps it in the list; *Resume* clones and scans it again.
+
+### Saving the list of projects
+
+The list of projects and the tokens are in the `giulia_data` volume only: they are lost
+with it. *Save projects* on the *Projects* page (or `GET /api/projects/sources/save`)
+writes the list to a file, and *Load projects from a file* adds its projects again
+([API.md](API.md#get-apiprojectssourcessave)). The file holds the names of the tokens,
+not the tokens: store each one again under its name, and the projects waiting for it
+start. One token for all repositories of an owner means one to store.
+
 Folders that already exist under `/projects`
 are never changed and cannot be added.
 

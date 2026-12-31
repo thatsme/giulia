@@ -106,6 +106,25 @@ defmodule Giulia.Projects.SourcesTest do
     assert read(hub, "app/lib/a.ex") == "# rewritten\n"
   end
 
+  # Protects: the branch shown is the one the files come from, also after the
+  # repository changes its default branch, and after a restart.
+  test "the name of the default branch is known and kept up to date", %{hub: hub} do
+    commit(hub, "app", @files)
+    start(hub)
+    assert {:ok, %{followed_branch: nil}} = add("app")
+    assert settled("app").followed_branch == "main"
+
+    git!(remote(hub, "app"), ["checkout", "-q", "-b", "trunk/new"])
+    assert update("app").followed_branch == "trunk/new"
+
+    stop_supervised!(Sources)
+    git!(remote(hub, "app"), ["checkout", "-q", "--detach"])
+    start(hub)
+    assert source("app").followed_branch == "trunk/new"
+    settled("app")
+    assert %{followed_branch: nil, error: nil} = source("app")
+  end
+
   # Protects: a Git command killed with the daemon leaves its lock files, which
   # would make every later update fail.
   test "lock files of a dead Git command do not stop updates", %{hub: hub} do
@@ -132,7 +151,7 @@ defmodule Giulia.Projects.SourcesTest do
     start(hub)
 
     add("app")
-    settled("app")
+    assert %{branch: nil, followed_branch: "main"} = settled("app")
     refute File.exists?(Path.join(hub.root, "app/lib/next.ex"))
 
     assert {:ok, _} = add("app", %{"branch" => "next"})
@@ -325,6 +344,192 @@ defmodule Giulia.Projects.SourcesTest do
     wait_until(fn -> Indexer.status(path).file_count == 2 end)
   end
 
+  describe "a saved list" do
+    defp entry(name, fields \\ %{}),
+      do: Map.merge(%{"name" => name, "url" => url(name)}, fields)
+
+    defp saved do
+      {:ok, views} = Sources.list()
+      views |> Sources.saved() |> Jason.encode!() |> Jason.decode!()
+    end
+
+    # Protects: a list saved on one daemon gives the same projects on an empty
+    # one, two branches of one repository included, and never holds a token.
+    test "restores the projects on an empty daemon", %{hub: hub} do
+      commit(hub, "app", @files)
+      git!(remote(hub, "app"), ["branch", "next"])
+      start(hub)
+      {:ok, token} = Giulia.Projects.Token.new("github_pat_0123456789abcdef")
+      :ok = Sources.put_credential("team", token)
+      add("app", %{"credential" => "team"})
+      {:ok, _} = Sources.put("app-next", %{"url" => url("app"), "branch" => "next"})
+      settled("app")
+      settled("app-next")
+      saved = saved()
+      refute inspect(saved) =~ "0123456789abcdef"
+
+      stop_supervised!(Sources)
+      File.rm_rf!(Path.dirname(hub.file))
+      for name <- ["app", "app-next"], do: File.rm_rf!(Path.join(hub.root, name))
+      start(hub)
+
+      assert {:ok, report} = Sources.load(saved, false)
+      assert %{added: ["app", "app-next"], skipped: [], refused: []} = report
+      assert report.missing_tokens == ["team"]
+      settled("app-next")
+      assert settled("app", "failed").error =~ "no token named team"
+      assert saved() == saved
+
+      # The project waiting for its token starts as soon as that is stored.
+      :ok = Sources.put_credential("team", token)
+      settled("app")
+    end
+
+    # Protects: loading an old file never moves a listed project to another branch.
+    test "changes no listed project", %{hub: hub} do
+      commit(hub, "app", @files)
+      start(hub)
+      add("app")
+      settled("app")
+
+      list = %{"sources" => [entry("app", %{"branch" => "other"}), entry("APP")]}
+      assert {:ok, %{added: [], skipped: ["app", "APP"], refused: []}} = Sources.load(list, false)
+      assert %{branch: nil, state: "up_to_date"} = source("app")
+    end
+
+    test "with an entry that cannot be added still adds the others", %{hub: hub} do
+      commit(hub, "app", @files)
+      File.mkdir_p!(Path.join(hub.root, "mine"))
+      start(hub)
+
+      list = %{
+        "sources" => [
+          entry("mine"),
+          entry("bad", %{"url" => "https://example.org/a/b"}),
+          entry("../up"),
+          %{"url" => url("app")},
+          nil,
+          entry("app"),
+          entry("app", %{"branch" => "twice"})
+        ]
+      }
+
+      assert {:ok, report} = Sources.load(list, false)
+      assert %{added: ["app"], skipped: ["app"]} = report
+      assert Enum.map(report.refused, & &1.name) == ["mine", "bad", "../up", nil, nil]
+      assert hd(report.refused).error =~ "already exists"
+      assert settled("app").branch == nil
+      assert {:ok, [_only]} = Sources.list()
+    end
+
+    test "is only reported in a dry run", %{hub: hub} do
+      start(hub)
+      list = %{"sources" => [entry("app", %{"credential" => "team"})]}
+      assert {:ok, %{added: ["app"], missing_tokens: ["team"]}} = Sources.load(list, true)
+      assert {:ok, []} = Sources.list()
+      refute File.exists?(hub.file)
+    end
+
+    test "that is none is refused, and an empty one adds nothing", %{hub: hub} do
+      start(hub)
+
+      for value <- [nil, [], "x", %{}, %{"sources" => nil}, %{"sources" => %{}}],
+          do: assert({:error, {:invalid, _}} = Sources.load(value, false))
+
+      assert {:ok, %{added: [], refused: []}} = Sources.load(%{"sources" => []}, false)
+    end
+  end
+
+  describe "a paused project" do
+    # What a compile leaves, for both nodes; the fixture has no mix.exs.
+    defp compiled(path) do
+      worker = Path.dirname(Indexer.giulia_build_path(path))
+      folders = [worker, worker <> "-monitor", Indexer.giulia_deps_path(path)]
+      on_exit(fn -> Enum.each(folders, &File.rm_rf!/1) end)
+      Enum.each(folders, &File.mkdir_p!/1)
+      folders
+    end
+
+    setup %{hub: hub} do
+      first = commit(hub, "app", @files)
+      start(hub, interval_ms: 200)
+      add("app")
+      path = settled("app").path
+      wait_until(fn -> path in Giulia.Knowledge.Store.list_projects() end)
+      %{path: path, first: first}
+    end
+
+    # Protects: the space is freed and stays free, the definition is kept, also
+    # over a restart, and resuming brings the project back whole.
+    test "has no files and is not updated until it is resumed",
+         %{hub: hub, path: path, first: first} do
+      folders = compiled(path)
+      other = compiled(path <> "x")
+      wait_until(fn -> match?({:ok, _}, Sources.pause("app")) end)
+      assert %{state: "paused", next_update: nil, commit: nil, branch: nil} = source("app")
+      refute Enum.any?([path | folders], &File.exists?/1)
+      assert Enum.all?(other, &File.dir?/1)
+      refute path in Giulia.Knowledge.Store.list_projects()
+
+      assert {:error, {:conflict, message}} = Sources.update("app")
+      assert message =~ "paused"
+      assert {:ok, %{state: "paused"}} = add("app", %{"branch" => "main"})
+      assert {:ok, %{state: "paused"}} = Sources.pause("app")
+      Process.sleep(500)
+      stop_supervised!(Sources)
+      start(hub)
+      Process.sleep(200)
+      assert %{state: "paused", branch: "main"} = source("app")
+      refute File.exists?(path)
+
+      assert {:ok, _} = Sources.resume("app")
+      assert settled("app").commit == first
+      wait_until(fn -> path in Giulia.Knowledge.Store.list_projects() end)
+      assert {:ok, _} = Sources.resume("app")
+    end
+
+    # Protects: files are not taken from under a compile, also of the other node.
+    test "is not made while the project is compiled", %{path: path} do
+      folders = compiled(path)
+      lock = Indexer.compile_lock_path(path)
+      on_exit(fn -> File.rm_rf!(lock) end)
+      wait_until(fn -> not File.dir?(lock) and Indexer.status(path).status == :idle end)
+      File.mkdir_p!(lock)
+      File.write!(Path.join(lock, "owner"), "monitor@elsewhere 0")
+
+      wait_until(fn -> source("app").state == "up_to_date" end)
+      assert {:error, {:conflict, _}} = Sources.pause("app")
+      assert {:error, {:conflict, _}} = Sources.remove("app", true)
+      assert Enum.all?([path | folders], &File.dir?/1)
+      assert path in Giulia.Knowledge.Store.list_projects()
+    end
+
+    test "stays paused in a saved list", %{path: path} do
+      wait_until(fn -> match?({:ok, _}, Sources.pause("app")) end)
+      saved = saved()
+      assert %{"sources" => [%{"paused" => true}]} = saved
+      :ok = Sources.remove("app", false)
+      assert {:ok, %{added: ["app"]}} = Sources.load(saved, false)
+      assert source("app").state == "paused"
+      refute File.exists?(path)
+
+      wrong = %{"sources" => [entry("b", %{"paused" => "yes"})]}
+      assert {:ok, %{refused: [%{name: "b"}]}} = Sources.load(wrong, false)
+    end
+
+    test "must be a listed one whose folder was cloned here", %{hub: hub, path: path} do
+      assert {:error, {:not_found, _}} = Sources.pause("none")
+      assert {:error, {:not_found, _}} = Sources.resume("none")
+
+      stop_supervised!(Sources)
+      File.rm_rf!(Path.join(path, ".git"))
+      start(hub)
+      settled("app", "failed")
+      assert {:error, {:conflict, _}} = Sources.pause("app")
+      assert File.exists?(Path.join(path, "lib/a.ex"))
+    end
+  end
+
   describe "removal" do
     setup %{hub: hub} do
       commit(hub, "app", @files)
@@ -350,8 +555,9 @@ defmodule Giulia.Projects.SourcesTest do
       other = %{"url" => url("other")}
       assert {:error, {:conflict, _}} = Sources.put("app", other)
 
+      folders = compiled(path)
       assert :ok = Sources.remove("app", true)
-      refute File.exists?(path)
+      refute Enum.any?([path | folders], &File.exists?/1)
       refute path in Giulia.Knowledge.Store.list_projects()
       assert Giulia.Context.Store.all_asts(path) == %{}
 

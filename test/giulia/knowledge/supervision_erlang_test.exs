@@ -81,6 +81,75 @@ defmodule Giulia.Knowledge.SupervisionErlangTest do
     assert decl.children == []
   end
 
+  describe "child specs built by a function of the module (build 319)" do
+    defp sup(children, functions) do
+      [decl] =
+        extract_source("""
+        defmodule App.Sup do
+          @behaviour :supervisor
+          alias App.Server.{Manager, Workers}
+          alias App.Pool, as: P
+
+          def init(name) do
+            base = [worker(App.Cache, [name])]
+            {:ok, {%{strategy: :one_for_one}, #{children}}}
+          end
+
+          #{functions}
+        end
+        """)
+
+      {Enum.map(decl.children, & &1.key), decl.children_unresolved}
+    end
+
+    @worker "defp worker(module, args), do: %{id: module, start: {module, :start_link, args}}"
+    @observed """
+    defp observed(%{id: id, start: {m, _, _} = mfa} = spec) do
+      spec
+      |> Map.put(:start, {App.Observer, :start_child, [__MODULE__, id, mfa]})
+      |> Map.put_new(:modules, [m])
+    end
+    """
+
+    test "a function that is one expression is read with its arguments" do
+      assert sup("[worker(Manager, []), worker(P, [])]", @worker) ==
+               {["App.Server.Manager", "App.Pool"], false}
+    end
+
+    # The observer starts the child; the child is still the module it was given.
+    test "a function that adds to a spec leaves its module, on one entry or on all" do
+      children = "[observed(worker(P, [])) | Enum.map(base, &observed/1)]"
+      assert sup(children, @worker <> "\n" <> @observed) == {["App.Pool", "App.Cache"], false}
+
+      piped = "base |> Enum.concat([%{id: Workers, start: {Workers, :start_link, []}}])"
+      assert sup(piped, @worker) == {["App.Cache", "App.Server.Workers"], false}
+    end
+
+    test "Mod.child_spec(args) is a child of Mod" do
+      assert sup("[P.child_spec(name), Registry.child_spec(keys: :unique, name: App.Reg)]", "") ==
+               {["App.Pool", "App.Reg"], false}
+    end
+
+    # The reported defect: these gave an empty list and no mark.
+    test "an entry that cannot be read marks the list, beside those that were read" do
+      assert sup("[P, build(name)]", "") == {["App.Pool"], true}
+      assert sup("[P, P.registry_spec()]", "") == {["App.Pool"], true}
+      assert sup("Enum.map(base, fn s -> s end)", @worker) == {[], true}
+
+      clauses = "defp build(:a), do: App.A\ndefp build(_), do: App.B"
+      assert sup("[P, build(name)]", clauses) == {["App.Pool"], true}
+    end
+
+    test "a function that calls itself ends, as unread" do
+      assert sup("[loop(name)]", "defp loop(x), do: loop(x)") == {[], true}
+    end
+
+    test "a function that changes restart is not passed over" do
+      temporary = "defp temporary(spec), do: Map.put(spec, :restart, :temporary)"
+      assert sup("[temporary(P)]", temporary) == {[], true}
+    end
+  end
+
   test "a child list built by a function call is flagged unresolved, with no children" do
     [decl] =
       extract_source("""

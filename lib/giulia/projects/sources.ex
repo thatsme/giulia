@@ -14,6 +14,9 @@ defmodule Giulia.Projects.Sources do
   doubles the wait, up to an hour. The state of a source is held in memory and
   read again from its clone after a restart.
 
+  A paused source stays on the list without files, index or updates until it
+  is resumed.
+
   Only the folders of listed sources are touched, and of those only clones
   made here (`Giulia.Projects.Git.ownership/2`).
 
@@ -42,6 +45,12 @@ defmodule Giulia.Projects.Sources do
           | {:io, String.t()}
           | {:disabled, String.t()}
   @type view :: map()
+  @type load_report :: %{
+          added: [String.t()],
+          skipped: [String.t()],
+          refused: [%{name: String.t() | nil, error: String.t()}],
+          missing_tokens: [String.t()]
+        }
 
   # ---------------------------------------------------------------------------
   # API
@@ -80,13 +89,57 @@ defmodule Giulia.Projects.Sources do
          do: request({:put, source})
   end
 
+  @doc """
+  What a saved list holds of the sources in `views` (`list/0`): name, address,
+  branch, token name and whether it is paused. Never a token.
+  """
+  @spec saved([view()]) :: %{sources: [map()]}
+  def saved(views),
+    do: %{sources: Enum.map(views, &SourceRules.entry/1)}
+
+  @doc """
+  Add the sources of a saved list, decoded from JSON. A listed name is
+  skipped, never changed, and an entry that cannot be added does not stop the
+  others. A source whose token is not stored is added, and waits for it. With
+  `dry_run?` the report is the same and nothing is added.
+  """
+  @spec load(term(), boolean()) :: {:ok, load_report()} | {:error, reason()}
+  def load(%{"sources" => entries}, dry_run?) when is_list(entries) do
+    with :ok <- managed(),
+         do: request({:load, Enum.map(entries, &parse_entry/1), dry_run?})
+  end
+
+  def load(_saved, _dry_run?) do
+    with :ok <- managed(),
+         do: {:error, {:invalid, "a saved list is a JSON object with a list named sources"}}
+  end
+
+  defp parse_entry(entry) do
+    with {:error, {:invalid, message}} <- SourceRules.parse_entry(entry),
+         do: {:refused, name_of(entry), message}
+  end
+
+  defp name_of(%{"name" => name}) when is_binary(name), do: name
+  defp name_of(_entry), do: nil
+
   @doc "Update the source `name` now."
   @spec update(String.t()) :: {:ok, view()} | {:error, reason()}
   def update(name), do: request({:update, name})
 
   @doc """
+  Keep the source `name` on the list, but delete its clone, its index and its
+  compiled files, and update it no more until `resume/1`.
+  """
+  @spec pause(String.t()) :: {:ok, view()} | {:error, reason()}
+  def pause(name), do: request({:pause, name})
+
+  @doc "Clone and scan the paused source `name` again."
+  @spec resume(String.t()) :: {:ok, view()} | {:error, reason()}
+  def resume(name), do: request({:resume, name})
+
+  @doc """
   Take the source `name` off the list. With `delete_files?` its clone, the
-  cache inside it and its index in memory go too.
+  cache inside it, its index in memory and its compiled files go too.
   """
   @spec remove(String.t(), boolean()) :: :ok | {:error, reason()}
   def remove(name, delete_files?), do: request({:remove, name, delete_files?})
@@ -177,6 +230,7 @@ defmodule Giulia.Projects.Sources do
 
   def handle_call({:put, source}, _from, state) do
     entry = state.entries[source.name]
+    source = %{source | paused: entry != nil and entry.source.paused}
 
     with :ok <- known_credential(source.credential, state),
          :ok <- may_put(entry, source, state),
@@ -188,14 +242,52 @@ defmodule Giulia.Projects.Sources do
     end
   end
 
+  def handle_call({:load, parsed, dry_run?}, _from, state) do
+    with {:ok, names} <- credential_names(state),
+         {:ok, folders} <- list_root(state),
+         {entries, report} = load_all(parsed, names, folders, state),
+         :ok <- if(dry_run? or report.added == [], do: :ok, else: write(state, entries)) do
+      state = if dry_run?, do: state, else: start_due(%{state | entries: entries})
+      {:reply, {:ok, report}, state}
+    else
+      {:error, _} = error -> {:reply, error, state}
+    end
+  end
+
   def handle_call({:update, name}, _from, state) do
     case state.entries do
+      %{^name => %{source: %{paused: true}}} ->
+        {:reply, conflict("#{name} is paused; resume it first"), state}
+
       %{^name => entry} ->
         state = start_due(put_entry(state, due_now(entry)))
         {:reply, {:ok, view(state.entries[name], state)}, state}
 
       _ ->
         {:reply, unknown(name), state}
+    end
+  end
+
+  def handle_call({:pause, name}, _from, state) do
+    with %{^name => %{source: source} = entry} <- state.entries,
+         :ok <- no_task(entry),
+         :ok <- delete_clone(source, state),
+         {:ok, state} <- set_paused(source, true, state) do
+      {:reply, {:ok, view(state.entries[name], state)}, state}
+    else
+      {:error, _} = error -> {:reply, error, state}
+      _ -> {:reply, unknown(name), state}
+    end
+  end
+
+  def handle_call({:resume, name}, _from, state) do
+    with %{^name => %{source: source}} <- state.entries,
+         {:ok, state} <-
+           if(source.paused, do: set_paused(source, false, state), else: {:ok, state}) do
+      {:reply, {:ok, view(state.entries[name], state)}, state}
+    else
+      {:error, _} = error -> {:reply, error, state}
+      _ -> {:reply, unknown(name), state}
     end
   end
 
@@ -310,10 +402,8 @@ defmodule Giulia.Projects.Sources do
   # ---------------------------------------------------------------------------
 
   defp may_put(nil, source, state) do
-    wanted = String.downcase(source.name)
-
     with {:ok, folders} <- list_root(state) do
-      if Enum.any?(folders ++ Map.keys(state.entries), &(String.downcase(&1) == wanted)),
+      if named?(folders ++ Map.keys(state.entries), source.name),
         do: conflict("a project or folder named #{source.name} already exists"),
         else: :ok
     end
@@ -332,6 +422,49 @@ defmodule Giulia.Projects.Sources do
     end
   end
 
+  defp load_all(parsed, names, folders, state) do
+    report = %{added: [], skipped: [], refused: [], missing_tokens: []}
+
+    {entries, report} =
+      Enum.reduce(parsed, {state.entries, report}, &load_one(&1, folders, &2))
+
+    wanted = for name <- report.added, token = entries[name].source.credential, do: token
+    missing = wanted |> Enum.reject(&(&1 in names)) |> Enum.uniq() |> Enum.sort()
+
+    {entries,
+     %{
+       report
+       | added: Enum.reverse(report.added),
+         skipped: Enum.reverse(report.skipped),
+         refused: Enum.reverse(report.refused),
+         missing_tokens: missing
+     }}
+  end
+
+  defp load_one({:refused, name, message}, _folders, {entries, report}),
+    do: {entries, refuse(report, name, message)}
+
+  defp load_one({:ok, %{name: name} = source}, folders, {entries, report}) do
+    cond do
+      named?(Map.keys(entries), name) ->
+        {entries, %{report | skipped: [name | report.skipped]}}
+
+      named?(folders, name) ->
+        {entries, refuse(report, name, "a folder named #{name} already exists")}
+
+      true ->
+        {Map.put(entries, name, new_entry(source)), %{report | added: [name | report.added]}}
+    end
+  end
+
+  defp refuse(report, name, message),
+    do: %{report | refused: [%{name: name, error: message} | report.refused]}
+
+  defp named?(names, name) do
+    wanted = String.downcase(name)
+    Enum.any?(names, &(String.downcase(&1) == wanted))
+  end
+
   defp list_root(state) do
     with {:error, reason} <- File.ls(state.git.root),
          do: {:error, {:io, "cannot read #{state.git.root}: #{:file.format_error(reason)}"}}
@@ -345,6 +478,12 @@ defmodule Giulia.Projects.Sources do
     with :ok <- write(state, changed.entries), do: {:ok, changed}
   end
 
+  # Nothing known of the clone holds any longer, so the entry starts anew.
+  defp set_paused(source, paused?, state) do
+    changed = put_entry(state, new_entry(%{source | paused: paused?}))
+    with :ok <- write(state, changed.entries), do: {:ok, start_due(changed)}
+  end
+
   defp write(state, entries) do
     sources = entries |> Enum.sort() |> Enum.map(fn {_, entry} -> entry.source end)
     with {:error, message} <- SourceFile.write(state.file, sources), do: {:error, {:io, message}}
@@ -353,30 +492,39 @@ defmodule Giulia.Projects.Sources do
   defp no_task(%{task: nil}), do: :ok
   defp no_task(entry), do: conflict("#{entry.source.name} is being updated; try again later")
 
-  # The index is dropped first: a later write of it would create the folder
-  # again.
+  # Everything held for the source on disk and in memory; nothing when a part
+  # of it is in use. The index is dropped first: a later write of it would
+  # create the folder again.
   defp delete_clone(source, state) do
     path = Git.folder(state.git, source.name)
     File.rm_rf(Git.temporary_folder(state.git, source.name))
 
     case Git.ownership(state.git, source) do
-      :absent ->
-        :ok
-
       :foreign ->
         conflict("#{path} is not a clone made by Giulia; its files are left alone")
 
-      :own ->
-        with :ok <- forget(path), {:ok, _} <- File.rm_rf(path) do
-          :ok
-        else
-          :in_progress ->
-            conflict("#{source.name} is being scanned; try again later")
+      _absent_or_own ->
+        result =
+          Indexer.unless_compiling(path, fn ->
+            with :ok <- forget(path), do: delete_folders([path | Indexer.compiled_folders(path)])
+          end)
 
-          {:error, reason, file} ->
-            {:error, {:io, "cannot delete #{file}: #{:file.format_error(reason)}"}}
-        end
+        if result == :in_progress,
+          do: conflict("#{source.name} is being scanned; try again later"),
+          else: result
     end
+  end
+
+  defp delete_folders(folders) do
+    Enum.reduce_while(folders, :ok, fn folder, :ok ->
+      case File.rm_rf(folder) do
+        {:ok, _} ->
+          {:cont, :ok}
+
+        {:error, reason, file} ->
+          {:halt, {:error, {:io, "cannot delete #{file}: #{:file.format_error(reason)}"}}}
+      end
+    end)
   end
 
   defp forget(path) do
@@ -402,6 +550,7 @@ defmodule Giulia.Projects.Sources do
     %{
       source: source,
       commit: nil,
+      default_branch: nil,
       last_update: nil,
       error: nil,
       refused?: false,
@@ -423,6 +572,7 @@ defmodule Giulia.Projects.Sources do
     %{
       new_entry(source)
       | commit: if(own?, do: Git.head(state.git, path)),
+        default_branch: if(own?, do: Git.default_branch(state.git, path)),
         scan?: not Giulia.Persistence.Store.cached?(path)
     }
   end
@@ -435,7 +585,7 @@ defmodule Giulia.Projects.Sources do
     {due, later} =
       state.entries
       |> Map.values()
-      |> Enum.filter(&(&1.task == nil))
+      |> Enum.filter(&(&1.task == nil and not &1.source.paused))
       |> Enum.sort_by(&{&1.due, &1.source.name})
       |> Enum.split_with(&(&1.due <= now()))
 
@@ -487,6 +637,7 @@ defmodule Giulia.Projects.Sources do
 
     Map.merge(%{entry | error: nil, refused?: false, failures: 0, due: now() + wait}, %{
       commit: result.commit,
+      default_branch: result.default_branch,
       analysable: result.analysable,
       scan?: result.scan?,
       last_update: DateTime.utc_now()
@@ -519,7 +670,14 @@ defmodule Giulia.Projects.Sources do
     with {:ok, {change, commit}} <- fetch(git, source, path) do
       analysable = Indexer.valid_project_root?(path)
       owed? = analysable and (scan? or change != :unchanged)
-      {:ok, %{commit: commit, analysable: analysable, scan?: owed? and not scan(path, change)}}
+
+      {:ok,
+       %{
+         commit: commit,
+         default_branch: Git.default_branch(git, path),
+         analysable: analysable,
+         scan?: owed? and not scan(path, change)
+       }}
     end
   end
 
@@ -550,13 +708,15 @@ defmodule Giulia.Projects.Sources do
       name: entry.source.name,
       url: entry.source.url,
       branch: entry.source.branch,
+      followed_branch: entry.source.branch || entry.default_branch,
       credential: entry.source.credential,
+      paused: entry.source.paused,
       path: Git.folder(state.git, entry.source.name),
       state: state_of(entry),
       commit: entry.commit,
       analysable: entry.analysable,
       last_update: entry.last_update,
-      next_update: DateTime.add(DateTime.utc_now(), max(entry.due - now(), 0), :millisecond),
+      next_update: next_update(entry),
       error: entry.error
     }
 
@@ -565,6 +725,12 @@ defmodule Giulia.Projects.Sources do
       else: view
   end
 
+  defp next_update(%{source: %{paused: true}}), do: nil
+
+  defp next_update(entry),
+    do: DateTime.add(DateTime.utc_now(), max(entry.due - now(), 0), :millisecond)
+
+  defp state_of(%{source: %{paused: true}}), do: "paused"
   defp state_of(%{task: nil, error: nil, last_update: nil}), do: "waiting"
   defp state_of(%{task: nil, error: nil}), do: "up_to_date"
   defp state_of(%{task: nil, refused?: true}), do: "access_refused"

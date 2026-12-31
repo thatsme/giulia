@@ -22,9 +22,9 @@ defmodule Giulia.Daemon.Routers.Projects do
     endpoint: "GET /api/projects/sources",
     params: %{},
     returns:
-      "JSON {sources: [{name, url, branch, credential, path, state, commit, analysable, last_update, " <>
-        "next_update, error}], count}. state: waiting, cloning, updating, scanning, " <>
-        "up_to_date, access_refused or failed.",
+      "JSON {sources: [{name, url, branch, followed_branch, credential, paused, path, state, commit, " <>
+        "analysable, last_update, next_update, error}], count}. state: waiting, cloning, updating, scanning, " <>
+        "up_to_date, access_refused, failed or paused.",
     notes: "403 when GIULIA_MANAGED_PROJECTS is not true.",
     category: "projects"
   }
@@ -32,6 +32,49 @@ defmodule Giulia.Daemon.Routers.Projects do
     answer(conn, fn conn ->
       with {:ok, sources} <- Sources.list(),
            do: send_json(conn, 200, %{sources: sources, count: length(sources)})
+    end)
+  end
+
+  @skill %{
+    intent: "Save the list of project sources, to load it on another daemon",
+    endpoint: "GET /api/projects/sources/save",
+    params: %{},
+    returns:
+      "JSON {sources: [{name, url, branch, credential, paused}]}. credential is a token's name.",
+    notes: "Tokens are never included. 403 when GIULIA_MANAGED_PROJECTS is not true.",
+    category: "projects"
+  }
+  get "/save" do
+    answer(conn, fn conn ->
+      with {:ok, sources} <- Sources.list(), do: send_json(conn, 200, Sources.saved(sources))
+    end)
+  end
+
+  @skill %{
+    intent: "Load a saved list of project sources, adding those not listed yet",
+    endpoint: "POST /api/projects/sources/load",
+    params: %{
+      sources: %{required: true, in: "body", doc: "The list, as saved"},
+      dry_run: %{
+        required: false,
+        in: "query",
+        values: ~w(true false),
+        default: "false",
+        doc: "Only report what would be added"
+      }
+    },
+    returns:
+      "JSON {added: [name], skipped: [name], refused: [{name, error}], missing_tokens: [name]}. " <>
+        "202: the clones and scans go on in the background; 200 for a dry run.",
+    notes:
+      "A listed name is skipped, never changed. 422 for a body that is no list. #{@refusals}",
+    category: "projects"
+  }
+  post "/load" do
+    changing(conn, fn conn ->
+      with {:ok, dry_run?} <- flag(conn, "dry_run"),
+           {:ok, report} <- Sources.load(conn.body_params, dry_run?),
+           do: send_json(conn, if(dry_run?, do: 200, else: 202), report)
     end)
   end
 
@@ -65,12 +108,40 @@ defmodule Giulia.Daemon.Routers.Projects do
     endpoint: "POST /api/projects/sources/:name/update",
     params: %{name: @name_param},
     returns: "JSON {source}. 202: the update goes on in the background.",
-    notes: "404 for an unknown source. #{@refusals}",
+    notes: "404 for an unknown source; 409 for a paused one. #{@refusals}",
     category: "projects"
   }
   post "/:name/update" do
     changing(conn, fn conn ->
       with {:ok, source} <- Sources.update(name), do: send_json(conn, 202, %{source: source})
+    end)
+  end
+
+  @skill %{
+    intent: "Pause a project source: delete its files and index, keep its definition",
+    endpoint: "POST /api/projects/sources/:name/pause",
+    params: %{name: @name_param},
+    returns: "JSON {source}, its state paused",
+    notes: "404 for an unknown source; 409 while it is being updated or scanned. #{@refusals}",
+    category: "projects"
+  }
+  post "/:name/pause" do
+    changing(conn, fn conn ->
+      with {:ok, source} <- Sources.pause(name), do: send_json(conn, 200, %{source: source})
+    end)
+  end
+
+  @skill %{
+    intent: "Resume a paused project source: clone and scan it again",
+    endpoint: "POST /api/projects/sources/:name/resume",
+    params: %{name: @name_param},
+    returns: "JSON {source}. 202: the clone and the scan go on in the background.",
+    notes: "404 for an unknown source. #{@refusals}",
+    category: "projects"
+  }
+  post "/:name/resume" do
+    changing(conn, fn conn ->
+      with {:ok, source} <- Sources.resume(name), do: send_json(conn, 202, %{source: source})
     end)
   end
 
@@ -84,7 +155,7 @@ defmodule Giulia.Daemon.Routers.Projects do
         in: "query",
         values: ~w(true false),
         default: "false",
-        doc: "Also delete the clone, with the cached index inside it"
+        doc: "Also delete the clone, its index and its compiled files"
       }
     },
     returns: "JSON {status, name, files_deleted}",
@@ -93,7 +164,7 @@ defmodule Giulia.Daemon.Routers.Projects do
   }
   delete "/:name" do
     changing(conn, fn conn ->
-      with {:ok, delete_files?} <- flag(conn.query_params["delete_files"]),
+      with {:ok, delete_files?} <- flag(conn, "delete_files"),
            :ok <- Sources.remove(name, delete_files?) do
         send_json(conn, 200, %{status: "removed", name: name, files_deleted: delete_files?})
       end
@@ -104,7 +175,11 @@ defmodule Giulia.Daemon.Routers.Projects do
     send_json(conn, 404, %{error: "not found"})
   end
 
-  defp flag(value) when value in [nil, "false"], do: {:ok, false}
-  defp flag("true"), do: {:ok, true}
-  defp flag(_value), do: {:error, {:invalid, "delete_files must be true or false"}}
+  defp flag(conn, name) do
+    case conn.query_params[name] do
+      value when value in [nil, "false"] -> {:ok, false}
+      "true" -> {:ok, true}
+      _ -> {:error, {:invalid, "#{name} must be true or false"}}
+    end
+  end
 end

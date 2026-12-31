@@ -3,7 +3,7 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   The projects page of the monitor interface (`/ui/projects`): the GitHub
   repositories the worker clones, updates and scans itself
   (`Giulia.Projects.Sources`), with their state, and the actions add, update
-  now, change token and remove; and the names of the access tokens for private
+  now, change token, pause, resume and remove; and the names of the access tokens for private
   repositories, which can be stored, replaced and deleted. Below them, whether
   the worker manages projects or not, the number of known vulnerabilities of
   every project it knows (`Giulia.Monitor.Panels.vulnerabilities/0`).
@@ -11,6 +11,9 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   A token typed into the page is wrapped (`Giulia.Projects.Token`) as soon as
   it arrives, passed to the worker and forgotten: it is never part of the
   page's state, and the field is replaced by an empty one.
+
+  The list can be saved to a file and loaded from one, without the tokens. A
+  file is first shown as what it would add, and loaded when that is confirmed.
 
   Every rule is the worker's: the page calls the functions behind the REST
   API (`Giulia.MonitorWeb.Remote`) and shows their answer. When the worker
@@ -30,6 +33,7 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
   @refresh_ms 10_000
   @vulnerabilities_ms 60_000
   @action_timeout 150_000
+  @max_list_bytes 1_000_000
   @empty_draft %{"name" => "", "url" => "", "branch" => "", "credential" => ""}
 
   @impl true
@@ -49,7 +53,15 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
         token_field: 0,
         draft: @empty_draft,
         removing: nil,
+        loading: nil,
         message: nil
+      )
+      |> allow_upload(:list,
+        accept: ~w(.json),
+        max_entries: 1,
+        max_file_size: @max_list_bytes,
+        auto_upload: true,
+        progress: &uploaded/3
       )
 
     if connected?(socket) do
@@ -97,8 +109,15 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
         credentials={@credentials}
         removing={@removing}
       />
+      <ProjectsComponents.transfer_panel
+        :if={@sources}
+        sources={@sources}
+        upload={@uploads.list}
+        loading={@loading}
+      />
       <ProjectsComponents.token_panel
         :if={@sources}
+        sources={@sources}
         credentials={@credentials}
         field={@token_field}
       />
@@ -138,6 +157,12 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
 
   def handle_event("update", %{"name" => name}, socket),
     do: {:noreply, act(socket, :update, name, :update, [name])}
+
+  def handle_event("pause", %{"name" => name}, socket),
+    do: {:noreply, act(socket, :pause, name, :pause, [name])}
+
+  def handle_event("resume", %{"name" => name}, socket),
+    do: {:noreply, act(socket, :resume, name, :resume, [name])}
 
   # The entry is replaced whole, so it is sent as listed but for the token.
   def handle_event("credential", %{"name" => name, "credential" => credential}, socket) do
@@ -186,6 +211,31 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
      socket |> assign(removing: nil) |> act(:remove, name, :remove, [name, delete_files?])}
   end
 
+  # The form of the file field needs an event; the upload itself starts alone.
+  def handle_event("choose_list", _params, socket), do: {:noreply, socket}
+
+  def handle_event("load", _params, %{assigns: %{loading: %{done?: false} = loading}} = socket),
+    do: {:noreply, load(socket, loading.saved, false)}
+
+  def handle_event("load", _params, socket), do: {:noreply, socket}
+
+  def handle_event("close_load", _params, socket), do: {:noreply, assign(socket, loading: nil)}
+
+  defp uploaded(:list, %{done?: false}, socket), do: {:noreply, socket}
+
+  defp uploaded(:list, entry, socket) do
+    text = consume_uploaded_entry(socket, entry, fn %{path: path} -> {:ok, File.read!(path)} end)
+
+    case Jason.decode(text) do
+      {:ok, saved} ->
+        {:noreply, load(socket, saved, true)}
+
+      {:error, _} ->
+        {:noreply,
+         assign(socket, loading: nil, message: {"error", "#{entry.client_name}: not a JSON file"})}
+    end
+  end
+
   defp optional(text) do
     case String.trim(text) do
       "" -> nil
@@ -206,6 +256,16 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
     |> assign(message: {"muted", "#{name}: working…"})
     |> start_async({action, name}, fn ->
       Remote.call(worker, Sources, fun, args, @action_timeout)
+    end)
+  end
+
+  defp load(socket, saved, dry_run?) do
+    worker = socket.assigns.worker
+
+    socket
+    |> assign(loading: nil, message: {"muted", "saved list: working…"})
+    |> start_async(:load, fn ->
+      {saved, dry_run?, Remote.call(worker, Sources, :load, [saved, dry_run?], @action_timeout)}
     end)
   end
 
@@ -259,6 +319,17 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
     end
   end
 
+  def handle_async(:load, {:ok, {saved, dry_run?, {:ok, report}}}, socket) do
+    loading = %{saved: saved, report: report, done?: not dry_run?}
+    {:noreply, socket |> assign(loading: loading, message: nil) |> read()}
+  end
+
+  def handle_async(:load, {:ok, {_saved, _dry_run?, error}}, socket),
+    do: {:noreply, report(socket, :load, "saved list", error)}
+
+  def handle_async(:load, {:exit, _reason}, socket),
+    do: {:noreply, assign(socket, message: {"error", "saved list: the worker did not answer"})}
+
   def handle_async({action, name}, {:ok, result}, socket),
     do: {:noreply, socket |> report(action, name, result) |> read()}
 
@@ -296,6 +367,12 @@ defmodule Giulia.MonitorWeb.ProjectsLive do
 
   defp report(socket, :update, name, _ok),
     do: assign(socket, message: {"ok", "#{name}: update started"})
+
+  defp report(socket, :pause, name, _ok),
+    do: assign(socket, message: {"ok", "#{name} paused, its files deleted"})
+
+  defp report(socket, :resume, name, _ok),
+    do: assign(socket, message: {"ok", "#{name}: resumed"})
 
   defp report(socket, :credential, name, _ok),
     do: assign(socket, message: {"ok", "#{name}: token changed"})

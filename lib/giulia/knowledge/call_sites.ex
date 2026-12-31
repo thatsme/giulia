@@ -7,10 +7,13 @@ defmodule Giulia.Knowledge.CallSites do
   Sites are found in the AST, so formatting does not matter: a piped call
   (`x |> :ranch.procs(:connections)`, where the piped value is argument
   0), a call split across lines, a call through an alias (`as:` included)
-  or `__MODULE__`, and a capture `&Mod.fun/n`, whose argument is never
+  or `__MODULE__`, a call on an attribute that holds a module
+  (`@m.fun()`), and a capture `&Mod.fun/n`, whose argument is never
   resolved. Whole module bodies are walked, so calls in `test`,
-  `setup` and `describe` blocks are found. Code inside `quote` is not a
-  call site of the module that contains it.
+  `setup` and `describe` blocks, in attribute values, and in the guards,
+  patterns and default values of a function head are found. Code inside
+  `quote` and typespecs are not call sites of the module that contains
+  them.
 
   The argument at the requested position is resolved through literals,
   aliases, `__MODULE__`, module attributes (`@name value` set earlier in
@@ -23,13 +26,20 @@ defmodule Giulia.Knowledge.CallSites do
 
   Patterns name the module as written in Elixir (`GenServer`,
   `OpcUA.Server`) or Erlang (`:ranch`), then a function and an optional
-  arity: `:ranch.procs/2`, `:ranch.procs`, `:ranch.*`.
+  arity: `:ranch.procs/2`, `:ranch.procs`, `:ranch.*`. For unqualified
+  calls `Mod.*` means the functions `Mod` defines, and in a module that
+  imports `Mod` any call that is neither its own function nor Kernel's.
   """
 
   alias Giulia.AST.Extraction
   alias Giulia.AST.LexicalScope
 
   @def_types [:def, :defp, :defmacro, :defmacrop, :defguard, :defguardp]
+  @kernel_names [Kernel, Kernel.SpecialForms]
+                |> Enum.flat_map(&(&1.__info__(:functions) ++ &1.__info__(:macros)))
+                |> Enum.map(&elem(&1, 0))
+                |> MapSet.new()
+  @source_globs ["*.ex", "*.exs", "*.erl"]
   @fresh_scope_calls [:test, :setup, :setup_all]
   @typespec_attrs [:spec, :type, :typep, :opaque, :callback, :macrocallback, :doc, :moduledoc]
   @max_depth 8
@@ -71,7 +81,9 @@ defmodule Giulia.Knowledge.CallSites do
   Call sites in an indexed project: every file in its index (`lib/`,
   `test/` and the other scan roots), read from disk. `mfa` is a pattern
   list for `parse_patterns/1`; `arg` the 0-based argument position
-  (default 0).
+  (default 0). `not_scanned` counts, per top-level folder, the Elixir and
+  Erlang files Git tracks that are not in the index (`"."` is the project
+  folder itself); it is `nil` where Git cannot tell.
   """
   @spec check_project(String.t(), map()) :: {:ok, map()} | {:error, String.t()}
   def check_project(project_path, params) do
@@ -89,7 +101,57 @@ defmodule Giulia.Knowledge.CallSites do
           end
         end)
 
-      {:ok, find(sources, patterns, position)}
+      not_scanned = not_scanned(project_path, Enum.map(sources, &elem(&1, 0)))
+      result = find(sources, patterns, position)
+
+      {:ok,
+       Map.merge(result, %{
+         not_scanned: not_scanned,
+         notes: result.notes ++ not_scanned_note(not_scanned)
+       })}
+    end
+  end
+
+  # `safe.directory`: the project is often mounted from a host where another
+  # user owns it. `core.fsmonitor`: a project's own setting could name a
+  # program for Git to run.
+  defp not_scanned(project_path, scanned) do
+    args =
+      ["-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-C", project_path] ++
+        ["ls-files", "-z", "--" | @source_globs]
+
+    with git when is_binary(git) <- System.find_executable("git"),
+         {output, 0} <- System.cmd(git, args, stderr_to_stdout: true) do
+      scanned = MapSet.new(scanned, &Path.relative_to(&1, project_path))
+
+      output
+      |> String.split("\0", trim: true)
+      |> Enum.reject(&MapSet.member?(scanned, &1))
+      |> Enum.frequencies_by(&top_folder/1)
+      |> Enum.map(fn {folder, files} -> %{folder: folder, files: files} end)
+      |> Enum.sort_by(& &1.folder)
+    else
+      _ -> nil
+    end
+  end
+
+  defp top_folder(path) do
+    case Path.split(path) do
+      [_file] -> "."
+      [folder | _] -> folder
+    end
+  end
+
+  defp not_scanned_note(nil), do: []
+
+  defp not_scanned_note(folders) do
+    case Enum.reject(folders, &(&1.folder == ".")) do
+      [] ->
+        []
+
+      folders ->
+        list = Enum.map_join(folders, ", ", &"#{&1.folder}: #{&1.files}")
+        ["Calls in source files outside the index are not found (#{list})."]
     end
   end
 
@@ -187,7 +249,15 @@ defmodule Giulia.Knowledge.CallSites do
     case Sourceror.parse_string(source) do
       {:ok, ast} ->
         lines = source |> String.split(["\r\n", "\n"]) |> List.to_tuple()
-        env = %{scope: LexicalScope.new(), attrs: %{}, vars: %{}, ctx: :module}
+
+        env = %{
+          scope: LexicalScope.new(),
+          attrs: %{},
+          vars: %{},
+          ctx: :module,
+          defs: MapSet.new()
+        }
+
         st = %{patterns: patterns, position: position, sites: [], path: path, lines: lines}
         {_env, st} = walk_seq([ast], env, st)
         {:ok, Enum.reverse(st.sites)}
@@ -205,7 +275,7 @@ defmodule Giulia.Knowledge.CallSites do
         LexicalScope.directive?(stmt) ->
           {%{env | scope: LexicalScope.apply_directive(stmt, env.scope)}, st}
 
-        match?({:@, _, [{name, _, [_]}]} when is_atom(name), stmt) ->
+        match?({:@, _, [{name, _, [_]}]} when name not in @typespec_attrs, stmt) ->
           {:@, _, [{name, _, [value]}]} = stmt
           {%{env | attrs: Map.put(env.attrs, name, {value, env})}, walk(value, env, st)}
 
@@ -229,11 +299,9 @@ defmodule Giulia.Knowledge.CallSites do
   defp walk({kind, _, _} = node, env, st) when kind in [:defmodule, :defprotocol, :defimpl] do
     case Extraction.module_frame(node, env.scope.module) do
       {:ok, name, body} ->
-        walk(
-          body,
-          %{env | scope: %{env.scope | module: name}, attrs: %{}, vars: %{}, ctx: :module},
-          st
-        )
+        scope = %{env.scope | module: name}
+        env = %{env | scope: scope, attrs: %{}, vars: %{}, ctx: :module, defs: defined(body)}
+        walk(body, env, st)
 
       :skip ->
         st
@@ -241,7 +309,8 @@ defmodule Giulia.Knowledge.CallSites do
   end
 
   defp walk({def_type, _, [head | rest]}, env, st) when def_type in @def_types do
-    walk(rest, %{env | vars: params(head), ctx: :fn}, st)
+    env = %{env | vars: params(head), ctx: :fn}
+    walk(rest, env, walk(head_parts(head), env, st))
   end
 
   defp walk({:@, _, [{attr, _, _}]}, _env, st) when attr in @typespec_attrs, do: st
@@ -287,15 +356,16 @@ defmodule Giulia.Knowledge.CallSites do
     end
   end
 
-  defp walk({{:., _, [_mod, fun]}, _meta, args} = node, env, st)
+  defp walk({{:., _, [mod, fun]}, _meta, args} = node, env, st)
        when is_atom(fun) and is_list(args) do
     case remote_call(node, env) do
       {:ok, module, fun, args, meta} ->
         st = maybe_site(st, module, fun, args, meta, env, false, nil, "remote")
         walk(args, env, st)
 
+      # Not a call on a module: `Mod.fun(x).field` holds one on the left.
       :skip ->
-        walk(args, env, st)
+        walk(args, env, walk(mod, env, st))
     end
   end
 
@@ -341,8 +411,10 @@ defmodule Giulia.Knowledge.CallSites do
     candidates = [{env.scope.module, "local"} | imported]
 
     matching =
-      Enum.find(candidates, fn {module, _form} ->
-        is_binary(module) and Enum.any?(st.patterns, &matches?(&1, module, name, arity))
+      Enum.find(candidates, fn {module, form} ->
+        is_binary(module) and
+          Enum.any?(st.patterns, &matches?(&1, module, name, arity)) and
+          (named?(st.patterns, module, name) or function_of?(form, name, env))
       end)
 
     case matching do
@@ -353,6 +425,18 @@ defmodule Giulia.Knowledge.CallSites do
       nil ->
         st
     end
+  end
+
+  defp named?(patterns, module, name) do
+    Enum.any?(patterns, &(&1.module == module and &1.function == Atom.to_string(name)))
+  end
+
+  # `Mod.*` matches any name, and in the AST operators and syntax are calls.
+  defp function_of?("local", name, env), do: MapSet.member?(env.defs, name)
+
+  defp function_of?("imported", name, env) do
+    not MapSet.member?(env.defs, name) and not MapSet.member?(@kernel_names, name) and
+      name |> Atom.to_string() |> String.match?(~r/^[a-z_]\w*[?!]?$/u)
   end
 
   defp arity({:capture, arity}), do: arity
@@ -493,6 +577,36 @@ defmodule Giulia.Knowledge.CallSites do
 
   defp params(_head), do: %{}
 
+  # What a function head evaluates: its patterns, default values and guards,
+  # without the name it defines.
+  defp head_parts({:when, _, [call | guards]}), do: [head_parts(call) | guards]
+  defp head_parts({_name, _, args}) when is_list(args), do: args
+  defp head_parts(_head), do: []
+
+  # The names of the functions and macros a module body defines.
+  defp defined(body) do
+    {_body, names} =
+      Macro.prewalk(body, [], fn
+        {:defmodule, _, _}, acc ->
+          {nil, acc}
+
+        {:quote, _, _}, acc ->
+          {nil, acc}
+
+        {type, _, [head | _]} = node, acc when type in @def_types or type == :defdelegate ->
+          {node, [def_name(head) | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    MapSet.new(names)
+  end
+
+  defp def_name({:when, _, [call | _]}), do: def_name(call)
+  defp def_name({name, _, _}) when is_atom(name), do: name
+  defp def_name(_head), do: nil
+
   defp context_vars(args) do
     args
     |> Enum.reject(&is_list/1)
@@ -538,6 +652,15 @@ defmodule Giulia.Knowledge.CallSites do
   end
 
   defp module_name({:__MODULE__, _, _}, %{scope: %{module: m}}) when is_binary(m), do: {:ok, m}
+
+  # `@m` set earlier in the module to a module's name.
+  defp module_name({:@, _, [{name, _, ctx}]}, env) when is_atom(name) and is_atom(ctx) do
+    case env.attrs do
+      %{^name => {value, value_env}} -> module_name(value, value_env)
+      _ -> :skip
+    end
+  end
+
   defp module_name({:__block__, _, [atom]}, env) when is_atom(atom), do: module_name(atom, env)
 
   defp module_name(atom, _env) when is_atom(atom) and atom not in [nil, true, false] do
