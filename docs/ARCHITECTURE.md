@@ -1,6 +1,6 @@
 # Giulia Architecture
 
-> **Document version**: Build 319 · v0.5.0 · 2026-12-31
+> **Document version**: Build 320 · v0.5.0 · 2027-01-01
 >
 > This document describes the architecture as of the build above. If the build
 > counter in `mix.exs` is higher, sections may be out of date — re-audit against
@@ -29,7 +29,7 @@ memory across invocations.
  +-----------------------------+
  |   giulia-worker  :4000      |
  |   (Bandit + Plug.Router)    |
- |   91 API endpoints          |
+ |   92 API endpoints          |
  |   MCP server (/mcp)         |
  +-----------------------------+
 ```
@@ -59,8 +59,8 @@ started from that image, differentiated by the `GIULIA_ROLE` environment variabl
 |  | - Property Graph           |    |   connection to worker    | |
 |  | - Semantic search           |    | - Burst detection         | |
 |  | - EmbeddingServing          |    | - High-frequency runtime  | |
-|  | - 91 API endpoints          |    |   snapshots               | |
-|  | - MCP server (76 tools)     |    | - Performance profiling   | |
+|  | - 92 API endpoints          |    |   snapshots               | |
+|  | - MCP server (77 tools)     |    | - Performance profiling   | |
 |  | - CubDB persistence         |    |                           | |
 |  | - ArcadeDB L3 snapshots     |    | Skips:                    | |
 |  |                             |    |  EmbeddingServing (~90MB) | |
@@ -265,7 +265,7 @@ On-disk key-value store for surviving restarts without re-scanning.
 
 - **Code-digest envelope**: graph and metrics are persisted wrapped in a
   `%{digest: <12-char hex>, payload: <data>}` envelope. The digest is
-  computed by `Knowledge.CodeDigest` from the BEAM md5 of 32 code-tier
+  computed by `Knowledge.CodeDigest` from the BEAM md5 of 33 code-tier
   modules (`Builder`, `Metrics` and every module they compute with, directly
   or not, plus the enrichment tier; a test derives the list from the compiled
   code) and the content md5 of six config files (`scoring.json`,
@@ -390,7 +390,7 @@ without recompilation:
 | `enrichment_sources.json` | `Enrichment.Registry` | Registered enrichment sources: parser module and per-source severity map (Credo categories, the 47 Dialyzer warning names, Sobelow confidence groups, coverage checks) |
 | `otp_checks.json` | `Config.OtpChecks` | MFA patterns and thresholds of the OTP process-architecture checks (`GET /api/knowledge/otp_risks`): blocking calls in `init/1`, missing catch-all `handle_info/2`, synchronous call chains, singleton bottlenecks, `:one_for_all` use |
 | `dispatch_invariants.json` | `Config.DispatchInvariants` | Project-root markers, OTP/framework implicit functions, known external behaviour callback signatures, Phoenix HTTP verbs (v0.3.8+) |
-| `relevance.json` | `Config.Relevance` | Bucket boundaries for `?relevance=high\|medium\|all` on `dead_code` / `conventions` / `duplicates` (v0.3.8+) |
+| `relevance.json` | `Config.Relevance` | Bucket boundaries for `?relevance=high\|medium\|all` on `dead_code` / `conventions` / `duplicates` (v0.3.8+), and `code_copies.min_size` |
 
 All are loaded once at daemon startup and cached in `:persistent_term`.
 All except `relevance.json` are tracked by the CodeDigest envelope (see
@@ -430,6 +430,9 @@ Giulia.AST.Extraction           Macro.traverse/4 with enclosing-module
     |                           (Outer.Inner, three levels deep);
     |                           function_info carries :module so sibling
     |                           modules don't collapse on {name, arity}
+    v
+Giulia.AST.BodyFingerprint      per def/defp: hash and size of its code
+    |                           without names and layout
     v
 Context.Store (ETS)             {:ast, project_path, file_path}
     |                           modules, functions, specs, structs
@@ -499,9 +502,6 @@ parsed), `building` (files indexed, post-scan work running), `idle` (ready),
      application, which the tracer reads from the running Mix project. A failed
      compile is kept beside them with its error until one succeeds. `Advisories.Usage` reads from
      them which modules refer to a package (`docs/plans/compiled-call-records.md`).
-     `Compiled.Edges` derives a graph from them, which only the temporary
-     `Compiled.Comparison` (`GET /api/index/call_records/comparison`) uses. That
-     endpoint alone can compile a project for `dev`, into a build folder of its own.
   3. Build the knowledge graph from the ASTs and publish it (ETS, L2, ArcadeDB
      notice). The build runs in the pipeline task; the publish is a synchronous
      call to `Knowledge.Store`.
@@ -913,6 +913,7 @@ coordinator, but the actual logic is split across purpose-built modules:
 | `Knowledge.Behaviours` | Behaviour integrity checking (callback validation, macro-aware) |
 | `Knowledge.Conventions` | Convention violation detection via AST (Tier 1 metadata + Tier 2 patterns) |
 | `Knowledge.Insights` | High-level code insights: orphan specs, logic flow, style oracle |
+| `Knowledge.CodeCopies` | Functions with the same code (`GET /api/knowledge/code_copies`): groups equal fingerprints at request time and says whether a group is in product code, tests or both (`TestFiles.test_file?/1`) |
 | `Knowledge.CallSites` | Call sites of any remote function (Elixir, OTP, dependencies, project) in any formatting, with one argument resolved through aliases, `__MODULE__`, module attributes and block-local variables; counts the tracked source files outside the index |
 | `Knowledge.UndefinedCalls` | Undefined-call detection: compiled route (`UndefinedCalls.Compiled`, `:xref` over the project's BEAMs; a module is fresh when its `.beam` is newer than its source, or when the source was last modified before the start of the project's last successful compile) and source route (`Walker` call collection with enclosing-call ids, `Scope` definition table, `Using`/`Expansions` for `use` and `@before_compile`, `Dependencies` for dependency modules read from the project's dependency source, never run; a call inside a dependency macro's arguments is unverified, never a finding) |
 | `Knowledge.Otp` | OTP process-architecture checks (`GET /api/knowledge/otp_risks`) |
@@ -1058,7 +1059,7 @@ directly as structured tool calls, without constructing HTTP requests.
 | Module | Responsibility |
 |--------|---------------|
 | `MCP.Server` | Anubis MCP server — handles `tools/call`, `tools/list`, `resources/read` |
-| `MCP.ToolSchema` | Auto-generates 76 MCP tool definitions from `@skill` annotations on sub-routers (76 skills minus `GET /api/monitor/stream`, an SSE event stream and so not MCP-compatible) |
+| `MCP.ToolSchema` | Auto-generates 77 MCP tool definitions from `@skill` annotations on sub-routers (77 skills minus `GET /api/monitor/stream`, an SSE event stream and so not MCP-compatible) |
 | `MCP.ResourceProvider` | 5 resource templates (`giulia://projects/`, `giulia://modules/`, `giulia://graph/`, `giulia://skills/`, `giulia://status`) |
 | `Daemon.Plugs.McpAuth` | Bearer token authentication via `GIULIA_MCP_KEY` env var (constant-time comparison) |
 | `Daemon.Plugs.McpForward` | Runtime forwarder to Anubis StreamableHTTP transport (defers init to avoid persistent_term race) |
@@ -1215,7 +1216,7 @@ Sub-routers and their domains:
 | Prefix              | Router                 | Routes | Domain                              |
 |---------------------|------------------------|--------|-------------------------------------|
 | /api/index          | Routers.Index          | 10     | Module/function index, status, scan, enrichment ingest, verify, compact, complexity |
-| /api/knowledge      | Routers.Knowledge      | 31     | Graph queries, metrics, insights, topology, conventions, OTP risks, supervision, call sites, undefined calls |
+| /api/knowledge      | Routers.Knowledge      | 33     | Graph queries, metrics, insights, topology, conventions, OTP risks, supervision, call sites, undefined calls |
 | /api/intelligence   | Routers.Intelligence   | 6      | Briefing, preflight, architect, validate, report_rules |
 | /api/runtime        | Routers.Runtime        | 16     | BEAM introspection, trace, connect, profiles, ingest, observations |
 | /api/search         | Routers.Search         | 3      | Text search, semantic search, semantic status |
@@ -1239,7 +1240,7 @@ introduced a shared edge + per-domain facades so the contract lives once:
 | Module | Responsibility |
 |--------|---------------|
 | `Daemon.Edge` | Domain-agnostic protocol edge: `resolve_ready/1` (host->container path resolution + scan-readiness via `Helpers.ready_state/1`, returns plain data + actionable hint) and `not_ready_message/1`. Shared by every domain and both protocols. |
-| `Knowledge.Facade` | Per-domain coerce + Store call for knowledge endpoints (impact, style_oracle, unprotected_hubs, duplicates, pre_impact_check): owns defaults (depth/top_k/thresholds), response normalization, the `schema_version` stamp, and the embedding-availability check. |
+| `Knowledge.Facade` | Per-domain coerce + Store call for knowledge endpoints (impact, style_oracle, unprotected_hubs, duplicates, code_copies, pre_impact_check): owns defaults (depth/top_k/thresholds), response normalization, the `schema_version` stamp, and the embedding-availability check. |
 | `Search.Facade` | Same for the search domain (semantic): canonical result shape + `top_k` default. |
 
 Three layers: **edge** (resolve + readiness) -> **domain facade** (coerce +
@@ -1662,6 +1663,7 @@ returning after a few releases.
 | Build 311 (unreleased after v0.5.0) | 2026-12-28 | `GET /api/knowledge/dependency_audit`: status, coverage, path dependencies from `mix.exs`; a refused advisory dump can be accepted by its ETag (Section 6). |
 | Build 314 (unreleased after v0.5.0) | 2026-12-28 | Known vulnerabilities in one line (`Advisories.summary/3`): in the architect brief and, for each project the worker knows, on the projects page (Section 6) |
 | Build 315 (unreleased after v0.5.0) | 2026-12-28 | Call records version 4: lines only where they hold what brings the reference in, places in templates, hashes of templates and external resources, structs in types (Section 6) |
+| Build 320 (unreleased after v0.5.0) | 2027-01-01 | `AST.BodyFingerprint` records a fingerprint of each `def` and `defp` when its file is parsed (AST cache schema 14), and `Knowledge.CodeCopies` groups them. The temporary `Compiled.Edges`, `Compiled.Comparison` and `Compiled.CallbackCheck` are removed; the call records stay, for `Advisories.Usage`. Sections 4, 5, 6, 8 and 13. |
 | Build 319 (unreleased after v0.5.0) | 2026-12-31 | `CallSites` follows calls on attributes, before a field and in function heads, and counts tracked files outside the index; `Supervision` reads child specs built by functions of the module; `pre_impact_check` lists test callers. Sections 8 and 18. |
 | Build 318 (unreleased after v0.5.0) | 2026-12-30 | The list of project sources can be saved and loaded, and a source paused, over REST and on the projects page; removing a source with its files deletes its compiled files too (Sections 6, 13, 16) |
 | Build 317 (unreleased after v0.5.0) | 2026-12-30 | Builder pass 16: test blocks are callers in the graph (Section 8) |

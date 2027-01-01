@@ -682,37 +682,6 @@ Payload formats per tool:
 
 ---
 
-### GET /api/index/call_records/comparison
-
-Temporary. Compares the project's knowledge graph and dead-code list with those
-its stored call records give, and changes neither. It is removed by build 320 at
-the latest (`docs/plans/compiled-call-records.md`), and is therefore not listed by
-the discovery endpoints or offered over MCP.
-
-**Parameters (query string):**
-
-| Param   | Required | Description |
-|---------|----------|-------------|
-| `path`  | Yes      | Project path |
-| `dev`   | No       | `false` compares the test environment only. By default the project is also compiled with `MIX_ENV=dev`; the first time this compiles its dependencies too, which can take minutes |
-| `names` | No       | `true` returns the differing modules and functions instead of counts |
-
-The default answer holds counts only: no module, function or path of the project.
-
-| Field | Meaning |
-|-------|---------|
-| `environments` | Environments whose records were used |
-| `environments_missing` | Those left out, with the reason: `not requested` or `did not compile`. Without `dev`, code only dev compiles looks unused |
-| `functions`, `modules` | Edges into functions, and connected pairs of modules: the number `today` and from `records`, and the `missing` and `added` ones per rule. `inferred`: added edges no resolved call supports, per rule that derived them; they are not explained |
-| `dead_code` | Functions reported `today` and from `records`; `newly_reported` and `no_longer_reported` per rule; `only_uncompiled`: called only in tests or other files that are not compiled; `named_in`: named only in a script, compose or CI file; `not_started`: start functions of modules nothing was found to start, whose only mention is the `child_spec/1` generated in the module itself; `not_determined`: functions whose name occurs in the project only as an atom, with file and line when `names=true`; `kept_by_inferred`: functions that only inferred edges keep out of all these, per rule |
-| `callback_check` | Callback edges `checked` against the loaded modules, and those that `failed` per reason: the behaviour is not declared, has no such callback, or the module does not define it. `not_run`: environments the check could not run for |
-| `rules` | The specification behind each rule in the answer. Differences no rule covers are under `unexplained` |
-| `unreadable_modules`, `unknown_behaviours` | Compiled modules, and behaviours, that could not be read |
-
-**Errors:** 404 when the project has no call records, which a scan creates.
-
----
-
 ### GET /api/index/complexity
 
 Rank functions by cognitive complexity (Sonar-style, nesting-aware scoring).
@@ -2339,7 +2308,7 @@ curl "http://localhost:4000/api/knowledge/struct_lifecycle?path=/projects/Giulia
 
 ### GET /api/knowledge/duplicates
 
-Find public functions that describe themselves alike, using embedding cosine similarity. What is compared is the module, name and arity of each function with its `@doc` and `@spec`; the body is not read. Copied code under another name and documentation is therefore not found, and two functions with similar names and documentation are listed even when their code differs. Private functions are not compared. Requires active `EmbeddingServing`.
+Find public functions that describe themselves alike, using embedding cosine similarity. What is compared is the module, name and arity of each function with its `@doc` and `@spec`; the body is not read. Copied code under another name and documentation is therefore not found, and two functions with similar names and documentation are listed even when their code differs. Private functions are not compared. [code_copies](#get-apiknowledgecode_copies) compares code. Requires active `EmbeddingServing`.
 
 **Parameters (query string):**
 
@@ -2417,6 +2386,78 @@ curl "http://localhost:4000/api/knowledge/duplicates?path=/projects/Giulia&thres
   ]
 }
 ```
+
+---
+
+### GET /api/knowledge/code_copies
+
+Functions with the same code, `def` and `defp`, under any name. A group is exact: there is no score, and no embedding model is needed.
+
+A function is compared as a whole: all its clauses in order, each with its argument patterns, default values, guard and body. Ignored are the names of variables, the function's own name (a recursive call is "itself"), `def` against `defp`, docs, specs, comments and layout. `x |> f(a)` equals `f(x, a)`, and `_name` equals `_`. Literals count: the same shape with another number, string, atom or key is not a copy. Module names are compared in full, through the aliases in effect.
+
+Not listed: code inside `quote`, functions brought in by `use`, `defrecord` and `defexception` functions, `def unquote(name)`, and files whose opening comment says both "generated" and "do not edit". A `defimpl` for several types is one function.
+
+**Parameters (query string):**
+
+| Param      | Required | Description |
+|------------|----------|-------------|
+| `path`     | Yes      | Host-side project path |
+| `min_size` | No       | Smallest function listed (default: `code_copies.min_size` in `relevance.json`, 15) |
+| `max`      | No       | Maximum groups to return (default: 20) |
+| `all`      | No       | `true` also lists the groups whose members are all in test files |
+
+A `min_size` or `max` that is not a number above 0 gives the default.
+
+**Example:**
+
+```bash
+curl "http://localhost:4000/api/knowledge/code_copies?path=/projects/my_project"
+```
+
+**Response:**
+
+```json
+{
+  "min_size": 15,
+  "total": 7,
+  "count": 7,
+  "tests_only_left_out": 3,
+  "groups": [
+    {
+      "copies": 2,
+      "size": 17,
+      "where": "product",
+      "module_names": ["@timeout", "headers/1"],
+      "members": [
+        {
+          "module": "Shop.Invoices",
+          "function": "fetch",
+          "arity": 2,
+          "file": "/projects/my_project/lib/shop/invoices.ex",
+          "line": 40,
+          "end_line": 52
+        },
+        {
+          "module": "Shop.Orders",
+          "function": "download",
+          "arity": 2,
+          "file": "/projects/my_project/lib/shop/orders.ex",
+          "line": 18,
+          "end_line": 30
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `size` counts the variables, literals, module names, calls and operators of all clauses. Groups are ordered by copies times size.
+- `where` is `product`, `tests` or `both`. A test file is under the project's `test/`, or under `apps/<app>/test/` of an umbrella, or its name ends in `_test.exs`.
+- `tests_only_left_out` counts the groups found only in tests, which are left out by default.
+- `module_names` lists what each module gives a meaning of its own: attributes, `__MODULE__`, and calls to local or imported functions. They are written alike in every copy but can differ in effect, so they need a look before the copies are merged.
+- `total` counts the groups; `count` those in the answer.
+
+Copied blocks inside larger functions, single clauses that are alike, and near copies are not found.
 
 ---
 
@@ -5017,7 +5058,7 @@ The MCP server only starts if `GIULIA_MCP_KEY` is set to a non-empty value. With
 
 ### How It Works
 
-The 85 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint and the 8 project source endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 76 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
+The 86 `@skill`-annotated sub-router endpoints are exposed as MCP tools, minus the SSE endpoint and the 8 project source endpoints (see [Excluded Endpoints](#excluded-endpoints) below) — 77 tools in total. The mapping is generated at boot by `Giulia.MCP.ToolSchema` from the same `@skill` annotations that power the Discovery API.
 
 **Tool naming convention** — endpoint path maps to tool name:
 
@@ -5073,7 +5114,7 @@ Five resource templates are available via the `giulia://` URI scheme:
 
 The SSE stream (`/api/monitor/stream`) is excluded from MCP: it is not compatible with the tool call/response model. The project source endpoints (`/api/projects/sources`) are excluded because they add code that the worker compiles and runs, and the token endpoints (`/api/projects/credentials`) because they handle secrets. `POST /api/advisories/accept` is excluded because a person has to decide it.
 
-The gap between the 91 REST endpoints and the 76 MCP tools is the 6 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint and the 8 project source endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
+The gap between the 92 REST endpoints and the 77 MCP tools is the 6 core endpoints (defined directly in the Endpoint module, not `@skill`-annotated sub-router routes) plus the SSE endpoint and the 8 project source endpoints. The static `/favicon.ico` route is not an API endpoint and is excluded from the REST count.
 
 ---
 
@@ -5083,14 +5124,14 @@ The gap between the 91 REST endpoints and the 76 MCP tools is the 6 core endpoin
 |--------------|-------|-----------------------|
 | Core         | 6     | `/health`, `/api/*`   |
 | Index        | 10    | `/api/index/*`        |
-| Knowledge    | 32    | `/api/knowledge/*`    |
+| Knowledge    | 33    | `/api/knowledge/*`    |
 | Intelligence | 6     | `/api/intelligence/*`, `/api/briefing/*`, `/api/brief/*`, `/api/plan/*` |
 | Runtime      | 16    | `/api/runtime/*`      |
 | Search       | 3     | `/api/search/*`       |
 | Monitor      | 5     | `/api/monitor/*`      |
 | Discovery    | 5     | `/api/discovery/*`    |
 | Projects     | 8     | `/api/projects/sources/*` |
-| MCP          | 76    | `/mcp` (tools) + `giulia://` (resources) |
-| **Total**    | **91 REST + 76 MCP tools** |                |
+| MCP          | 77    | `/mcp` (tools) + `giulia://` (resources) |
+| **Total**    | **92 REST + 77 MCP tools** |                |
 
-Note: The 91 REST total includes 6 core endpoints defined in the Endpoint module. The 8 sub-routers contribute 85 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 76 MCP tools are auto-generated from these same skills (minus the SSE endpoint and the project source endpoints; core endpoints are not exposed via MCP).
+Note: The 92 REST total includes 6 core endpoints defined in the Endpoint module. The 8 sub-routers contribute 86 self-describing skills via the `@skill` decorator pattern, queryable at runtime through the Discovery API. The 77 MCP tools are auto-generated from these same skills (minus the SSE endpoint and the project source endpoints; core endpoints are not exposed via MCP).

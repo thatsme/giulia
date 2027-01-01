@@ -95,11 +95,6 @@ defmodule Giulia.Compiled.RecordsTest do
     cart = Enum.find_value(records.files, fn {f, r} -> f =~ "cart.ex" && hd(r.modules) end)
     assert cart.behaviours == [Shop.Store]
     assert cart.wrappers == %{{"Shop.Cart", "total", 1} => {"Shop.Cart", "total", 2}}
-
-    assert Giulia.Compiled.BeamReader.callbacks(Shop.Store, records.ebin_dirs) == [{"fetch", 1}]
-    assert {"handle_call", 3} in Giulia.Compiled.BeamReader.callbacks(GenServer, [])
-    assert Giulia.Compiled.BeamReader.callbacks(Inspect, []) == [{"inspect", 2}]
-    assert Giulia.Compiled.BeamReader.callbacks(Shop.Missing, records.ebin_dirs) == :unknown
   end
 
   # A macro call leaves nothing in the compiled module.

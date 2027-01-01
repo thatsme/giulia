@@ -7,7 +7,7 @@ This document is the per-variable reference for the most-tuned JSON files in `pr
 - [`scan_defaults.json`](#scan_defaultsjson) — universal source-root list for Mix projects
 - [`otp_checks.json`](#otp_checksjson) — patterns and thresholds of the OTP process-architecture checks
 
-`priv/config/` also holds `enrichment_sources.json`, `dispatch_invariants.json` and `relevance.json`, which have no per-variable section here — see `ARCHITECTURE.md` §5 for what each controls.
+`priv/config/` also holds `enrichment_sources.json`, `dispatch_invariants.json` and `relevance.json`, which have no per-variable section here — see `ARCHITECTURE.md` §5 for what each controls. In `relevance.json`, `code_copies.min_size` (default 15) is the size from which `/api/knowledge/code_copies` lists functions; an override file without it uses the default.
 
 All are loaded once at daemon startup and cached in `:persistent_term` for free reads. All except `relevance.json` are tracked by `Knowledge.CodeDigest` so edits invalidate the L2 cache automatically; `relevance.json` filters responses at read time and needs no invalidation.
 

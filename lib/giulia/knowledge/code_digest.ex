@@ -55,6 +55,7 @@ defmodule Giulia.Knowledge.CodeDigest do
     Giulia.Knowledge.TestReferences,
     Giulia.Knowledge.Topology,
     Giulia.AST.Analysis,
+    Giulia.AST.BodyFingerprint,
     Giulia.AST.Complexity,
     Giulia.AST.Delegate,
     Giulia.AST.Extraction,

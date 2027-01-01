@@ -58,7 +58,9 @@ defmodule Giulia.Persistence.Store do
   #      if/case/for and all clauses but the first were not scored.
   # v13: the complexity of cached functions left out their own rescue, catch,
   #      else and after sections.
-  @schema_version 13
+  # v14: cached functions have no `:body` (fingerprint of their code), so
+  #      copies could not be found.
+  @schema_version 14
 
   # Client API
 

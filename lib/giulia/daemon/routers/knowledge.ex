@@ -1042,6 +1042,48 @@ defmodule Giulia.Daemon.Routers.Knowledge do
   end
 
   # -------------------------------------------------------------------
+  # GET /api/knowledge/code_copies — Functions with the same code
+  # -------------------------------------------------------------------
+  @skill %{
+    intent:
+      "Find copied code: functions with the same body under any name (def and defp, exact, no embeddings)",
+    endpoint: "GET /api/knowledge/code_copies",
+    params: %{
+      path: %{required: true, in: "query", doc: "Absolute project path"},
+      min_size: %{
+        required: false,
+        in: "query",
+        doc:
+          "Smallest function listed, in variables, literals, module names, calls and operators of all clauses (default: code_copies.min_size in relevance.json, 15)"
+      },
+      max: %{required: false, in: "query", default: "20", doc: "Max groups returned"},
+      all: %{
+        required: false,
+        in: "query",
+        default: "false",
+        doc: "true also lists the groups whose members are all in test files"
+      }
+    },
+    returns:
+      "JSON groups of functions with the same code, by copies times size: where (product, tests, both), module_names, members with file and lines; total and tests_only_left_out count the groups",
+    notes:
+      "Equal but for variable names, the function's own name, def/defp, docs and layout; x |> f(a) is f(x, a). Literals count. Names in module_names (attributes, local or imported functions) may mean something else in each module. Similar names and docs are /duplicates.",
+    category: "knowledge"
+  }
+  get "/code_copies" do
+    case Giulia.Daemon.Edge.resolve_ready(conn.query_params) do
+      {:error, :missing_path} ->
+        send_json(conn, 400, %{error: "Missing required query param: path"})
+
+      {:not_ready, info} ->
+        send_not_ready(conn, info)
+
+      {:ok, project_path} ->
+        send_json(conn, 200, Giulia.Knowledge.Facade.code_copies(project_path, conn.query_params))
+    end
+  end
+
+  # -------------------------------------------------------------------
   # GET /api/knowledge/audit — Unified audit (all 4 Principal Consultant features)
   # -------------------------------------------------------------------
   @skill %{

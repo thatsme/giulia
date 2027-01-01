@@ -9,7 +9,7 @@ defmodule Giulia.Compiled.Records do
   compiled with, the templates and other `@external_resource` files each source
   file was compiled with, the `elixirc_paths` of each application, and what the tracer saw
   in files that have no module of their own. `Giulia.Advisories.Usage` reads which modules refer to a
-  package from them; `Giulia.Compiled.Comparison` compares them with the graph.
+  package from them.
   See `docs/plans/compiled-call-records.md`.
 
   The compile's outcome is what it would be without the records:

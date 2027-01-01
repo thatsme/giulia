@@ -1,7 +1,7 @@
 defmodule Giulia.Knowledge.TestFiles do
   @moduledoc """
   Whether a project's source files have test files, for the heatmap's
-  test-coverage signal.
+  test-coverage signal, and whether a file is one of the tests.
   """
 
   @typedoc """
@@ -70,6 +70,20 @@ defmodule Giulia.Knowledge.TestFiles do
           (dir == Path.join(test_dir, base) and String.ends_with?(name, "_test.exs")) or
           (anywhere? and glob_match?(name, base <> "_", "test.exs"))
       end)
+  end
+
+  @doc """
+  Whether a file, by its path relative to the project, belongs to the tests: it
+  is under `test/`, or under `apps/<app>/test/` of an umbrella, or its name ends
+  in `_test.exs`.
+  """
+  @spec test_file?(String.t()) :: boolean()
+  def test_file?(relative_path) do
+    case Path.split(relative_path) do
+      ["test", _ | _] -> true
+      ["apps", _app, "test", _ | _] -> true
+      _ -> String.ends_with?(relative_path, "_test.exs")
+    end
   end
 
   # `prefix*suffix` with non-overlapping prefix and suffix.

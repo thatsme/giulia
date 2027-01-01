@@ -23,7 +23,8 @@ defmodule Giulia.Knowledge.Facade do
 
   alias Giulia.Daemon.Helpers
   alias Giulia.Intelligence.{EmbeddingServing, SemanticIndex}
-  alias Giulia.Knowledge.Store
+  alias Giulia.Config.Relevance
+  alias Giulia.Knowledge.{CodeCopies, Store}
 
   # ===========================================================================
   # impact — first bucket-3 endpoint through the facade
@@ -264,6 +265,31 @@ defmodule Giulia.Knowledge.Facade do
       end
     else
       {:error, :embedding_unavailable}
+    end
+  end
+
+  # ===========================================================================
+  # code_copies — functions with the same code
+  # ===========================================================================
+
+  @doc """
+  Functions with the same code (`Knowledge.CodeCopies`). Owns the defaults:
+  `max` 20, `min_size` from `relevance.json`. A value that is not a number, or
+  is below 1, gives the default; the answer carries the `min_size` used.
+  """
+  @spec code_copies(String.t(), map()) :: map()
+  def code_copies(path, params) do
+    CodeCopies.find(path,
+      min_size: positive(params["min_size"], Relevance.copies_min_size()),
+      max: positive(params["max"], 20),
+      all: params["all"] in [true, "true"]
+    )
+  end
+
+  defp positive(param, default) do
+    case Helpers.parse_int_param(param, default) do
+      n when n > 0 -> n
+      _ -> default
     end
   end
 end

@@ -76,52 +76,6 @@ defmodule Giulia.Compiled.BeamReader do
     end
   end
 
-  @doc """
-  The callbacks of `behaviour` as `{name, arity}`, read from its compiled file
-  in one of `ebin_dirs`, or from the running Elixir and OTP. `:unknown` when
-  the file is missing or has no debug information.
-  """
-  @spec callbacks(module(), [String.t()]) :: [{String.t(), non_neg_integer()}] | :unknown
-  def callbacks(behaviour, ebin_dirs) do
-    beam = Enum.find_value(ebin_dirs, &existing(Path.join(&1, "#{behaviour}.beam")))
-
-    case beam && forms(beam) do
-      {:ok, _module, forms} ->
-        for {:attribute, _, key, {{name, arity}, _}} <- forms,
-            key in [:callback, :macrocallback],
-            do: name_arity(name, arity)
-
-      {:error, _reason} ->
-        :unknown
-
-      nil ->
-        platform_callbacks(behaviour)
-    end
-  end
-
-  defp existing(path), do: if(File.regular?(path), do: path)
-
-  # Elixir and OTP modules are the daemon's own, already part of its code. The
-  # file is looked up by name: a protocol the daemon runs may be loaded from
-  # its own build, consolidated.
-  defp platform_callbacks(behaviour) do
-    if platform_module?(behaviour) and Code.ensure_loaded?(behaviour) and
-         function_exported?(behaviour, :behaviour_info, 1) do
-      for {name, arity} <- behaviour.behaviour_info(:callbacks), do: name_arity(name, arity)
-    else
-      :unknown
-    end
-  end
-
-  defp platform_module?(module) do
-    elixir = :elixir |> :code.lib_dir() |> to_string() |> Path.dirname()
-    otp = to_string(:code.lib_dir())
-
-    Enum.any?([elixir, otp], fn root ->
-      Path.wildcard(Path.join(root, "*/ebin/#{module}.beam")) != []
-    end)
-  end
-
   defp forms(beam) do
     case :beam_lib.chunks(String.to_charlist(beam), [:debug_info]) do
       {:ok, {module, [debug_info: {:debug_info_v1, backend, data}]}} ->

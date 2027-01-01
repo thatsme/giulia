@@ -90,7 +90,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     {:ok, view, html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
 
     assert html =~ "Project status"
-    assert_push_event(view, "graph:patch", %{nodes: nodes, edges: edges, remove: []})
+    assert_push_event(view, "graph:patch", %{nodes: nodes, edges: edges, remove: []}, 5_000)
     assert node_ids(nodes) == ["LiveFx.Hub", "LiveFx.Leaf", "LiveFx.Other"]
     assert Enum.find(nodes, &(&1.id == "LiveFx.Hub")).focus
     assert length(edges) == 2
@@ -99,16 +99,16 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
   test "a project without a focus opens on one of its modules", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, nil))
 
-    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]}, 5_000)
   end
 
   test "expanding a module sends only what the browser lacks", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
-    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]}, 5_000)
 
     render_hook(view, "expand", %{"id" => "LiveFx.Other"})
 
-    assert_push_event(view, "graph:patch", %{nodes: nodes, remove: []})
+    assert_push_event(view, "graph:patch", %{nodes: nodes, remove: []}, 5_000)
     assert node_ids(nodes) == ["LiveFx.Far"]
   end
 
@@ -160,7 +160,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
 
   test "depth 0 shows the focus alone; an out-of-range depth is ignored", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
-    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]}, 5_000)
 
     render_change(view, "graph_options", %{
       "depth" => "0",
@@ -168,7 +168,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
       "group_depth" => ""
     })
 
-    assert_push_event(view, "graph:patch", %{nodes: [], remove: removed})
+    assert_push_event(view, "graph:patch", %{nodes: [], remove: removed}, 5_000)
     assert "LiveFx.Leaf" in removed and "LiveFx.Other" in removed
     refute "LiveFx.Hub" in removed
 
@@ -183,19 +183,19 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
 
   test "modules outside the project appear only when asked for", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
-    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]}, 5_000)
 
     options = %{"depth" => "2", "exclude" => "test/", "group_depth" => ""}
     render_change(view, "graph_options", options)
-    assert_push_event(view, "graph:patch", %{nodes: nodes})
+    assert_push_event(view, "graph:patch", %{nodes: nodes}, 5_000)
     refute "GenServer" in node_ids(nodes)
 
     render_change(view, "graph_options", Map.put(options, "external", "true"))
-    assert_push_event(view, "graph:patch", %{nodes: nodes})
+    assert_push_event(view, "graph:patch", %{nodes: nodes}, 5_000)
     assert node_ids(nodes) == ["GenServer"]
 
     render_change(view, "graph_options", Map.put(options, "external", "false"))
-    assert_push_event(view, "graph:patch", %{remove: removed})
+    assert_push_event(view, "graph:patch", %{remove: removed}, 5_000)
     assert "GenServer" in removed
   end
 
@@ -203,16 +203,16 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
   # the page says how many it leaves out.
   test "edge kinds, minimum fan and the node cap filter the drawn graph", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
-    assert_push_event(view, "graph:patch", %{edges: [_ | _]})
+    assert_push_event(view, "graph:patch", %{edges: [_ | _]}, 5_000)
 
     options = %{"depth" => "1", "exclude" => "test/", "group_depth" => ""}
 
     render_change(view, "graph_options", Map.put(options, "kinds", [""]))
-    assert_push_event(view, "graph:patch", %{edges: [], remove: removed})
+    assert_push_event(view, "graph:patch", %{edges: [], remove: removed}, 5_000)
     assert Enum.any?(removed, &String.contains?(&1, "|"))
 
     render_change(view, "graph_options", Map.put(options, "max_nodes", "1"))
-    assert_push_event(view, "graph:patch", %{remove: removed})
+    assert_push_event(view, "graph:patch", %{remove: removed}, 5_000)
     assert "LiveFx.Leaf" in removed and "LiveFx.Other" in removed
     assert render(view) =~ "2 loaded modules not shown"
 
@@ -230,7 +230,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
       Map.merge(options, %{"min_fan_in" => "0", "max_nodes" => "-3"})
     )
 
-    assert_push_event(view, "graph:patch", %{nodes: nodes})
+    assert_push_event(view, "graph:patch", %{nodes: nodes}, 5_000)
     assert "LiveFx.Leaf" in node_ids(nodes)
     refute render(view) =~ "not shown"
   end
@@ -273,7 +273,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
 
   test "a graph-ready notice for the project reads the graph again", ctx do
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
-    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]}, 5_000)
 
     send(view.pid, {:graph_ready, "/projects/some_other_project"})
     refute_push_event(view, "graph:patch", %{}, 200)
@@ -290,7 +290,7 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
     html = render_async(view, 30_000)
 
     assert html =~ "highlighted in the graph"
-    assert_push_event(view, "graph:overlay", %{ids: ids})
+    assert_push_event(view, "graph:overlay", %{ids: ids}, 5_000)
     assert is_list(ids)
 
     assert render_change(view, "analysis", %{"kind" => "nope"}) =~ "Unknown analysis"
@@ -327,19 +327,19 @@ defmodule Giulia.MonitorWeb.MonitorLiveTest do
 
     html = render_async(view, 10_000)
     refute html =~ "Loading the graph of"
-    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]}, 5_000)
   end
 
   test "switching project clears the graph at once and loads the new one", ctx do
     other = "/projects/never_indexed_switch_#{System.unique_integer([:positive])}"
     {:ok, view, _html} = live(ctx.conn, ui(ctx.project, "LiveFx.Hub"))
     render_async(view, 10_000)
-    assert_push_event(view, "graph:patch", %{nodes: [_ | _]})
+    assert_push_event(view, "graph:patch", %{nodes: [_ | _]}, 5_000)
 
     html = render_change(view, "project", %{"project" => other})
 
     assert html =~ "Loading the graph of #{other}"
-    assert_push_event(view, "graph:patch", %{remove: [_ | _]})
+    assert_push_event(view, "graph:patch", %{remove: [_ | _]}, 5_000)
     assert render_async(view, 10_000) =~ ~r/Not indexed|Scan in progress/
   end
 

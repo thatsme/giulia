@@ -26,6 +26,10 @@ defmodule Giulia.Config.Relevance do
       tighten, never loosen. Returns `supplied_threshold` for `"all"` or
       unrecognised values.
 
+    - `copies_min_size/0` — the size from which functions with the same
+      code are listed by `/api/knowledge/code_copies`. An override file
+      without it uses the shipped value.
+
   Unrecognised relevance values silently degrade to `"all"` (no filter)
   per design. The query-parameter parser at the protocol boundary may
   log a warning if it wishes; this module is policy-neutral.
@@ -76,6 +80,9 @@ defmodule Giulia.Config.Relevance do
 
   def duplicate_threshold(_, supplied_threshold), do: supplied_threshold
 
+  @spec copies_min_size() :: pos_integer()
+  def copies_min_size, do: current().code_copies_min_size
+
   defp load do
     path = Giulia.Config.Files.path("relevance.json")
 
@@ -104,8 +111,24 @@ defmodule Giulia.Config.Relevance do
       duplicates: %{
         "high" => fetch_number!(raw, "duplicates", "high"),
         "medium" => fetch_number!(raw, "duplicates", "medium")
-      }
+      },
+      code_copies_min_size: min_size!(raw)
     }
+  end
+
+  defp min_size!(%{"code_copies" => %{"min_size" => size}}) when is_integer(size) and size > 0,
+    do: size
+
+  defp min_size!(%{"code_copies" => value}) do
+    raise "Relevance: code_copies.min_size must be a whole number above 0, got #{inspect(value)}"
+  end
+
+  defp min_size!(_raw) do
+    "relevance.json"
+    |> Giulia.Config.Files.default_path()
+    |> File.read!()
+    |> Jason.decode!()
+    |> get_in(["code_copies", "min_size"])
   end
 
   # Closed set of dead_code :category atoms, as compile-time literals here so they

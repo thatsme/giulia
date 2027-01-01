@@ -1,7 +1,9 @@
 # Calls from the compiler: one record set for the graph, impact and dead code
 
-**Status:** step 1 approved: store and compare, with no answer changed and nothing
-deleted. Steps 2 to 4 depend on the criteria below.
+**Status:** ended at build 320 without a decision on steps 2 to 4. The comparison and
+its endpoint are removed. The tracer, the reader and the stored records stay, which
+differs from "The end of step 1" below: since build 312 `dependency_audit` reads from
+them which modules use a package. The rest of this document is as it was written.
 
 **Baseline:** build 299.
 

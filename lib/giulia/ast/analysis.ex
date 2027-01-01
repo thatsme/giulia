@@ -7,6 +7,7 @@ defmodule Giulia.AST.Analysis do
   `Giulia.AST.Parser.parse_file/1` for file reading.
   """
 
+  alias Giulia.AST.BodyFingerprint
   alias Giulia.AST.Extraction
 
   # ============================================================================
@@ -30,7 +31,7 @@ defmodule Giulia.AST.Analysis do
 
     %{
       modules: modules,
-      functions: functions,
+      functions: BodyFingerprint.attach(functions, ast, source),
       imports: Extraction.extract_imports(ast),
       types: types,
       specs: specs,

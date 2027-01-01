@@ -6,6 +6,23 @@ and test-only changes are not listed here — see the git log for those.
 
 ## [Unreleased]
 
+### Added — functions with the same code (build 320)
+
+`GET /api/knowledge/code_copies` (MCP `knowledge_code_copies`) lists the functions of a
+project, `def` and `defp`, whose code is equal but for names and layout. Groups are exact,
+say whether they are in product code, tests or both, and are ordered by copies times size.
+`code_copies.min_size` in `relevance.json` sets the smallest function listed.
+`/api/knowledge/duplicates`, which compares names, docs and specs, is as before.
+
+The fingerprints are recorded when a file is parsed, so the cache of each project is
+rebuilt once: the first request for a project after the update gets 409 and starts a full
+scan.
+
+### Removed — the temporary graph comparison (build 320)
+
+`GET /api/index/call_records/comparison` is gone, at the build set as its limit in build
+301. The call records themselves stay: `dependency_audit` reads them.
+
 ### Fixed — call sites, supervised children and callers in tests (build 319)
 
 `call_sites` missed calls whose result is read by a field (`Mod.fun(x).field`), calls on a

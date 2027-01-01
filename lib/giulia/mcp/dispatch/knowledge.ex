@@ -346,6 +346,15 @@ defmodule Giulia.MCP.Dispatch.Knowledge do
     end
   end
 
+  @spec code_copies(map()) :: {:ok, term()} | {:error, String.t()}
+  def code_copies(args) do
+    case Giulia.Daemon.Edge.resolve_ready(args) do
+      {:error, :missing_path} -> {:error, "Missing required parameter: path"}
+      {:not_ready, info} -> {:error, Giulia.Daemon.Edge.not_ready_message(info)}
+      {:ok, path} -> {:ok, Giulia.Knowledge.Facade.code_copies(path, args)}
+    end
+  end
+
   @spec duplicates(map()) :: {:ok, term()} | {:error, String.t()}
   def duplicates(args) do
     # Two readiness dimensions: scan-readiness via the shared edge, and

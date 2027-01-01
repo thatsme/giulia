@@ -22,13 +22,13 @@ codebase. An answer is worth acting on only if it has four properties:
 | Feature | Build | Notes |
 |---------|-------|--------|
 | Cross-reference index | 94 | Property Graph tracks module and function call edges |
-| Discovery engine | 98 | Self-describing `@skill` routes (76 today) |
+| Discovery engine | 98 | Self-describing `@skill` routes (77 today) |
 | Semantic search | 100 | Bumblebee embeddings, Nx.dot cosine similarity |
 | Incremental indexing | 102 | Changed files detected by modification time, then content hash; only those are re-parsed |
 | CubDB persistence (L2) | 104 | Warm starts, Merkle tree verification |
 | Dual-container architecture | 131 | Worker + monitor via distributed Erlang |
 | ArcadeDB (L3) | 137 | Graph snapshots per build, pruned to a retention window |
-| MCP server | 155 | 76 tools + 5 resource templates, bearer auth, generated from `@skill` annotations |
+| MCP server | 155 | 77 tools + 5 resource templates, bearer auth, generated from `@skill` annotations |
 | OTP process-architecture analysis | 2026-07 | Builder Pass 12 (supervision topology), `GET /api/knowledge/supervision`, `GET /api/knowledge/otp_risks` |
 | Undefined-call detection | 172–176 | `GET /api/knowledge/undefined_calls`: compiled route (xref) and source route (lexical scope, `use`/`@before_compile` expansion) |
 | Compiled-route freshness | 202 | A source touched but unchanged stays on the compiled route once a compile has run after the touch |
@@ -120,7 +120,6 @@ files wait for each other until the compile stops. The index status names the ve
 |---|---|
 | `knowledge/dependency_audit` | `used_by` is `unknown`, reason `compile_failed` |
 | `knowledge/undefined_calls` | Every call is resolved from source, as for files without a fresh `.beam` file |
-| `index/call_records/comparison` | 404, no records |
 | The answers that read the graph: `stats`, `dependents`, `dependencies`, `centrality`, `impact`, `path`, `logic_flow`, `cycles`, `fan_in_out`, `god_modules`, `change_risk`, `heatmap`, `unprotected_hubs`, `topology`, `audit` and `pre_impact_check` under `knowledge/`, the architect brief, preflight and plan validation | The `calls:xref` edges are missing: calls that only compiled code shows, such as those a macro of a dependency generates. The edges read from source remain |
 
 After an earlier successful compile, its `.beam` files and records stay in use and can

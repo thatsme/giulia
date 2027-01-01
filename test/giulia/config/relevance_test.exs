@@ -17,6 +17,25 @@ defmodule Giulia.Config.RelevanceTest do
     assert a == b
   end
 
+  describe "copies_min_size" do
+    defp shipped, do: "relevance.json" |> Giulia.Config.Files.default_path() |> File.read!()
+
+    defp with_copies(value),
+      do: shipped() |> Jason.decode!() |> Map.put("code_copies", value) |> Jason.encode!()
+
+    test "is the file's value, or the shipped one for a file written before it existed" do
+      assert Relevance.parse!(with_copies(%{"min_size" => 7})).code_copies_min_size == 7
+      old = shipped() |> Jason.decode!() |> Map.delete("code_copies") |> Jason.encode!()
+      assert Relevance.parse!(old) == Relevance.parse!(shipped())
+    end
+
+    test "refuses what is not a whole number above 0" do
+      for bad <- [%{"min_size" => 0}, %{"min_size" => "20"}, %{"min_size" => 1.5}, %{}, nil] do
+        assert_raise RuntimeError, ~r/code_copies/, fn -> Relevance.parse!(with_copies(bad)) end
+      end
+    end
+  end
+
   describe "dead_code_categories/1" do
     test "high returns a MapSet containing :genuine" do
       set = Relevance.dead_code_categories("high")

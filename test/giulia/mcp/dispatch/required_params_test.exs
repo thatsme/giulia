@@ -214,6 +214,7 @@ defmodule Giulia.MCP.Dispatch.RequiredParamsTest do
       :unprotected_hubs,
       :struct_lifecycle,
       :duplicates,
+      :code_copies,
       :audit,
       :topology,
       :conventions
