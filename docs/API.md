@@ -2339,7 +2339,7 @@ curl "http://localhost:4000/api/knowledge/struct_lifecycle?path=/projects/Giulia
 
 ### GET /api/knowledge/duplicates
 
-Find semantically similar functions using embedding cosine similarity. Requires active `EmbeddingServing`.
+Find public functions that describe themselves alike, using embedding cosine similarity. What is compared is the module, name and arity of each function with its `@doc` and `@spec`; the body is not read. Copied code under another name and documentation is therefore not found, and two functions with similar names and documentation are listed even when their code differs. Private functions are not compared. Requires active `EmbeddingServing`.
 
 **Parameters (query string):**
 
